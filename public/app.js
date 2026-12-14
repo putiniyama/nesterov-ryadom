@@ -143,9 +143,11 @@ function hasAnyExact(words, exacts) {
 try {
   loc = places.indexOf(localStorage.nestPlace);
   if (loc < 0) loc = 0;
-  for (let key of ["big", "contrast"]) {
+  for (let key of ["big", "xl", "contrast", "dark", "noimg"]) {
     root.classList.toggle(key, localStorage["nest" + key] === "1");
   }
+  if (root.classList.contains("xl")) root.classList.add("big");
+  if (root.classList.contains("dark")) root.classList.remove("contrast");
 } catch {}
 
 const base = "https://admnesterov.ru/",
@@ -1178,7 +1180,12 @@ function reportForm(prefillQuery = "") {
       "<h3>Как отправить обращение</h3><p>Откройте приёмную, заполните форму и вставьте текст. Если сохраняли кадр, прикрепите его отдельно. Убедитесь, что на снимке нет чужих персональных данных.</p>" +
       ext(pub, "Открыть приёмную на admnesterov.ru") +
       ext(base + "?page_id=45916", "График личного приёма") +
-      row("people", "Связаться по телефону"),
+      row("people", "Связаться по телефону") +
+      row(
+        "staff",
+        "Демо для сотрудника (учебная карточка)",
+        "Как обращение маршрутизируется в отдел — без отправки и ПДн",
+      ),
   );
   $("draft").value = draft;
   if (transferNotice) $("notice").textContent = transferNotice;
@@ -1305,38 +1312,242 @@ function selectPlace(i, closeModal = true) {
   if (closeModal && d && d.open) d.close();
 }
 
-function toggle(key) {
-  let state = root.classList.toggle(key);
+function saveAccessFlags() {
   try {
-    localStorage["nest" + key] = state ? "1" : "0";
+    for (let key of ["big", "xl", "contrast", "dark", "noimg"]) {
+      localStorage["nest" + key] = root.classList.contains(key) ? "1" : "0";
+    }
   } catch {}
+}
+
+function toggle(key) {
+  if (key === "xl") {
+    const next = !root.classList.contains("xl");
+    root.classList.toggle("xl", next);
+    root.classList.toggle("big", next);
+  } else if (key === "big") {
+    const next = !root.classList.contains("big");
+    root.classList.toggle("big", next);
+    if (!next) root.classList.remove("xl");
+  } else if (key === "contrast") {
+    const next = !root.classList.contains("contrast");
+    root.classList.toggle("contrast", next);
+    if (next) root.classList.remove("dark");
+  } else if (key === "dark") {
+    const next = !root.classList.contains("dark");
+    root.classList.toggle("dark", next);
+    if (next) root.classList.remove("contrast");
+  } else if (key === "noimg") {
+    root.classList.toggle("noimg");
+  } else if (key === "resetAccess") {
+    for (let k of ["big", "xl", "contrast", "dark", "noimg"]) {
+      root.classList.remove(k);
+    }
+  }
+  saveAccessFlags();
   sync();
   access();
-  const focusBtn = d.querySelector('[data-go="' + key + '"]');
+  const focusBtn = d.querySelector(
+    '[data-go="' + (key === "resetAccess" ? "big" : key) + '"]',
+  );
   if (focusBtn) focusBtn.focus();
 }
 
 function access() {
+  const controls = [
+    ["big", "Крупный текст (+35%)", "Удобный одноколоночный режим"],
+    ["xl", "Очень крупный текст (+65%)", "Максимальный размер шрифта"],
+    ["contrast", "Высокий контраст (белый фон)", "Чёрный текст на белом"],
+    ["dark", "Высокий контраст (тёмный фон)", "Белый текст на чёрном"],
+    ["noimg", "Скрыть декоративные фото", "Экономия трафика и меньше шума"],
+  ];
   show(
     "Доступность",
-    ["big", "contrast"]
-      .map((k, i) => {
-        let on = root.classList.contains(k);
+    controls
+      .map(([k, title, sub]) => {
+        const on = root.classList.contains(k);
         return (
-          '<button class="row" aria-pressed="' +
+          '<button type="button" class="row" aria-pressed="' +
           on +
           '" data-go="' +
           k +
-          '"><b>' +
-          ["Крупный текст", "Высокий контраст"][i] +
-          "</b><span>" +
+          '"><span><b>' +
+          title +
+          "</b><small>" +
+          sub +
+          "</small></span><span>" +
           (on ? "Вкл." : "Выкл.") +
           "</span></button>"
         );
       })
       .join("") +
-      '<p class="sub">Настройки сохраняются в этом браузере, если доступно локальное хранилище.</p><button class="primary" data-go="close">Готово</button>',
+      '<p class="sub">Настройки сохраняются в этом браузере. Ориентир: Постановление № 102 и WCAG 2.2 AA.</p>' +
+      '<button type="button" class="secondary" data-go="resetAccess">Сбросить настройки</button>' +
+      '<button type="button" class="primary" data-go="close">Готово</button>',
   );
+}
+
+const staffTopics = [
+  ["light", "Уличное освещение", 1],
+  ["road", "Дороги и тротуары", 1],
+  ["uk", "Управляющие компании и ЖКХ (№ 1526)", 1],
+  ["land", "Земельные отношения", 2],
+  ["edu", "Образование", 5],
+  ["other", "Уточнить в приёмной администрации", 0],
+];
+
+const staffState = {
+  sourcePhrase: "",
+  topicId: null,
+  mergeStatus: "pending",
+  history: [],
+};
+
+function classifyForStaff(text) {
+  const parsed = parseQuery(text);
+  const matchedDocs = matchDocs(text, { partial: false });
+  const matchedDepts = matchDept(text, { partial: false });
+  let topicId = "other";
+  let reason = "Точного совпадения по правилам нет — требуется ручная проверка в приёмной.";
+  if (matchedDocs.includes(0)) {
+    topicId = "uk";
+    reason =
+      "Сработало правило по теме УК / многоквартирный дом (привязано постановление № 1526, стр. 2 PDF).";
+  } else if (
+    hasAnyStem(parsed.rawWords, ["фонар", "освещ"]) ||
+    /(улиц|останов|вечер|двор)[а-я]*.*темн[а-я]*/.test(parsed.rawNorm) ||
+    /темн[а-я]*.*(улиц|останов|вечер|двор)/.test(parsed.rawNorm)
+  ) {
+    topicId = "light";
+    reason =
+      "Распознана тема уличного освещения → профильный отдел ЖКХ (+7 (40144) 2-11-22).";
+  } else if (parsed.roadOrLight) {
+    topicId = "road";
+    reason =
+      "Распознана дорожная тема (ориентиры отделены) → отдел ЖКХ и дорожного хозяйства.";
+  } else if (matchedDepts.some((item) => item[1] === "22898")) {
+    topicId = "land";
+    reason = "Распознана земельная тема → отдел земельных отношений (каб. 3).";
+  } else if (matchedDepts.some((item) => item[1] === "22856")) {
+    topicId = "edu";
+    reason = "Распознана тема образования → управление образования.";
+  } else if (matchedDepts.some((item) => item[1] === "21122")) {
+    topicId = "road";
+    reason = "Распознана тема ЖКХ / ремонта → отдел ЖКХ.";
+  }
+  if (parsed.removedLandmarks.length > 0) {
+    reason +=
+      " Отделён ориентир: «" +
+      parsed.removedLandmarks.join("», «") +
+      "».";
+  }
+  return { topicId, reason };
+}
+
+function staffDemo(statusMsg = "") {
+  const fromDraft = Boolean(draft.trim());
+  const phrase = fromDraft
+    ? draft.trim()
+    : "В Краснолесье у остановки третий вечер темно";
+  const auto = classifyForStaff(phrase);
+  if (staffState.sourcePhrase !== phrase) {
+    staffState.sourcePhrase = phrase;
+    staffState.topicId = auto.topicId;
+    staffState.mergeStatus = "pending";
+    const autoTopic =
+      staffTopics.find((t) => t[0] === auto.topicId) || staffTopics[5];
+    staffState.history = [
+      "Карточка подготовлена (" +
+        (fromDraft ? "из локального черновика" : "учебный пример") +
+        "). Предложена тема «" +
+        autoTopic[1] +
+        "».",
+    ];
+  }
+  const activeTopic =
+    staffTopics.find((t) => t[0] === staffState.topicId) || staffTopics[5];
+  const dept = departments[activeTopic[2]];
+  const placeLabel = fromDraft
+    ? loc
+      ? places[loc]
+      : "Весь округ (не уточнён)"
+    : "п. Краснолесье (учебный пример)";
+  const mergeText =
+    staffState.mergeStatus === "linked"
+      ? "Связано с учебной заявкой #УЧ-14 (общая выездная работа)."
+      : staffState.mergeStatus === "separate"
+        ? "Оставлено отдельной заявкой для самостоятельной отработки."
+        : "Ожидает решения сотрудника: связать с похожей заявкой или вести отдельно.";
+
+  show(
+    "Демо для сотрудника",
+    '<div class="info"><b>Учебная карточка · Без реальных ПДн</b><br>Показывает сценарий № 2 из плана: как текстовое сообщение жителя маршрутизируется в отдел с ручным контролем человека. Данные не отправляются и сбрасываются при обновлении страницы.</div>' +
+      "<h3>Входящее сообщение</h3>" +
+      "<p><b>Фраза жителя:</b> «" +
+      escapeHtml(phrase) +
+      "»</p>" +
+      '<p class="note">Населённый пункт: ' +
+      escapeHtml(placeLabel) +
+      " · Видео хранится только локально у жителя и автоматически не анализируется.</p>" +
+      '<div class="info"><b>Основание маршрутизации</b><br>' +
+      escapeHtml(auto.reason) +
+      "</div>" +
+      '<label for="staffTopic">Тема обращения (сотрудник может исправить)</label>' +
+      '<select id="staffTopic">' +
+      staffTopics
+        .map(
+          ([id, label]) =>
+            '<option value="' +
+            id +
+            '"' +
+            (id === activeTopic[0] ? " selected" : "") +
+            ">" +
+            label +
+            "</option>",
+        )
+        .join("") +
+      "</select>" +
+      contact(dept) +
+      "<h3>Возможное совпадение с другой заявкой</h3>" +
+      '<p class="note">Учебная заявка #УЧ-14 · п. Краснолесье · Нет освещения у автобусной остановки (14 декабря). ' +
+      mergeText +
+      "</p>" +
+      '<div class="staff-actions">' +
+      '<button type="button" data-go="staffLink" aria-pressed="' +
+      String(staffState.mergeStatus === "linked") +
+      '">Связать с #УЧ-14</button>' +
+      '<button type="button" data-go="staffSplit" aria-pressed="' +
+      String(staffState.mergeStatus === "separate") +
+      '">Оставить раздельной</button>' +
+      "</div>" +
+      '<p id="staffStatus" class="sub" role="status"></p>' +
+      "<h3>История решений по карточке</h3>" +
+      '<ul class="staff-log">' +
+      staffState.history
+        .map((item) => "<li>" + escapeHtml(item) + "</li>")
+        .join("") +
+      "</ul>" +
+      cards([
+        ["report", "Вернуться к черновику жителя"],
+        ["about", "О прототипе и проверке"],
+      ]) +
+      '<button type="button" class="secondary" data-go="close">Закрыть</button>',
+  );
+  if (statusMsg) $("staffStatus").textContent = statusMsg;
+  $("staffTopic").onchange = (e) => {
+    const nextTopic =
+      staffTopics.find((t) => t[0] === e.target.value) || staffTopics[5];
+    staffState.topicId = nextTopic[0];
+    staffState.history.push(
+      "Сотрудник изменил тему на «" +
+        nextTopic[1] +
+        "» → " +
+        departments[nextTopic[2]][0] +
+        ".",
+    );
+    staffDemo("Тема обновлена: «" + nextTopic[1] + "».");
+    if ($("staffTopic")) $("staffTopic").focus();
+  };
 }
 
 const publications = [
@@ -1523,10 +1734,28 @@ function go(k, photoIndex) {
     case "close":
       return d && d.close();
     case "big":
+    case "xl":
     case "contrast":
+    case "dark":
+    case "noimg":
+    case "resetAccess":
       return toggle(k);
     case "access":
       return access();
+    case "staff":
+      return staffDemo();
+    case "staffLink":
+      staffState.mergeStatus = "linked";
+      staffState.history.push(
+        "Сотрудник связал обращение с учебной заявкой #УЧ-14 для общей работы.",
+      );
+      return staffDemo("Заявки связаны (#УЧ-14). Решение записано в историю.");
+    case "staffSplit":
+      staffState.mergeStatus = "separate";
+      staffState.history.push(
+        "Сотрудник оставил обращение раздельной заявкой.",
+      );
+      return staffDemo("Обращение оставлено отдельным. Решение записано в историю.");
     case "guidePlace":
     case "place":
       return show(
@@ -1589,6 +1818,11 @@ function go(k, photoIndex) {
           ["symbols", "Символика"],
           ["access", "Доступность"],
           [
+            "staff",
+            "Демо для сотрудника",
+            "Учебная карточка маршрутизации и дублей",
+          ],
+          [
             "about",
             "О прототипе и проверке",
             "База на 15 декабря, безопасность и ограничения пилота",
@@ -1602,6 +1836,11 @@ function go(k, photoIndex) {
           "<h3>Сверенная база на 15 декабря 2026 года</h3>" +
           "<p>3 постановления PDF с контрольными суммами (№ 1526, 1495, 1441), 6 публикаций admnesterov.ru, 9 отделов администрации с проверенными адресами и графиками, запись эфира 7 августа 2026 года (32:31) и гид по округу.</p>" +
           demoQueriesBlock() +
+          row(
+            "staff",
+            "Открыть демо для сотрудника",
+            "Учебная карточка сценария № 2: правка темы, дубль и журнал решений",
+          ) +
           "<h3>Что требуется перед официальным пилотом</h3>" +
           "<p>Подтверждение прав на локальные фото и символику, ручная расшифровка эфира с таймкодами, согласование официального канала подачи обращений по 59-ФЗ и регламента ПДн, а при масштабировании каталога — серверный адаптер поиска с обязательной проверкой цитат.</p>" +
           '<button type="button" class="secondary" data-go="close">Закрыть</button>',

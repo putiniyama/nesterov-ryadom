@@ -318,6 +318,51 @@ def check_engine(page, engine):
     assert cta_colors == ["rgb(255, 255, 255)", "rgb(0, 0, 0)"], (engine, "contrast hover bug", cta_colors)
     page.evaluate("document.documentElement.classList.remove('contrast')")
 
+    # 7. Expanded A11Y panel (xl + dark + noimg + reset) at 320px
+    page.set_viewport_size(dict(width=320, height=844))
+    page.locator('[data-go="access"]:visible').first.click()
+    page.click('[data-go="xl"]')
+    page.click('[data-go="dark"]')
+    page.click('[data-go="noimg"]')
+    assert page.evaluate(
+        "document.documentElement.classList.contains('xl') && "
+        "document.documentElement.classList.contains('dark') && "
+        "!document.documentElement.classList.contains('contrast') && "
+        "document.documentElement.classList.contains('noimg')"
+    ), (engine, "expanded a11y flags")
+    assert page.evaluate("panel.scrollWidth <= panel.clientWidth + 1"), (engine, "a11y panel 320px overflow")
+    page.keyboard.press("Escape")
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), (engine, "xl+dark 320px overflow")
+    assert not page.locator("#placeGuidePhoto").is_visible(), (engine, "noimg did not hide decorative photo")
+    assert page.evaluate("getComputedStyle(document.body).backgroundColor === 'rgb(0, 0, 0)'"), (engine, "dark mode bg")
+    page.locator('[data-go="access"]:visible').first.click()
+    page.click('[data-go="resetAccess"]')
+    assert page.evaluate(
+        "!document.documentElement.classList.contains('big') && "
+        "!document.documentElement.classList.contains('xl') && "
+        "!document.documentElement.classList.contains('dark') && "
+        "!document.documentElement.classList.contains('noimg')"
+    ), (engine, "resetAccess failed")
+    page.keyboard.press("Escape")
+
+    # 8. Interactive textbook Staff Demo (Scenario #2) at 320px
+    page.locator('[data-go="report"]:visible').first.click()
+    page.click('[data-go="clear"]')
+    page.click('dialog [data-go="staff"]')
+    assert "Краснолесье" in page.inner_text("dialog")
+    assert "автоматически не анализируется" in page.inner_text("dialog")
+    assert page.locator('dialog a[href="tel:+74014421122"]').count() == 1
+    assert page.evaluate("panel.scrollWidth <= panel.clientWidth + 1"), (engine, "staff 320px overflow")
+    page.select_option("#staffTopic", "land")
+    assert page.locator('dialog a[href="tel:+74014422898"]').count() == 1
+    page.click('dialog [data-go="staffLink"]')
+    assert page.locator('dialog [data-go="staffLink"]').get_attribute("aria-pressed") == "true"
+    assert page.locator("dialog .staff-log li").count() >= 3
+    page.click('dialog [data-go="staffSplit"]')
+    assert page.locator('dialog [data-go="staffSplit"]').get_attribute("aria-pressed") == "true"
+    assert page.locator("dialog .staff-log li").count() >= 4
+    page.keyboard.press("Escape")
+
     assert not requests, f"{engine} external requests: {requests}"
     assert not errors, f"{engine} JS errors: {errors}"
     print(f"  {engine} / search: OK", flush=True)

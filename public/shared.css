@@ -600,9 +600,61 @@ body:has(dialog[open]) {
   text-decoration: none;
 }
 
+.body select {
+  display: block;
+  width: 100%;
+  background: #ffffff;
+  border: 1.5px solid #7d8e94;
+  padding: 12px 14px;
+  border-radius: 10px;
+  margin: 8px 0 14px;
+  min-height: 48px;
+}
+
+.staff-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 10px 0;
+}
+
+.staff-actions button {
+  flex: 1 1 200px;
+  min-height: 48px;
+  padding: 10px 14px;
+  border: 1.5px solid #7d8e94;
+  border-radius: 10px;
+  background: #ffffff;
+  color: var(--ink);
+  font-weight: 620;
+  text-align: center;
+}
+
+.staff-actions button[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.staff-log {
+  margin: 8px 0 14px;
+  padding-left: 20px;
+  list-style: disc;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+.staff-log li {
+  margin-bottom: 6px;
+}
+
 /* Global accessibility modes (Аа) */
 html.big {
   font-size: 21px;
+}
+
+html.big.xl {
+  font-size: 25px;
 }
 
 html.contrast {
@@ -617,6 +669,79 @@ html.contrast {
   --focus: #000000 !important;
 }
 
+html.dark {
+  --bg: #000000 !important;
+  --surface: #000000 !important;
+  --band: #121212 !important;
+  --warm: #121212 !important;
+  --warm-hover: #242424 !important;
+  --bar: #000000 !important;
+  --ink: #ffffff !important;
+  --muted: #e6e6e6 !important;
+  --accent: #ffe066 !important;
+  --accent-ink: #000000 !important;
+  --line: #ffffff !important;
+  --warm-line: #ffffff !important;
+  --soft: #1a1a1a !important;
+  --focus: #ffe066 !important;
+}
+
+html.dark body,
+html.dark dialog#panel,
+html.dark .dh,
+html.dark .source-check,
+html.dark .body input,
+html.dark .body textarea,
+html.dark .body select,
+html.dark .body .secondary,
+html.dark .staff-actions button {
+  background: #000000 !important;
+  color: #ffffff !important;
+}
+
+html.dark dialog#panel,
+html.dark .iconbtn,
+html.dark input,
+html.dark textarea,
+html.dark select,
+html.dark .vswitch a,
+html.dark .search-doc,
+html.dark .search-appeal,
+html.dark .source-check,
+html.dark .body .secondary,
+html.dark .staff-actions button {
+  border: 2px solid #ffffff !important;
+}
+
+html.dark .body .primary,
+html.dark .staff-actions button[aria-pressed="true"] {
+  background: #ffe066 !important;
+  color: #000000 !important;
+  border-color: #ffe066 !important;
+}
+
+html.dark .body a,
+html.dark #notice,
+html.dark #resultFile,
+html.dark .body [aria-pressed="true"] {
+  color: #ffe066 !important;
+}
+
+html.dark .staff-actions button[aria-pressed="true"] {
+  color: #000000 !important;
+}
+
+html.noimg .p-vert-media,
+html.noimg .p-lead-story img,
+html.noimg .p-place-img,
+html.noimg .guide-photo {
+  display: none !important;
+}
+
+html.noimg .p-lead-story {
+  min-height: 180px;
+}
+
 html.contrast img.pano-img,
 html.contrast .afisha-plate img,
 html.contrast .motif-wrap {
@@ -626,11 +751,13 @@ html.contrast .motif-wrap {
 html.contrast .iconbtn,
 html.contrast input,
 html.contrast textarea,
+html.contrast select,
 html.contrast .vswitch a,
 html.contrast .search-doc,
 html.contrast .search-appeal,
 html.contrast .source-check,
-html.contrast .body .secondary {
+html.contrast .body .secondary,
+html.contrast .staff-actions button {
   border: 2px solid #000000 !important;
 }
 
