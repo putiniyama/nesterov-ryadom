@@ -1,0 +1,341 @@
+"""Regression tests for Stage 1 resident problem search and non-destructive draft transfer.
+
+Run from the repository with:
+    python3 tests/search.py [page URL]
+Set RUN_WEBKIT=1 (or WEBKIT_BIN=/path/to/pw_run.sh) to include WebKit.
+"""
+from pathlib import Path
+import os
+import sys
+from playwright.sync_api import sync_playwright
+
+root = Path(__file__).resolve().parents[1]
+public = root / "public"
+page_url = sys.argv[1] if len(sys.argv) > 1 else (public / "index.html").resolve().as_uri()
+
+
+def submit_query(page, text):
+    page.fill("#query", text)
+    page.press("#query", "Enter")
+    page.wait_for_selector("dialog[open]")
+
+
+def check_engine(page, engine):
+    errors, requests = [], []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    page.on(
+        "request",
+        lambda req: requests.append(req.url) if req.url.startswith("http") else None,
+    )
+
+    page.goto(page_url)
+    page.evaluate("document.fonts.ready")
+
+    for width in (1440, 390, 320):
+        page.set_viewport_size(dict(width=width, height=844))
+
+        # Clear draft between viewport passes
+        page.evaluate("localStorage.clear()")
+        page.locator('[data-go="report"]:visible').first.click()
+        page.click('[data-go="clear"]')
+        page.keyboard.press("Escape")
+
+        # 1. ЖКХ / управляющая компания (natural language)
+        uk_query = (
+            "У нас в доме не выбрали управляющую компанию. "
+            "Где посмотреть список организаций?"
+        )
+        submit_query(page, uk_query)
+        assert page.locator('dialog [data-go="doc0"]').count() == 1, (engine, width, "doc0 missing")
+        assert page.locator('dialog [data-go="doc1"]').count() == 0, (engine, width, "false doc1")
+        assert page.locator('dialog [data-go="doc2"]').count() == 0, (engine, width, "false doc2")
+        assert page.locator('dialog [data-go^="story"]').count() == 0, (engine, width, "false story")
+        assert page.locator('dialog [data-go="visit"]').count() == 0, (engine, width, "false visit")
+        assert (
+            page.locator('dialog a[href="https://admnesterov.ru/?p=55975"]').count() == 1
+        ), (engine, width, "missing 1526 source link")
+        assert (
+            page.locator('dialog a[href="tel:+74014421122"]').count() == 1
+        ), (engine, width, "missing gkh phone")
+        assert page.locator('dialog a[href^="tel:"]').count() == 1, (engine, width, "extra false tel")
+        dialog_text = page.inner_text("#content")
+        assert (
+            "Если в черновике уже есть текст, запрос добавится в конец. "
+            "Вы сможете всё отредактировать перед отправкой."
+        ) in dialog_text, (engine, width, "missing plain appeal copy")
+        assert "Сайт не отправляет обращение" in dialog_text, (engine, width, "missing no-send note")
+        assert "до обновления страницы" in dialog_text, (engine, width, "missing reload persistence note")
+        assert "без затирания" not in dialog_text, (engine, width, "old jargon still present")
+        assert "стр. 2 PDF" in dialog_text, (engine, width, "missing verified PDF page")
+        details = page.locator("dialog details.source-check")
+        assert details.count() == 1 and not details.evaluate("el => el.open")
+        page.click("dialog details.source-check summary")
+        assert details.evaluate("el => el.open")
+        assert "без внешнего ИИ" in details.inner_text()
+        assert page.evaluate("panel.scrollWidth <= panel.clientWidth + 1"), (engine, width, "uk overflow")
+        assert page.evaluate("""() => {
+            const items = [...document.querySelectorAll('dialog button, dialog a, dialog summary')];
+            return items.length > 0 && items.every(el => el.getBoundingClientRect().height >= 48);
+        }"""), (engine, width, "touch target height < 48px")
+
+        # Keyboard-activate appeal button and verify transfer into empty draft
+        page.press('dialog [data-go="reportFromSearch"]', "Enter")
+        assert page.inner_text("#title") == "Подготовить обращение"
+        assert page.input_value("#draft") == uk_query, (engine, width, "empty draft transfer")
+        assert not page.locator("#draft").is_disabled()
+        assert "перенесён в черновик" in page.inner_text("#notice")
+
+        # User edits draft manually; this text must NEVER be overwritten later
+        existing_text = "Уже введённый текст жителя: г. Нестеров, ул. Советская, д. 10."
+        page.fill("#draft", existing_text)
+        page.keyboard.press("Escape")
+        assert page.evaluate('document.activeElement.id === "query"'), (engine, width, "focus return")
+
+        # 2. Дорожная яма возле дома — NO false document, ONLY Отдел ЖКХ, non-destructive append
+        pothole_query = "Большая яма на дороге возле дома"
+        submit_query(page, pothole_query)
+        assert page.locator("dialog .search-doc").count() == 0, (engine, width, "false doc on pothole")
+        assert page.locator('dialog [data-go="doc0"]').count() == 0, (engine, width, "false doc0 on pothole")
+        assert page.locator('dialog [data-go="doc1"]').count() == 0, (engine, width, "false doc1 on pothole")
+        assert page.locator('dialog [data-go="doc2"]').count() == 0, (engine, width, "false doc2 on pothole")
+        assert page.locator('dialog [data-go^="story"]').count() == 0, (engine, width, "false story on pothole")
+        assert page.locator('dialog [data-go="visit"]').count() == 0, (engine, width, "false visit on pothole")
+        assert "Подходящего постановления" in page.inner_text("#content")
+        assert (
+            page.locator('dialog a[href="tel:+74014421122"]').count() == 1
+        ), (engine, width, "missing gkh phone on pothole")
+        assert page.locator('dialog a[href^="tel:"]').count() == 1, (engine, width, "extra false tel on pothole")
+        assert page.evaluate("panel.scrollWidth <= panel.clientWidth + 1"), (engine, width, "pothole overflow")
+
+        page.click('dialog [data-go="reportFromSearch"]')
+        draft_after_append = page.input_value("#draft")
+        assert existing_text in draft_after_append, (engine, width, "existing draft overwritten")
+        assert pothole_query in draft_after_append, (engine, width, "pothole query not appended")
+        assert "сохранён" in page.inner_text("#notice")
+        page.keyboard.press("Escape")
+
+        # Repeat same search -> must NOT duplicate query in draft
+        submit_query(page, pothole_query)
+        page.click('dialog [data-go="reportFromSearch"]')
+        draft_after_repeat = page.input_value("#draft")
+        assert draft_after_repeat == draft_after_append, (engine, width, "duplicate append")
+        assert "уже есть в черновике" in page.inner_text("#notice")
+        page.keyboard.press("Escape")
+
+        # Edge-case false-positive checks (topic vs landmark + word forms)
+        for tricky_q, expected_tels in (
+            ("Яма на дороге возле многоквартирного дома", ["tel:+74014421122"]),
+            ("Ремонт дороги у школы", ["tel:+74014421122"]),
+            ("Ремонт дороги к школе № 1", ["tel:+74014421122"]),
+            ("Яма на дороге возле детского сада", ["tel:+74014421122"]),
+            ("Не горит фонарь напротив музея", ["tel:+74014421122"]),
+            ("Образование ям на дороге", ["tel:+74014421122"]),
+            ("В Краснолесье большая яма на дороге возле дома", ["tel:+74014421122"]),
+            ("Дорожная яма", ["tel:+74014421122"]),
+            ("Яма на участке дороги", ["tel:+74014421122"]),
+            ("ЖКХ, течёт крыша в подъезде", ["tel:+74014421122"]),
+            ("Прямая линия с главой", []),
+            ("Записать ребёнка в школу", ["tel:+74014422856"]),
+        ):
+            submit_query(page, tricky_q)
+            assert page.locator("dialog .search-doc").count() == 0, (engine, width, tricky_q, "false doc")
+            assert page.locator('dialog [data-go="doc0"]').count() == 0, (engine, width, tricky_q, "false doc0")
+            assert page.locator('dialog [data-go^="story"]').count() == 0, (engine, width, tricky_q, "false story")
+            assert page.locator('dialog [data-go="visit"]').count() == 0, (engine, width, tricky_q, "false visit")
+            actual_tels = page.locator('dialog a[href^="tel:"]').evaluate_all(
+                "els => els.map(a => a.getAttribute('href'))"
+            )
+            assert actual_tels == expected_tels, (engine, width, tricky_q, actual_tels)
+            assert page.evaluate("panel.scrollWidth <= panel.clientWidth + 1"), (engine, width, tricky_q, "overflow")
+            page.keyboard.press("Escape")
+
+        # 3. Неизвестный / не относящийся к дорожному хозяйству запрос
+        for unknown_q in (
+            "неизвестно1234",
+            "Где оформить загранпаспорт?",
+            "Мне дорого ездить на автобусе",
+            "Дорогой проезд в автобусе",
+        ):
+            submit_query(page, unknown_q)
+            assert "ничего не найдено" in page.inner_text("#content"), (engine, width, unknown_q)
+            assert page.locator("dialog .search-doc").count() == 0, (engine, width, unknown_q, "false doc")
+            assert page.locator('dialog [data-go="doc0"]').count() == 0, (engine, width, unknown_q)
+            assert page.locator('dialog a[href^="tel:"]').count() == 0, (engine, width, unknown_q, "false tel")
+            assert page.locator('dialog [data-go^="story"]').count() == 0, (engine, width, unknown_q, "false story")
+            assert page.locator('dialog [data-go="reportFromSearch"]').count() == 1, (engine, width, unknown_q)
+            assert page.evaluate("panel.scrollWidth <= panel.clientWidth + 1"), (engine, width, unknown_q, "overflow")
+            page.keyboard.press("Escape")
+
+        # Explicit UK / многоквартирный дом management queries still match № 1526 + Отдел ЖКХ
+        for uk_pos_q in (
+            "управляющая компания",
+            "У нас в многоквартирном доме не выбрали управляющую компанию",
+        ):
+            submit_query(page, uk_pos_q)
+            assert page.locator('dialog [data-go="doc0"]').count() == 1, (engine, width, uk_pos_q)
+            assert page.locator('dialog a[href="https://admnesterov.ru/?p=55975"]').count() == 1, (engine, width, uk_pos_q)
+            assert page.locator('dialog a[href="tel:+74014421122"]').count() == 1, (engine, width, uk_pos_q)
+            page.keyboard.press("Escape")
+
+        # Confirm appeal transfer from unknown query still preserves existing draft
+        submit_query(page, "Где оформить загранпаспорт?")
+        page.click('dialog [data-go="reportFromSearch"]')
+        draft_unknown = page.input_value("#draft")
+        assert existing_text in draft_unknown, (engine, width, "unknown transfer overwrote draft")
+        assert "Где оформить загранпаспорт?" in draft_unknown
+        page.keyboard.press("Escape")
+
+        # 4. Точный номер 1526 (и № 1526 / №1526) — doc0 with source + Отдел ЖКХ + appeal button
+        for num_q in ("1526", "№ 1526", "№1526"):
+            submit_query(page, num_q)
+            assert page.locator('dialog [data-go="doc0"]').count() == 1, (engine, num_q)
+            assert page.locator('dialog [data-go="doc1"]').count() == 0, (engine, num_q)
+            assert page.locator('dialog [data-go="doc2"]').count() == 0, (engine, num_q)
+            assert (
+                page.locator('dialog a[href="https://admnesterov.ru/?p=55975"]').count() == 1
+            ), (engine, num_q, "source link missing")
+            assert (
+                page.locator('dialog a[href="tel:+74014421122"]').count() == 1
+            ), (engine, num_q, "linked gkh dept missing")
+            assert page.locator('dialog [data-go="reportFromSearch"]').count() == 1, (engine, num_q)
+            page.press('dialog [data-go="doc0"]', "Enter")
+            assert "1526" in page.inner_text("#title")
+            page.keyboard.press("Escape")
+
+        # Empty search offers verified demo queries (data-qfill)
+        submit_query(page, "")
+        assert page.locator("dialog [data-qfill]").count() == 4, (engine, width, "demo queries missing")
+        page.locator("dialog [data-qfill]").first.click()
+        assert page.locator('dialog [data-go="doc0"]').count() == 1, (engine, width, "demo qfill failed")
+        assert page.locator('dialog a[href="tel:+74014421122"]').count() == 1
+        page.keyboard.press("Escape")
+
+        # Legacy museum name still finds guide cleanly
+        submit_query(page, "Донелайтис")
+        assert page.locator('dialog [data-go="visit"]').count() == 1, (engine, width, "donelaitis guide")
+        assert page.locator("dialog .search-doc").count() == 0
+        page.keyboard.press("Escape")
+
+        # Exact 1495 / 1441 must show verified source and NOT invent a department phone
+        for doc_num, doc_go, post_id in (
+            ("1495", "doc1", "55947"),
+            ("1441", "doc2", "55961"),
+        ):
+            submit_query(page, doc_num)
+            assert page.locator(f'dialog [data-go="{doc_go}"]').count() == 1, (engine, doc_num)
+            assert (
+                page.locator(f'dialog a[href="https://admnesterov.ru/?p={post_id}"]').count() == 1
+            ), (engine, doc_num, "source missing")
+            assert page.locator('dialog a[href^="tel:"]').count() == 0, (engine, doc_num, "invented dept")
+            page.keyboard.press("Escape")
+
+    # 5. 320px + big + contrast + 32px root font size overflow check & XSS safety
+    page.set_viewport_size(dict(width=320, height=844))
+    page.evaluate(
+        "document.documentElement.classList.add('big','contrast');"
+        "document.documentElement.style.fontSize='32px';"
+    )
+    for check_q in (
+        "У нас в доме не выбрали управляющую компанию. Где посмотреть список организаций?",
+        "Большая яма на дороге возле дома",
+        "неизвестно1234",
+        "1526",
+        "<img src=x onerror=alert(1)>",
+    ):
+        submit_query(page, check_q)
+        if page.locator("dialog details.source-check summary").count():
+            page.click("dialog details.source-check summary")
+        assert page.evaluate("panel.scrollWidth <= panel.clientWidth + 1"), (
+            engine,
+            "320px/32px overflow",
+            check_q,
+        )
+        page.keyboard.press("Escape")
+
+    page.evaluate(
+        "document.documentElement.style.fontSize='';"
+        "document.documentElement.classList.remove('big','contrast');"
+    )
+
+    # 6. Live landmark trace, contextual PDF draft, about dialog, verified dept addresses & A11Y fixes
+    page.set_viewport_size(dict(width=1440, height=900))
+    submit_query(page, "Ремонт дороги у школы")
+    page.click("dialog details.source-check summary")
+    trace_text = page.inner_text("dialog details.source-check")
+    assert "у школы" in trace_text, (engine, "missing separated landmark in trace")
+    assert "0 сетевых запросов" in trace_text, (engine, "missing zero-request trace")
+    # Clicking backdrop to the left of dialog must close it on desktop
+    page.mouse.click(20, 300)
+    assert page.locator("dialog[open]").count() == 0, (engine, "backdrop left click did not close")
+
+    # Contextual non-destructive draft from Decree 1526 card
+    page.locator('[data-go="doc0"]:visible').first.click()
+    page.click('dialog [data-go="reportFromDoc0"]')
+    doc_draft = page.input_value("#draft")
+    assert "1526" in doc_draft, (engine, "doc0 template missing")
+    assert "Уже введённый текст жителя" in doc_draft, (engine, "doc0 overwrote existing draft")
+    page.keyboard.press("Escape")
+
+    # About / verification dialog in footer with 4 demo queries
+    page.click('footer [data-go="about"]')
+    assert "15 декабря 2026" in page.inner_text("dialog")
+    assert page.locator("dialog [data-qfill]").count() == 4
+    page.locator("dialog [data-qfill]").nth(1).click()
+    assert page.locator("dialog .search-doc").count() == 0
+    assert page.locator('dialog a[href="tel:+74014421122"]').count() == 1
+    page.keyboard.press("Escape")
+
+    # Verified department addresses & hours in directory
+    page.locator('[data-go="people"]:visible').first.click()
+    dept_text = page.inner_text("#phones")
+    for expected_addr in (
+        "ул. Октябрьская, 7",
+        "ул. Черняховского, 11",
+        "ул. Черняховского, 14",
+        "каб. 3",
+    ):
+        assert expected_addr in dept_text, (engine, expected_addr)
+    page.keyboard.press("Escape")
+
+    # No phone clipping in .p-hot-grid at 880px & 937px
+    for mid_w in (880, 937):
+        page.set_viewport_size(dict(width=mid_w, height=900))
+        assert page.evaluate("""() => {
+            return [...document.querySelectorAll('.p-hot-card')].every(card => {
+                const strong = card.querySelector('strong');
+                return strong && strong.getBoundingClientRect().right <= card.getBoundingClientRect().right + 1;
+            });
+        }"""), (engine, mid_w, "hot-grid phone overflow")
+
+    # High-contrast hover on .p-rec-cta must keep white bg & black text (21:1)
+    page.set_viewport_size(dict(width=1440, height=900))
+    page.evaluate("document.documentElement.classList.add('contrast')")
+    page.hover(".p-reception-card")
+    cta_colors = page.evaluate("""() => {
+        const s = getComputedStyle(document.querySelector('.p-rec-cta'));
+        return [s.backgroundColor, s.color];
+    }""")
+    assert cta_colors == ["rgb(255, 255, 255)", "rgb(0, 0, 0)"], (engine, "contrast hover bug", cta_colors)
+    page.evaluate("document.documentElement.classList.remove('contrast')")
+
+    assert not requests, f"{engine} external requests: {requests}"
+    assert not errors, f"{engine} JS errors: {errors}"
+    print(f"  {engine} / search: OK", flush=True)
+
+
+engines = ["chromium"]
+if os.getenv("WEBKIT_BIN") or os.getenv("RUN_WEBKIT") == "1":
+    engines.append("webkit")
+
+with sync_playwright() as pw:
+    for engine in engines:
+        opts = {}
+        if engine == "webkit" and os.getenv("WEBKIT_BIN"):
+            opts["executable_path"] = os.environ["WEBKIT_BIN"]
+        browser = getattr(pw, engine).launch(**opts)
+        ctx = browser.new_context()
+        page = ctx.new_page()
+        page.set_default_timeout(6000)
+        check_engine(page, engine)
+        ctx.close()
+        browser.close()

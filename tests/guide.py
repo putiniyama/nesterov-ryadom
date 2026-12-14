@@ -30,12 +30,27 @@ with sync_playwright() as pw:
     assert page.locator('#guideContact').is_visible()==(n in [2,3,5])
     if n in [0,4]:
      page.wait_for_function('document.querySelector("#placeGuidePhoto").naturalWidth === 768')
-     assert 'Токаревке' in page.inner_text('#placeGuideTitle')
+     assert 'Токаревк' in page.inner_text('#placeGuideTitle')
+     assert '106 метров' not in page.inner_text('#placeGuideText')
    page.click('.p-vert-card')
    page.click('[data-go="guidePlace"]')
    page.click('[data-go="guideLoc4"]')
-   assert 'Токаревке' in page.inner_text('dialog')
+   assert 'Токаревк' in page.inner_text('dialog')
    assert page.locator('dialog a[href="tel:+74014422686"]').count()==1
+   assert page.locator('dialog a[href="https://visit-kaliningrad.ru/entertainment/sights/bridges/zheleznodorozhnyy-most-cherez-reku-krasnuyu/"]').count()==1
+   page.click('[data-go="guidePlace"]')
+   page.click('[data-go="guideLoc5"]')
+   assert 'Литературный музей' in page.inner_text('dialog')
+   assert 'запад округа' not in page.inner_text('dialog')
+   assert page.locator('dialog a[href="tel:+74014493227"]').count()==1
+   assert page.locator('dialog a[href="https://koihm.ru/museums/literary"]').count()==1
+   assert page.evaluate('panel.scrollWidth <= panel.clientWidth + 1'), (width, name, 'chistye prudy overflow')
+   page.keyboard.press('Escape')
+   page.locator('[data-go="live"]:visible').first.click()
+   assert '7 августа 2026' in page.inner_text('dialog')
+   assert 'таймкоды ответов не проверялись' in page.inner_text('dialog')
+   assert page.locator('dialog a[href="https://ok.ru/nesterovonline/topic/158157030489559"]').count()==1
+   assert page.evaluate('panel.scrollWidth <= panel.clientWidth + 1'), (width, name, 'live overflow')
    page.keyboard.press('Escape')
    for k in range(4):
     page.click(f'[data-photo="{k}"]')

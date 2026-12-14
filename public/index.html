@@ -43,6 +43,7 @@
             </span>
 
             <button
+              type="button"
               class="place p-top-btn"
               data-go="place"
               title="Выбрать населённый пункт"
@@ -53,6 +54,7 @@
             </button>
 
             <button
+              type="button"
               class="p-top-btn p-access-btn"
               data-go="access"
               aria-label="Версия для слабовидящих и настройки доступности"
@@ -63,6 +65,7 @@
             </button>
 
             <button
+              type="button"
               class="p-top-btn p-menu-btn"
               data-go="menu"
               aria-label="Меню"
@@ -75,20 +78,20 @@
       <div class="p-nav-bar">
         <div class="p-wrap p-nav-in">
           <nav class="p-nav" aria-label="Основные разделы">
-            <button data-go="docs">Документы</button>
-            <button data-go="people">Контакты</button>
-            <button data-go="report">Обращения</button>
-            <button data-go="news">Новости</button
-            ><button data-go="head">Глава администрации</button>
-            <button data-go="visit">Гид по округу</button>
+            <button type="button" data-go="docs">Документы</button>
+            <button type="button" data-go="people">Контакты</button>
+            <button type="button" data-go="report">Обращения</button>
+            <button type="button" data-go="news">Новости</button
+            ><button type="button" data-go="head">Глава администрации</button>
+            <button type="button" data-go="visit">Гид по округу</button>
           </nav>
 
           <form class="p-search" role="search" id="search">
             <input
               type="search"
               id="query"
-              placeholder="Поиск по сайту"
-              data-placeholder="Поиск по сайту"
+              placeholder="Опишите проблему или номер: 1526, яма у дома"
+              data-placeholder="Опишите проблему или номер: 1526, яма у дома"
               aria-label="Поиск по сайту округа"
               autocomplete="off"
               maxlength="160"
@@ -114,6 +117,7 @@
           </div>
 
           <button
+            type="button"
             class="city-mobile"
             data-go="place"
             title="Выбрать населённый пункт"
@@ -121,7 +125,7 @@
             <i data-icon="pin"></i><span data-locality>Весь округ</span
             ><i data-icon="down"></i>
           </button>
-          <div class="p-pills" aria-label="Быстрые переходы">
+          <nav class="p-pills" aria-label="Быстрые переходы">
             <button type="button" data-go="doc0">
               Постановление №&nbsp;1526
             </button>
@@ -130,20 +134,21 @@
             <button type="button" data-dept="дороги">Дороги и свет</button>
             <button type="button" data-go="live">Эфир главы</button>
             <button type="button" data-go="visit">Гид по округу</button>
-          </div>
+          </nav>
 
           <div class="p-bento">
-            <button class="p-vert-card" data-go="visit">
+            <button type="button" class="p-vert-card" data-go="visit">
               <div class="p-vert-copy">
                 <span class="p-cat-meta" id="placeGuideSpot"
                   >Гид по округу · Токаревка</span
                 >
-                <strong aria-live="polite" id="placeGuideTitle"
-                  >Железнодорожный мост в Токаревке</strong
+                <strong id="placeGuideTitle"
+                  >Железнодорожный мост у посёлка Токаревка</strong
                 >
                 <span class="p-vert-sub" id="placeGuideText">
-                  Мост через реку Красную — один из самых высоких в области. Его
-                  высота — 21 метр, длина — 106 метров.
+                  Арочный железнодорожный мост начала XX века через реку Красную
+                  (Роминте), юго-западнее посёлка. Действующий ж/д мост; условия
+                  подхода и доступность маршрута не проверялись.
                 </span>
                 <span class="guide-action"
                   ><span id="placeGuideAction">Открыть гид</span
@@ -167,10 +172,10 @@
             </button>
 
             <div class="p-center-col">
-              <button class="p-lead-story" data-go="doc1">
+              <button type="button" class="p-lead-story" data-go="doc1">
                 <img
                   src="assets/photo-street.jpg"
-                  alt="Улица Нестерова. Иллюстрация к материалу о благоустройстве"
+                  alt=""
                   width="1600"
                   height="1056"
                 />
@@ -180,9 +185,9 @@
                     >Благоустройство · Постановление № 1495 от 27 ноября
                     2026</span
                   >
-                  <h2>
+                  <span class="p-lead-title">
                     Какие территории вошли в программу благоустройства округа
-                  </h2>
+                  </span>
                 </div>
               </button>
 
@@ -275,7 +280,7 @@
               </section>
               <div class="p-side-box">
                 <div class="p-side-box-head">
-                  <h3>Выберите населённый пункт</h3>
+                  <h2>Выберите населённый пункт</h2>
                   <small id="heroPlaceTitle">Весь Нестеровский округ</small>
                 </div>
                 <div
@@ -367,7 +372,7 @@
               <span class="p-srv-ic slate" data-icon="radio"></span>
               <strong>Эфиры главы администрации</strong>
               <small
-                >Прямая линия с Алексеем Родиным от 7 августа · 32 мин</small
+                >Прямая линия с Алексеем Родиным от 7 августа 2026 · 32 мин</small
               >
               <span class="p-srv-go"
                 >Где смотреть <i data-icon="right"></i
@@ -427,18 +432,20 @@
             <button class="p-sec-link" data-go="docs">Все документы →</button>
           </div>
 
-          <button class="p-hit-card" data-go="doc0">
-            <div class="p-hit-left">
+          <button type="button" class="p-hit-card" data-go="doc0">
+            <span class="p-hit-left">
               <span class="p-hit-tag"
                 >Часто ищут · Постановление № 1526 от 1 декабря 2026</span
               >
-              <h3>Управляющие организации для многоквартирных домов</h3>
-              <p>
+              <span class="p-hit-title"
+                >Управляющие организации для многоквартирных домов</span
+              >
+              <span class="p-hit-desc">
                 Перечень для домов, где собственники не выбрали способ
                 управления. В карточке — ссылка на оригинал, телефон отдела ЖКХ
                 и переход к обращению.
-              </p>
-            </div>
+              </span>
+            </span>
             <span class="p-hit-action"
               >Открыть карточку <i data-icon="arrow"></i
             ></span>
@@ -484,7 +491,8 @@
             <button class="p-dir-item" data-go="live">
               <i data-icon="radio"></i>
               <span
-                >Прямая линия с главой администрации (эфир от 7 августа)</span
+                >Прямая линия с главой администрации (эфир от 7 августа
+                2026)</span
               >
             </button>
           </div>
@@ -574,6 +582,7 @@
 
     <footer class="p-foot">
       <div class="p-wrap">
+        <h2 class="sr-only">Навигация и контакты администрации</h2>
         <div class="p-foot-grid">
           <div class="p-foot-brand">
             <div class="p-foot-id">
@@ -621,31 +630,43 @@
               target="_blank"
               rel="noopener noreferrer"
             >
-              Действующий сайт admnesterov.ru <i data-icon="out"></i>
+              Действующий сайт admnesterov.ru<span class="sr-only">
+                (откроется в новой вкладке)</span
+              >
+              <i data-icon="out"></i>
             </a>
             <a
               href="https://admnesterov.ru/?page_id=12944"
               target="_blank"
               rel="noopener noreferrer"
             >
-              Электронная приёмная <i data-icon="out"></i>
+              Электронная приёмная<span class="sr-only">
+                (откроется в новой вкладке)</span
+              >
+              <i data-icon="out"></i>
             </a>
             <a
               href="https://admnesterov.ru/?page_id=45916"
               target="_blank"
               rel="noopener noreferrer"
             >
-              График личного приёма <i data-icon="out"></i>
+              График личного приёма<span class="sr-only">
+                (откроется в новой вкладке)</span
+              >
+              <i data-icon="out"></i>
             </a>
           </div>
         </div>
 
         <div class="p-foot-bottom">
-          <button data-go="symbols" class="state-symbols">
+          <button type="button" data-go="symbols" class="state-symbols">
             <img src="assets/flag.svg" alt="" width="30" height="20" />
             Символика округа и России
           </button>
-          <a href="variants.html">Архив черновых макетов (А / Б / В)</a>
+          <div class="p-foot-bottom-links">
+            <button type="button" data-go="about">О прототипе и проверке</button>
+            <a href="variants.html">Архив макетов</a>
+          </div>
         </div>
       </div>
     </footer>

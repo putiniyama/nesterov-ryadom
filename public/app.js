@@ -52,8 +52,8 @@ const places = [
 
 const placeGuides = [
   {
-    title: "Железнодорожный мост в Токаревке",
-    text: "Мост через реку Красную — один из самых высоких в области. Его высота — 21 метр, длина — 106 метров.",
+    title: "Железнодорожный мост у посёлка Токаревка",
+    text: "Арочный железнодорожный мост начала XX века через реку Красную (Роминте), юго-западнее посёлка. Действующий ж/д мост; условия подхода и доступность маршрута не проверялись.",
     spot: "Гид по округу · Токаревка",
     heroHint:
       "В подборке три постановления, телефоны приёмной и восьми отделов.",
@@ -84,21 +84,21 @@ const placeGuides = [
       "Земельные вопросы — +7 (40144) 2-28-98. Благоустройство — постановление № 1495.",
   },
   {
-    title: "Железнодорожный мост в Токаревке",
+    title: "Железнодорожный мост у посёлка Токаревка",
     photo: "assets/tokarevka.jpg",
     photoAlt:
       "Арочный мост через Красную среди осеннего леса у Токаревки, вид сверху",
-    text: "Мост через реку Красную — один из самых высоких в области. Его высота — 21 метр, длина — 106 метров.",
-    spot: "п. Токаревка · долина реки Красной",
+    text: "Арочный железнодорожный мост начала XX века через реку Красную (Роминте), юго-западнее посёлка. Действующий ж/д мост; условия подхода и доступность маршрута не проверялись.",
+    spot: "п. Токаревка · река Красная",
     heroHint:
-      "Управление по культуре и туризму: +7 (40144) 2-26-86. Доступность маршрута уточняйте заранее.",
+      "Управление по культуре и туризму: +7 (40144) 2-26-86. Условия подхода и доступность уточняйте заранее.",
   },
   {
-    title: "Чистые Пруды и музей К. Донелайтиса",
-    text: "Перед поездкой в Чистые Пруды проверьте режим работы мемориального комплекса и состояние подъездных дорог.",
-    spot: "п. Чистые Пруды · запад округа",
+    title: "Литературный музей в посёлке Чистые Пруды",
+    text: "Филиал КОИХМ в здании бывшей лютеранской кирхи и пасторском доме (ранее — музей К. Донелайтиса). Перед поездкой уточняйте режим работы и условия доступности.",
+    spot: "п. Чистые Пруды · Нестеровский округ",
     heroHint:
-      "Культура и туризм: +7 (40144) 2-26-86 · ЖКХ и дороги: +7 (40144) 2-11-22.",
+      "Музей: +7 (40144) 9-32-27 · Культура и туризм: +7 (40144) 2-26-86.",
   },
 ];
 
@@ -108,7 +108,37 @@ const d = $("panel"),
 
 let loc = 0,
   draft = "",
-  url = "";
+  url = "",
+  lastSearchQuery = "";
+
+function normalizeText(s) {
+  return String(s || "")
+    .toLowerCase()
+    .replaceAll("ё", "е")
+    .trim();
+}
+
+function tokenize(s) {
+  return normalizeText(s)
+    .split(/[^а-яa-z0-9]+/)
+    .filter(Boolean);
+}
+
+function escapeHtml(s) {
+  return String(s || "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function hasAnyStem(words, stems) {
+  return words.some((w) => stems.some((k) => w.startsWith(k)));
+}
+
+function hasAnyExact(words, exacts) {
+  return words.some((w) => exacts.includes(w));
+}
 
 try {
   loc = places.indexOf(localStorage.nestPlace);
@@ -125,8 +155,9 @@ function ext(link, label) {
   return (
     '<a href="' +
     link +
-    '" rel="noopener noreferrer" target="_blank">' +
+    '" rel="noopener noreferrer" target="_blank"><span>' +
     label +
+    '<span class="sr-only"> (откроется в новой вкладке)</span></span>' +
     svg("out") +
     "</a>"
   );
@@ -134,7 +165,7 @@ function ext(link, label) {
 
 function row(k, t, s = "", c = "right") {
   return (
-    '<button class="row" data-go="' +
+    '<button type="button" class="row" data-go="' +
     k +
     '"><span><b>' +
     t +
@@ -188,52 +219,79 @@ const people = [
   live = [
     "live",
     "Прямая линия с главой администрации",
-    "Запись эфира 7 августа",
+    "Запись эфира 7 августа 2026 года · 32 мин 31 сек",
   ],
   visit = ["visit", "Гид по округу", "Места для прогулок и поездок"];
 
 const departments = [
-  ["Приёмная администрации", "22235", "приёмная глава родин администрация"],
+  [
+    "Приёмная администрации",
+    "22235",
+    "приёмная глава родин администрация",
+    "ул. Черняховского, 20 · запись на личный приём главы: +7 (40144) 2-12-35",
+  ],
   [
     "Отдел ЖКХ, капитального ремонта и дорожного хозяйства",
     "21122",
     "дорог ям фонар освещ жкх управляющ коммунальн ремонт",
+    "ул. Черняховского, 20",
   ],
   [
     "Отдел земельных отношений и муниципального земельного контроля",
     "22898",
     "земел участок участк",
+    "ул. Черняховского, 20, каб. 3 · приём заявлений: пн–пт 8:00–17:00 (обед 13:00–14:00)",
   ],
   [
     "Управление по культуре, молодёжной политике и туризму",
     "22686",
     "туризм культур молодёж",
+    "ул. Черняховского, 8 (ГДК, 2-й этаж)",
   ],
   [
     "Управление социальной защиты населения",
     "21258",
     "соцзащит социальн льгот пособ",
+    "ул. Черняховского, 11 · пн–пт 8:00–17:00, приём граждан 8:00–16:00 (обед 13:00–14:00)",
   ],
-  ["Управление образования", "22856", "образован школ детсад"],
+  [
+    "Управление образования",
+    "22856",
+    "образован школ детсад",
+    "ул. Черняховского, 14",
+  ],
   [
     "Отдел архитектуры, строительства и газификации",
     "22891",
     "архитектур строит газификац",
+    "ул. Черняховского, 20",
   ],
-  ["Архивный отдел", "22094", "архив"],
-  ["Отдел ЗАГС", "22560", "загс брак"],
+  [
+    "Архивный отдел",
+    "22094",
+    "архив",
+    "ул. Черняховского, 20",
+  ],
+  [
+    "Отдел ЗАГС",
+    "22560",
+    "загс брак",
+    "ул. Октябрьская, 7 · вт–сб 9:00–18:00 (обед 13:00–14:00), приём: вт–ср 9:00–17:30, пт 9:00–13:00",
+  ],
 ];
 
 function fmtTel(num) {
   return "+7 (40144) " + num[0] + "-" + num.slice(1, 3) + "-" + num.slice(3);
 }
 
-function contact([name, num]) {
+function contact([name, num, , meta]) {
   const tel = fmtTel(num);
   return (
     '<section class="dept"><h3>' +
     name +
-    '</h3><a href="tel:+740144' +
+    "</h3>" +
+    (meta ? '<p class="dept-meta">' + meta + "</p>" : "") +
+    '<a href="tel:+740144' +
     num +
     '" aria-label="Позвонить. ' +
     name +
@@ -246,17 +304,447 @@ function contact([name, num]) {
   );
 }
 
-function matchDept(q) {
-  const norm = q.toLowerCase().replaceAll("ё", "е");
-  return departments.filter(
-    ([name, num, keys]) =>
-      name.toLowerCase().replaceAll("ё", "е").includes(norm) ||
-      num.includes(norm.replace(/[ -]/g, "")) ||
-      keys
-        .replaceAll("ё", "е")
-        .split(" ")
-        .some((k) => norm.includes(k) || k.startsWith(norm)),
+const docDeptMap = { 0: 1 };
+
+const roadLightStems = [
+  "дорожн",
+  "асфальт",
+  "выбоин",
+  "тротуар",
+  "обочин",
+  "фонар",
+  "освещ",
+];
+
+const roadNounForms = /^дорог(а|и|е|у|ам|ами|ах|ою)$/;
+const roadContextStems = [
+  "ремонт",
+  "уборк",
+  "чистк",
+  "состоян",
+  "качеств",
+  "содержан",
+  "обслуживан",
+  "яма",
+  "ямы",
+  "яму",
+  "яме",
+  "ямой",
+  "ямах",
+  "ямк",
+  "освещ",
+  "фонар",
+  "отдел",
+  "жкх",
+  "посып",
+  "грейдер",
+  "асфальт",
+  "тротуар",
+  "выбоин",
+  "снег",
+  "гололед",
+  "разбит",
+  "проех",
+  "улиц",
+];
+
+const utilityIssueStems = [
+  "крыш",
+  "кровл",
+  "отоплен",
+  "теплосет",
+  "водоснабж",
+  "канализац",
+  "подъезд",
+  "мусор",
+  "снег",
+  "гололед",
+];
+
+function hasRoadMention(norm, words) {
+  if (words.some((w) => roadNounForms.test(w) || w.startsWith("дорожн"))) {
+    return true;
+  }
+  if (
+    hasAnyExact(words, ["дорог"]) &&
+    (hasAnyStem(words, roadContextStems) ||
+      /(?:ремонт|уборк|состоян|качеств|содержан|обслуживан|освещ|ямы|ям|посып|чистк|отдел)[а-я]*\s+дорог(?=$|[^а-яa-z0-9])/.test(
+        norm,
+      ))
+  ) {
+    return true;
+  }
+  if (
+    hasAnyExact(words, ["дорогой"]) &&
+    (/(?:^|[^а-яa-z0-9])(?:с|над|под|за|перед|между)\s+дорогой(?=$|[^а-яa-z0-9])/.test(
+      norm,
+    ) ||
+      hasAnyStem(words, [
+        "ремонт",
+        "асфальт",
+        "выбоин",
+        "тротуар",
+        "фонар",
+        "освещ",
+      ]))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function isRoadOrLightQuery(norm, words) {
+  return (
+    hasRoadMention(norm, words) ||
+    hasAnyStem(words, roadLightStems) ||
+    words.some((w) => /^ям(а|ы|у|е|ой|ою|ам|ами|ах|к[а-я]*)?$/.test(w))
   );
+}
+
+const landmarkMod =
+  "(?:(?!(?:нас|меня|вас|них|в|во|на|по|о|об|не|нет|есть|жильц[а-я]*|собственник[а-я]*)(?:$|[^а-яa-z0-9]))[а-я0-9-]+\\s+)";
+const landmarkObject =
+  "(?:многоквартирн[а-я]*\\s+дом(?:а|ов|у|ом|ам|ами|ах)?|детск[а-я]*\\s+сад(?:а|у|ом|ов)?|дом(?:а|у|ом)?\\s+культур[а-я]*|школ(?:ы|ой|ою|у|е|ам|ами|ах)?|детсад(?:а|у|ом|е|ов)?|музе(?:я|ю|ем|е|ев)?|библиотек(?:и|ой|ою|у|е)?|загс(?:а|у|ом|е)?|архив(?:а|у|ом|е)?|парк(?:а|у|ом|е|ов)?|стройк(?:и|ой|ою|у|е)?|дом(?:а|ом|ов))";
+
+const landmarkPrepRe = new RegExp(
+  "(?:^|\\s)(?:возле|около|напротив|вблизи|недалеко\\s+от|рядом\\s+со?|перед|между|у)\\s+" +
+    landmarkMod +
+    "{0,2}" +
+    landmarkObject +
+    "(?:\\s*№?\\s*\\d+)?(?=$|\\s|[^а-яa-z0-9])",
+  "g",
+);
+
+const landmarkBehindRe = new RegExp(
+  "(?:^|\\s)за\\s+" +
+    landmarkMod +
+    "{0,2}(?:многоквартирн[а-я]*\\s+домом|детск[а-я]*\\s+садом|домом\\s+культур[а-я]*|школой|детсадом|музеем|библиотекой|загсом|архивом|парком|стройкой|домом)(?:\\s*№?\\s*\\d+)?(?=$|\\s|[^а-яa-z0-9])",
+  "g",
+);
+
+const roadLandmarkRe = new RegExp(
+  "(?:^|\\s)(?:к|до|от|после|вдоль)\\s+" +
+    landmarkMod +
+    "{0,2}" +
+    landmarkObject +
+    "(?:\\s*№?\\s*\\d+)?(?=$|\\s|[^а-яa-z0-9])",
+  "g",
+);
+
+function parseQuery(q) {
+  const rawNorm = normalizeText(q);
+  const rawWords = tokenize(rawNorm);
+  const roadOrLight = isRoadOrLightQuery(rawNorm, rawWords);
+  const removedLandmarks = [];
+  const stripHit = (match) => {
+    const cleaned = match.trim();
+    if (cleaned) removedLandmarks.push(cleaned);
+    return " ";
+  };
+  let topicNorm = rawNorm
+    .replace(landmarkPrepRe, stripHit)
+    .replace(landmarkBehindRe, stripHit);
+  if (roadOrLight) {
+    topicNorm = topicNorm.replace(roadLandmarkRe, stripHit);
+  }
+  topicNorm = topicNorm.replace(/\s+/g, " ").trim();
+  const topicWords = tokenize(topicNorm);
+  return {
+    rawNorm,
+    rawWords,
+    topicNorm,
+    topicWords,
+    roadOrLight,
+    removedLandmarks,
+  };
+}
+
+const docRules = [
+  // 0: Постановление № 1526 — управляющие организации для многоквартирных домов
+  ({ topicNorm, topicWords, roadOrLight }) => {
+    const strong =
+      hasAnyExact(topicWords, ["1526", "ук", "тсж"]) ||
+      topicWords.some((w) => /^темп(а|у|ом|е)?$/.test(w)) ||
+      hasAnyStem(topicWords, ["управляющ"]) ||
+      /коммунальн[а-я]*\s+хозяйств/.test(topicNorm) ||
+      /способ[а-я]*\s+управлен/.test(topicNorm) ||
+      /(управлен[а-я]*|управля[а-я]*|обслужива[а-я]*)\s+(наш[а-я]*\s+|эт[а-я]*\s+|мо[а-я]*\s+|многоквартирн[а-я]*\s+)?дом/.test(
+        topicNorm,
+      );
+    if (strong) return true;
+    return (
+      (hasAnyExact(topicWords, ["жкх"]) ||
+        hasAnyStem(topicWords, ["многоквартирн", "жилфонд"])) &&
+      !roadOrLight &&
+      !hasAnyStem(topicWords, utilityIssueStems)
+    );
+  },
+  // 1: Постановление № 1495 — формирование комфортной городской среды
+  ({ topicNorm, topicWords }) =>
+    hasAnyExact(topicWords, ["1495"]) ||
+    hasAnyStem(topicWords, ["благоустрой", "комфортн", "молодежн"]) ||
+    /городск[а-я]*\s+сред/.test(topicNorm) ||
+    /общественн[а-я]*\s+территор/.test(topicNorm) ||
+    topicWords.some((w) => /^парк(а|у|ом|е|и|ов|ам|ами|ах)?$/.test(w)) ||
+    (/программ[а-я]*/.test(topicNorm) &&
+      topicWords.some((w) => /^двор(а|у|ом|е|ы|ов|ам|ами|ах)?$/.test(w))),
+  // 2: Постановление № 1441 — безопасность на водных объектах зимой
+  ({ topicNorm, topicWords }) =>
+    hasAnyExact(topicWords, ["1441"]) ||
+    hasAnyStem(topicWords, ["ледов", "водн", "водоем", "проруб"]) ||
+    topicWords.some((w) => /^(лед|льда|льду|льдом|льде)$/.test(w)) ||
+    /безопасност[а-я]*\s+на\s+вод/.test(topicNorm),
+];
+
+function matchDocs(q, { partial = false } = {}) {
+  const parsed = parseQuery(q);
+  if (!parsed.rawNorm) return partial ? docs.map((_, i) => i) : [];
+  const res = [];
+  docs.forEach((doc, i) => {
+    const strictHit = docRules[i](parsed);
+    const partialHit =
+      partial &&
+      parsed.rawNorm.length >= 2 &&
+      (doc[0].includes(parsed.rawNorm.replace(/\D/g, "") || "\0") ||
+        normalizeText(doc[1]).includes(parsed.rawNorm));
+    if (strictHit || partialHit) res.push(i);
+  });
+  return res;
+}
+
+const docDraftTemplates = {
+  1526:
+    "Прошу разъяснить, какая организация управляет нашим домом и применяется ли к нему постановление № 1526 от 1 декабря 2026 года.",
+  1495:
+    "Прошу уточнить сведения о включении территории в программу благоустройства по постановлению № 1495 от 27 ноября 2026 года.",
+  1441:
+    "Прошу уточнить действующие ограничения на выход на лёд по постановлению № 1441 от 18 ноября 2026 года.",
+};
+
+const demoQueries = [
+  [
+    "У нас в доме не выбрали управляющую компанию. Где посмотреть список организаций?",
+    "Постановление № 1526 (стр. 2 PDF) + отдел ЖКХ",
+  ],
+  [
+    "Яма на дороге возле многоквартирного дома",
+    "Только отдел ЖКХ, без лишнего документа",
+  ],
+  [
+    "Ремонт дороги у школы",
+    "Отделение темы от ориентира — без образования",
+  ],
+  [
+    "Мне дорого ездить на автобусе",
+    "Честный отказ при отсутствии данных в базе",
+  ],
+];
+
+function demoQueriesBlock() {
+  return (
+    '<section class="search-block"><h3 class="search-label">Примеры проверенных запросов</h3>' +
+    demoQueries
+      .map(
+        ([qText, hint]) =>
+          '<button type="button" class="row" data-qfill="' +
+          qText +
+          '"><span><b>' +
+          qText +
+          "</b><small>" +
+          hint +
+          "</small></span>" +
+          svg("search") +
+          "</button>",
+      )
+      .join("") +
+    "</section>"
+  );
+}
+
+const docEvidence = {
+  1526: {
+    pages: "стр. 2 PDF",
+    limit:
+      "Постановление № 1526 не распределяет конкретные дома по адресам — уточняйте обслуживание вашего дома в отделе ЖКХ.",
+  },
+  1495: {
+    pages: "стр. 3–5 PDF",
+    limit:
+      "В таблице указаны планы программы на 2025–2028 годы, а не фактический статус выполнения работ.",
+  },
+  1441: {
+    pages: "стр. 1 PDF",
+    limit:
+      "Документ устанавливает зимние ограничения, но не отражает текущую толщину льда на конкретном водоёме.",
+  },
+};
+
+function searchDocCard(i) {
+  const [num, title, date, txt, link] = docs[i];
+  const [, size, pages, pubDate] = documentsByNumber[num];
+  const ev = docEvidence[num];
+  const shortLink = link.replace(/^https?:\/\//, "");
+  return (
+    '<article class="search-doc">' +
+    row("doc" + i, title, "Постановление № " + num + " · от " + date) +
+    '<p class="search-doc-txt">' +
+    txt +
+    "</p>" +
+    '<div class="search-doc-src">' +
+    ext(link, "Источник: " + shortLink) +
+    '<span class="search-doc-meta">PDF · ' +
+    size +
+    " · " +
+    pages +
+    (ev ? " · сверено по " + ev.pages : "") +
+    " · опубл. " +
+    pubDate +
+    "</span></div></article>"
+  );
+}
+
+const deptRules = [
+  // 0: Приёмная администрации (22235)
+  ({ topicNorm, topicWords }) =>
+    hasAnyStem(topicWords, ["приемн"]) ||
+    /телефон[а-я]*\s+администрац/.test(topicNorm) ||
+    /адрес[а-я]*\s+администрац/.test(topicNorm),
+  // 1: Отдел ЖКХ, капитального ремонта и дорожного хозяйства (21122)
+  ({ rawNorm, topicNorm, topicWords, roadOrLight }) =>
+    roadOrLight ||
+    hasAnyExact(topicWords, ["жкх", "ук", "тсж"]) ||
+    hasAnyStem(topicWords, [
+      "управляющ",
+      "многоквартирн",
+      "коммунальн",
+      "капремонт",
+      "жилфонд",
+      "подъезд",
+      "крыш",
+      "кровл",
+      "отоплен",
+      "теплосет",
+      "водоснабж",
+      "канализац",
+    ]) ||
+    /капитальн[а-я]*\s+ремонт/.test(topicNorm) ||
+    /ремонт[а-я]*\s+(?:дорог(?:и|а|у|е|ой|ою|ам|ами|ах)?|крыш|кровл|подъезд|дом|фасад|тротуар|двор)/.test(
+      topicNorm,
+    ) ||
+    /не\s+горит\s+(фонар|свет|ламп)/.test(rawNorm) ||
+    /нет\s+света\s+(на\s+улиц|у\s+останов|во\s+двор)/.test(rawNorm) ||
+    /(улиц|останов|вечер|двор|дорог(?:а|и|е|у|ам|ами|ах))[а-я]*.*темн[а-я]*/.test(
+      rawNorm,
+    ) ||
+    /темн[а-я]*.*(улиц|останов|вечер|двор|дорог(?:а|и|е|у|ам|ами|ах))/.test(
+      rawNorm,
+    ) ||
+    /(управлен[а-я]*|управля[а-я]*|обслужива[а-я]*)\s+(наш[а-я]*\s+|эт[а-я]*\s+|мо[а-я]*\s+|многоквартирн[а-я]*\s+)?дом/.test(
+      topicNorm,
+    ),
+  // 2: Отдел земельных отношений и муниципального земельного контроля (22898)
+  ({ topicNorm, topicWords }) =>
+    hasAnyStem(topicWords, ["земел", "межев", "кадастр"]) ||
+    topicWords.some((w) => /^земл(я|и|ю|е|ей|ёй)$/.test(w)) ||
+    /(земельн[а-я]*|границ[а-я]*|аренд[а-я]*)\s+участ/.test(topicNorm) ||
+    /участ[а-я]*\s+земл/.test(topicNorm),
+  // 3: Управление по культуре, молодёжной политике и туризму (22686)
+  ({ topicWords }) =>
+    hasAnyStem(topicWords, [
+      "туризм",
+      "турист",
+      "культур",
+      "молодеж",
+      "музе",
+      "библиотек",
+      "экскурс",
+    ]),
+  // 4: Управление социальной защиты населения (21258)
+  ({ topicWords }) =>
+    hasAnyStem(topicWords, [
+      "соцзащит",
+      "социальн",
+      "льгот",
+      "пособ",
+      "субсид",
+      "малоимущ",
+      "инвалид",
+    ]),
+  // 5: Управление образования (22856)
+  ({ topicNorm, topicWords, roadOrLight }) => {
+    if (
+      hasAnyStem(topicWords, ["школ", "детсад", "дошкольн"]) ||
+      /детск[а-я]*\s+сад/.test(topicNorm)
+    ) {
+      return true;
+    }
+    const nonEduFormation =
+      /образован[а-я]*\s+(?:налед|ям|луж|трещин|свалк|мусор|льд|плесен|сосул)/.test(
+        topicNorm,
+      ) ||
+      (roadOrLight &&
+        !hasAnyStem(topicWords, [
+          "учеб",
+          "ученик",
+          "учител",
+          "управлен",
+          "отдел",
+        ]));
+    return hasAnyStem(topicWords, ["образован"]) && !nonEduFormation;
+  },
+  // 6: Отдел архитектуры, строительства и газификации (22891)
+  ({ topicWords }) =>
+    hasAnyStem(topicWords, [
+      "архитектур",
+      "строитель",
+      "стройк",
+      "застрой",
+      "газификац",
+      "градостроит",
+      "перепланиров",
+    ]),
+  // 7: Архивный отдел (22094)
+  ({ topicWords }) => hasAnyStem(topicWords, ["архив"]),
+  // 8: Отдел ЗАГС (22560)
+  ({ topicNorm, topicWords, roadOrLight }) =>
+    hasAnyStem(topicWords, ["загс", "развод"]) ||
+    /свидетельств[а-я]*\s+о\s+(брак|рожден|смерт|развод)/.test(topicNorm) ||
+    /(?:регистрац|заключен|расторжен|вступ)[а-я]*\s+(?:в\s+)?брак/.test(
+      topicNorm,
+    ) ||
+    (topicWords.length <= 2 &&
+      topicWords.some((w) => /^брак(а|у|е|ом)?$/.test(w)) &&
+      !roadOrLight),
+];
+
+function matchDept(q, { partial = false } = {}) {
+  const parsed = parseQuery(q);
+  const norm = parsed.rawNorm;
+  if (!norm) return partial ? departments : [];
+  const digits = norm.replace(/\D/g, "");
+  return departments.filter(([name, num, keys], idx) => {
+    if (
+      digits.length >= (partial ? 2 : 4) &&
+      (num.includes(digits) || ("740144" + num).includes(digits))
+    ) {
+      return true;
+    }
+    if (deptRules[idx](parsed)) return true;
+    if (partial) {
+      const nameNorm = normalizeText(name);
+      if (nameNorm.includes(norm)) return true;
+      if (
+        parsed.rawWords.length === 1 &&
+        norm.length >= 2 &&
+        normalizeText(keys)
+          .split(" ")
+          .some((k) => k.startsWith(norm))
+      ) {
+        return true;
+      }
+    }
+    return false;
+  });
 }
 
 function sync() {
@@ -472,7 +960,7 @@ const directoryIndex = [
   {
     letter: "Э",
     topic: "Культура, туризм и эфиры",
-    title: "Эфир с главой администрации Алексеем Родиным (7 августа)",
+    title: "Эфир с главой администрации Алексеем Родиным (7 августа 2026)",
     meta: "32 мин 31 сек · ok.ru/nesterovonline",
     action: "Смотреть",
     go: "live",
@@ -635,7 +1123,7 @@ function initVariantBIndex() {
 function directory(initialQuery = "") {
   show(
     "Контакты отделов",
-    '<label for="dept">Отдел или тема</label><input id="dept" type="search" placeholder="Например, дороги"><p class="note">Администрация · Нестеров, ул. Черняховского, 20</p><div id="phones">' +
+    '<label for="dept">Отдел или тема</label><input id="dept" type="search" placeholder="Например, дороги"><p class="note">Администрация · Нестеров, ул. Черняховского, 20 (у части служб отдельные адреса, указаны ниже)</p><p id="deptStatus" class="sub" role="status"></p><div id="phones">' +
       departments.map(contact).join("") +
       "</div>" +
       ext(base + "?page_id=23", "Полный справочник администрации") +
@@ -643,10 +1131,15 @@ function directory(initialQuery = "") {
       row("report", "Подготовить обращение"),
   );
   const renderDepts = (val) => {
+    const trimmed = val.trim();
+    const matched = matchDept(trimmed, { partial: true });
     $("phones").innerHTML =
-      matchDept(val.trim()).map(contact).join("") ||
-      '<p role="status">Такой отдел не найден. Уточните в приёмной.</p>' +
-        contact(departments[0]);
+      matched.map(contact).join("") || contact(departments[0]);
+    $("deptStatus").textContent = !trimmed
+      ? ""
+      : matched.length
+        ? "Найдено отделов: " + matched.length
+        : "Такой отдел не найден. Показан телефон приёмной администрации.";
   };
   $("dept").oninput = (e) => renderDepts(e.target.value);
   if (initialQuery) {
@@ -655,7 +1148,25 @@ function directory(initialQuery = "") {
   }
 }
 
-function reportForm() {
+function reportForm(prefillQuery = "") {
+  const incoming = String(prefillQuery || "")
+    .replace(/\s+/g, " ")
+    .trim();
+  let transferNotice = "";
+  if (incoming) {
+    if (!draft.trim()) {
+      draft = incoming;
+      transferNotice =
+        "Запрос перенесён в черновик. Сайт не отправляет обращение — текст хранится только до обновления страницы.";
+    } else if (normalizeText(draft).includes(normalizeText(incoming))) {
+      transferNotice =
+        "Этот запрос уже есть в черновике, ранее введённый текст сохранён. Сайт не отправляет обращение.";
+    } else {
+      draft = draft.replace(/\s+$/, "") + "\n\n" + incoming;
+      transferNotice =
+        "Запрос добавлен в конец черновика, ранее введённый текст сохранён. Сайт не отправляет обращение.";
+    }
+  }
   show(
     "Подготовить обращение",
     '<p class="note">Это черновик. Сайт не отправляет обращение и не загружает файлы на сервер. Текст хранится до обновления страницы. Используйте вымышленные данные.</p>' +
@@ -670,6 +1181,7 @@ function reportForm() {
       row("people", "Связаться по телефону"),
   );
   $("draft").value = draft;
+  if (transferNotice) $("notice").textContent = transferNotice;
   $("draft").oninput = (e) => {
     draft = e.target.value;
     $("notice").textContent = "";
@@ -706,18 +1218,23 @@ function frame() {
       "Запустите видео и остановите его на нужном кадре.";
     return;
   }
-  video.pause();
-  const canvas = document.createElement("canvas"),
-    scale = Math.min(1, 1920 / Math.max(video.videoWidth, video.videoHeight));
-  canvas.width = Math.round(video.videoWidth * scale);
-  canvas.height = Math.round(video.videoHeight * scale);
-  canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
-  const link = document.createElement("a");
-  link.href = canvas.toDataURL("image/jpeg", 0.9);
-  link.download = "nesterov-kadr.jpg";
-  link.click();
-  $("resultFile").textContent =
-    "Кадр подготовлен. Проверьте загрузки браузера. Файл в приёмную не отправлен.";
+  try {
+    video.pause();
+    const canvas = document.createElement("canvas"),
+      scale = Math.min(1, 1920 / Math.max(video.videoWidth, video.videoHeight));
+    canvas.width = Math.round(video.videoWidth * scale);
+    canvas.height = Math.round(video.videoHeight * scale);
+    canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+    const link = document.createElement("a");
+    link.href = canvas.toDataURL("image/jpeg", 0.9);
+    link.download = "nesterov-kadr.jpg";
+    link.click();
+    $("resultFile").textContent =
+      "Кадр подготовлен. Проверьте загрузки браузера. Файл в приёмную не отправлен.";
+  } catch {
+    $("resultFile").textContent =
+      "Не удалось сохранить кадр в этом браузере. Продолжите без кадра или сделайте снимок экрана.";
+  }
 }
 
 async function copyText() {
@@ -752,20 +1269,7 @@ offline();
 const cards = (a) => a.map((v) => row(...v)).join("");
 
 function list(q) {
-  const clean = q.toLowerCase().replaceAll("ё", "е").trim();
-  const terms = clean
-    .split(/[^а-яa-z0-9]+/)
-    .filter((w) => w.length > 2 || w === "ук");
-  if (!clean) return cards(catalog);
-  return cards(
-    catalog.filter((x, i) =>
-      terms.some(
-        (w) =>
-          [...x, docs[i][5]].join(" ").toLowerCase().includes(w) ||
-          docs[i][5].split(" ").some((k) => k.length > 2 && w.startsWith(k)),
-      ),
-    ),
-  );
+  return cards(matchDocs(q, { partial: true }).map((i) => catalog[i]));
 }
 
 function clearFile() {
@@ -914,6 +1418,45 @@ function downloadDocument(num) {
     "</span></a>"
   );
 }
+const publicationRules = [
+  // 0: Аренда участка на Шоссейной улице в Уварове
+  (norm, words) =>
+    hasAnyStem(words, ["уваров", "шоссейн", "подсобн"]) ||
+    hasAnyExact(words, ["лпх"]) ||
+    /39:08:290001:176/.test(norm) ||
+    (hasAnyStem(words, ["аренд"]) &&
+      hasAnyStem(words, ["участ", "земел", "земл"])),
+  // 1: Охрана хвойных деревьев перед праздниками
+  (norm, words) =>
+    hasAnyStem(words, ["хвойн", "елк", "сосн", "леснич", "вырубк"]) ||
+    words.some((w) => /^(ель|ели|елей|рубк[а-я]*)$/.test(w)) ||
+    (hasAnyStem(words, ["новогод"]) && hasAnyStem(words, ["дерев", "лес"])),
+  // 2: Как проверить границы земельного участка
+  (norm, words) =>
+    hasAnyStem(words, ["росреестр", "егрн", "межев"]) ||
+    (hasAnyStem(words, ["границ"]) &&
+      hasAnyStem(words, ["участ", "земел", "земл"])),
+  // 3: Обновлена кадастровая стоимость земельных участков
+  (norm, words) => hasAnyStem(words, ["кадастр"]),
+  // 4: Какие организации могут управлять многоквартирными домами (№ 1526)
+  (norm, words, parsed) => docRules[0](parsed),
+  // 5: Реестр общедоступных парковок округа
+  (norm, words) => hasAnyStem(words, ["парков", "стоянк"]),
+];
+
+function matchPublications(q, excludeDoc0) {
+  const parsed = parseQuery(q);
+  if (!parsed.rawNorm) return [];
+  const res = [];
+  publications.forEach((post, i) => {
+    if (i === 4 && excludeDoc0) return;
+    if (publicationRules[i](parsed.topicNorm, parsed.topicWords, parsed)) {
+      res.push([post, i]);
+    }
+  });
+  return res;
+}
+
 function newsRow(item, index) {
   return row("story" + index, item[3], item[1] + " · " + item[2]);
 }
@@ -946,20 +1489,35 @@ function go(k, photoIndex) {
   if (k.startsWith("loc")) return selectPlace(Number(k.slice(3)));
   if (k.match(/^doc[0-2]$/)) {
     const [num, t, date, txt, link] = docs[+k[3]];
+    const ev = docEvidence[num];
     return show(
       "Постановление № " + num,
       '<p class="sub">' +
         date +
+        (ev ? " · Сверено по " + ev.pages : "") +
         "</p><h3>" +
         t +
         '</h3><div class="info"><b>Коротко о документе</b><br>' +
         txt +
+        (ev ? "<br><small>" + ev.limit + "</small>" : "") +
         "</div>" +
         downloadDocument(num) +
         ext(link, "Страница постановления на сайте администрации") +
         (num === "1526" ? contact(departments[1]) : "") +
-        cards([people, report, ["docs", "Все документы"]]),
+        cards([
+          people,
+          [
+            "reportFromDoc" + k[3],
+            "Подготовить обращение по постановлению № " + num,
+            "Откроет редактируемый черновик без отправки",
+          ],
+          ["docs", "Все документы"],
+        ]),
     );
+  }
+  if (k.match(/^reportFromDoc[0-2]$/)) {
+    const num = docs[+k.slice(-1)][0];
+    return reportForm(docDraftTemplates[num] || "");
   }
   switch (k) {
     case "close":
@@ -984,7 +1542,13 @@ function go(k, photoIndex) {
               ),
             )
             .join("") +
-          '<p class="sub">В прототипе доступна часть населённых пунктов.</p>',
+          '<p class="sub">В быстром выборе показаны центр округа и 4 посёлка. Все остальные населённые пункты входят в три территориальных отдела:</p>' +
+          '<details class="source-check"><summary>Территориальные отделы округа (по admnesterov.ru)</summary><ul>' +
+          "<li><b>Пригородный теротдел:</b> Пригородное, Чернышевское, Детское, Луговое, Чапаево, Раздольное, Бабушкино, Первомайское, Петровское, Невское, Пушкино и др. (19 посёлков).</li>" +
+          "<li><b>Илюшинский теротдел:</b> Илюшино, Ясная Поляна, Сосновка, Хуторское, Чкалово, Совхозное, Дивное, Калиново, Фурмановка, Заводское и др. (16 посёлков).</li>" +
+          "<li><b>Чистопрудненский теротдел:</b> Чистые Пруды, Краснолесье, Токаревка, Калинино, Уварово, Ильинское, Знаменка, Лесистое, Пугачёво, Озерки и др. (19 посёлков).</li>" +
+          "</ul></details>" +
+          ext(base + "?page_id=12775", "Раздел «Район» на admnesterov.ru"),
       );
     case "news":
       return show(
@@ -1024,25 +1588,61 @@ function go(k, photoIndex) {
           visit,
           ["symbols", "Символика"],
           ["access", "Доступность"],
+          [
+            "about",
+            "О прототипе и проверке",
+            "База на 15 декабря, безопасность и ограничения пилота",
+          ],
         ]) + ext(base, "Администрация округа"),
+      );
+    case "about":
+      return show(
+        "О прототипе и проверке",
+        '<div class="info"><b>Статус и безопасность</b><br>Локальный статический прототип портала Нестеровского округа. Обращения сайтом не отправляются, черновик хранится в браузере только до обновления страницы, видео обрабатывается локально (0 внешних HTTP-запросов, 0 ₽ на запрос).</div>' +
+          "<h3>Сверенная база на 15 декабря 2026 года</h3>" +
+          "<p>3 постановления PDF с контрольными суммами (№ 1526, 1495, 1441), 6 публикаций admnesterov.ru, 9 отделов администрации с проверенными адресами и графиками, запись эфира 7 августа 2026 года (32:31) и гид по округу.</p>" +
+          demoQueriesBlock() +
+          "<h3>Что требуется перед официальным пилотом</h3>" +
+          "<p>Подтверждение прав на локальные фото и символику, ручная расшифровка эфира с таймкодами, согласование официального канала подачи обращений по 59-ФЗ и регламента ПДн, а при масштабировании каталога — серверный адаптер поиска с обязательной проверкой цитат.</p>" +
+          '<button type="button" class="secondary" data-go="close">Закрыть</button>',
       );
     case "docs":
       show(
         "Документы",
-        '<label for="filter">Номер или тема</label><input id="filter" type="search" placeholder="Например, 1526"><div id="docsList" aria-live="polite">' +
+        '<label for="filter">Номер или тема</label><input id="filter" type="search" placeholder="Например, 1526"><p id="docsStatus" class="sub" role="status"></p><div id="docsList">' +
           list("") +
           "</div>" +
           ext(base + "?page_id=12978", "Все документы на сайте округа"),
       );
-      $("filter").oninput = (e) =>
-        ($("docsList").innerHTML =
-          list(e.target.value) ||
-          "<p>Среди загруженных документов совпадений нет.</p>");
+      $("filter").oninput = (e) => {
+        const val = e.target.value.trim();
+        const count = matchDocs(val, { partial: true }).length;
+        $("docsList").innerHTML =
+          list(val) ||
+          "<p>Среди загруженных документов совпадений нет.</p>";
+        $("docsStatus").textContent = val
+          ? count
+            ? "Найдено документов: " + count
+            : "Совпадений не найдено."
+          : "";
+      };
       return;
     case "people":
       return directory();
     case "report":
       return reportForm();
+    case "reportFromSearch": {
+      let queryToTransfer = lastSearchQuery;
+      if (
+        loc > 0 &&
+        queryToTransfer &&
+        !/^(№\s*)?\d+$/.test(queryToTransfer) &&
+        !normalizeText(queryToTransfer).includes(normalizeText(places[loc]))
+      ) {
+        queryToTransfer = places[loc] + ": " + queryToTransfer;
+      }
+      return reportForm(queryToTransfer);
+    }
     case "clear":
       draft = "";
       $("draft").value = "";
@@ -1072,9 +1672,18 @@ function go(k, photoIndex) {
     case "live":
       return show(
         "Эфиры главы администрации",
-        '<p class="sub">7 августа · 32 минуты 31 секунда</p><h3>Прямая линия с Алексеем Родиным</h3><p>Запись размещена в сообществе администрации округа в Одноклассниках. Ищите публикацию от 7 августа.</p>' +
-          ext("https://ok.ru/nesterovonline", "Открыть сообщество округа") +
-          '<div class="info">Поиск по расшифровке и переход к минуте ответа запланированы для следующей версии.</div>' +
+        '<p class="sub">7 августа 2026 года · 32 минуты 31 секунда · ЦУР Калининградской области</p>' +
+          "<h3>Прямая линия с Алексеем Родиным</h3>" +
+          "<p>Запись эфира опубликована в официальном сообществе округа в Одноклассниках (карточка публикации на стене датирована 6 августа 2026 года). В открытом описании указаны две темы: водоснабжение округа и ремонт автомобильных дорог в муниципалитете.</p>" +
+          ext(
+            "https://ok.ru/nesterovonline/topic/158157030489559",
+            "Открыть запись эфира 7 августа 2026",
+          ) +
+          ext(
+            "https://ok.ru/nesterovonline",
+            "Сообщество округа в Одноклассниках",
+          ) +
+          '<div class="info"><b>Что проверено и чего пока нет</b><br>Проверены дата (7 августа 2026 года), длительность (32:31), прямая ссылка на пост и темы в описании. Расшифровка и таймкоды ответов не проверялись и в прототипе не указаны.</div>' +
           cards([report, people]),
       );
     case "photo": {
@@ -1101,6 +1710,39 @@ function go(k, photoIndex) {
           '">'
         : "";
       const guide = placeGuides[loc];
+      let guideNote =
+        "Перед поездкой уточните часы работы и доступность маршрута для людей на колясках.";
+      let extraGuide = "";
+      if (loc === 0 || loc === 4) {
+        guideNote =
+          "Действующий железнодорожный мост; в разных открытых источниках приводятся отличающиеся размеры (высота 21–25 м). Условия подхода, безопасность и доступность маршрута не проверялись — уточняйте перед поездкой.";
+        extraGuide =
+          ext(
+            "https://visit-kaliningrad.ru/entertainment/sights/bridges/zheleznodorozhnyy-most-cherez-reku-krasnuyu/",
+            "О мосте на туристическом портале области",
+          ) +
+          ext(
+            base + "?page_id=12994",
+            "Раздел «Город и район» на admnesterov.ru",
+          );
+      } else if (loc === 5) {
+        guideNote =
+          "Официальное название с декабря 2024 года — Литературный музей в посёлке Чистые Пруды (ранее — Мемориальный музей К. Донелайтиса). Условия безбарьерного входа в исторические здания не проверялись — уточняйте перед поездкой.";
+        extraGuide =
+          '<section class="dept"><h3>Литературный музей в посёлке Чистые Пруды (филиал КОИХМ)</h3>' +
+          '<p class="note">Ориентировочно: вт–вс 10:00–18:00 (касса до 17:00), пн — выходной. Актуальный график уточняйте по телефону.</p>' +
+          '<a href="tel:+74014493227" aria-label="Позвонить. Литературный музей в посёлке Чистые Пруды, +7 (40144) 9-32-27">' +
+          svg("phone") +
+          "+7 (40144) 9-32-27</a></section>" +
+          ext(
+            "https://koihm.ru/museums/literary",
+            "Страница музея на сайте КОИХМ",
+          ) +
+          ext(
+            "https://visit-kaliningrad.ru/entertainment/culture/museums/literaturnyy-muzey-v-p-chistye-prudy/",
+            "Карточка музея на visit-kaliningrad.ru",
+          );
+      }
       return show(
         "Гид по округу",
         '<p class="sub">' +
@@ -1111,15 +1753,12 @@ function go(k, photoIndex) {
           image +
           "<p>" +
           guide.text +
-          '</p><div class="info">Перед поездкой уточните часы работы и доступность маршрута для людей на колясках.</div>' +
+          '</p><div class="info">' +
+          guideNote +
+          "</div>" +
           row("guidePlace", "Выбрать населённый пункт") +
           contact(departments[3]) +
-          (loc === 0 || loc === 4
-            ? ext(
-                "https://visit-kaliningrad.ru/news/news/KapitalnyyremontarochnogozheleznodorozhnogomostavTokarevke/",
-                "О мосте на туристическом портале области",
-              )
-            : ""),
+          extraGuide,
       );
     }
   }
@@ -1144,91 +1783,259 @@ document.addEventListener("click", (e) => {
   }
   const b = e.target.closest("[data-go]");
   if (b) go(b.dataset.go, b.dataset.photo);
-  else if (
-    d &&
-    e.target === d &&
-    e.target.getBoundingClientRect().top > e.clientY
-  )
-    d.close();
+  else if (d && e.target === d) {
+    const r = d.getBoundingClientRect();
+    if (
+      e.clientX < r.left ||
+      e.clientX > r.right ||
+      e.clientY < r.top ||
+      e.clientY > r.bottom
+    ) {
+      d.close();
+    }
+  }
 });
 
 if ($("search")) {
   $("search").onsubmit = (e) => {
     e.preventDefault();
-    let q = $("query").value.toLowerCase().trim(),
-      out = "";
-    if (!q)
-      out = cards([
-        ["docs", "Документы", "Попробуйте «1526» или «управляющая компания»"],
-        people,
-        report,
-        live,
-        visit,
-      ]);
-    else {
-      out = list(q);
-      if (/родин|глав[аеыу]|личн.*при[её]м|график|запис[ьи].*при[её]м/.test(q))
-        out += row(
+    const rawQuery = $("query").value.replace(/\s+/g, " ").trim();
+    const q = normalizeText(rawQuery);
+    lastSearchQuery = rawQuery;
+    let out = "";
+    if (!q) {
+      out =
+        cards([
+          ["docs", "Документы", "Попробуйте «1526» или «управляющая компания»"],
+          people,
+          report,
+          live,
+          visit,
+        ]) + demoQueriesBlock();
+    } else {
+      const t0 =
+        typeof performance !== "undefined" ? performance.now() : Date.now();
+      const parsed = parseQuery(rawQuery);
+      const words = parsed.rawWords;
+      const topicNorm = parsed.topicNorm;
+      const topicWords = parsed.topicWords;
+      const matchedDocs = matchDocs(rawQuery, { partial: false });
+      const matchedDepts = matchDept(rawQuery, { partial: false });
+      matchedDocs.forEach((docIdx) => {
+        if (docIdx in docDeptMap) {
+          const linked = departments[docDeptMap[docIdx]];
+          if (linked && !matchedDepts.some((item) => item[1] === linked[1])) {
+            matchedDepts.push(linked);
+          }
+        }
+      });
+      const matchedStories = matchPublications(
+        rawQuery,
+        matchedDocs.includes(0),
+      );
+      const elapsedMs = Math.max(
+        0.1,
+        (typeof performance !== "undefined" ? performance.now() : Date.now()) -
+          t0,
+      ).toFixed(1);
+      const extraRows = [];
+
+      if (
+        hasAnyStem(words, ["родин"]) ||
+        words.some((w) => /^глав[аеыу]$/.test(w)) ||
+        /личн[а-я]*\s+прием/.test(q) ||
+        /график[а-я]*\s+прием/.test(q) ||
+        /запис[ьяи][а-я]*\s+.*прием/.test(q)
+      ) {
+        extraRows.push([
           "head",
           "Алексей Владимирович Родин",
           "Глава администрации · График и запись на приём",
+        ]);
+      }
+      if (hasAnyStem(topicWords, ["символ", "герб", "флаг"])) {
+        extraRows.push(["symbols", "Символика округа и России"]);
+      }
+      if (hasAnyStem(topicWords, ["новост", "извещен", "публикац"])) {
+        extraRows.push(["news", "Новости и извещения"]);
+      }
+      if (
+        matchedDocs.length === 0 &&
+        hasAnyStem(topicWords, ["документ", "постановлен", "решени"])
+      ) {
+        extraRows.push(["docs", "Документы", "Проверенные постановления с PDF"]);
+      }
+      if (
+        hasAnyStem(words, ["эфир", "родин", "трансляц", "видеоприем"]) ||
+        /прям[а-я]*\s+лин/.test(q)
+      ) {
+        extraRows.push(live);
+      }
+      const tourismIntent =
+        hasAnyStem(topicWords, [
+          "туризм",
+          "турист",
+          "прогул",
+          "путешеств",
+          "достопримеч",
+          "маршрут",
+          "экскурс",
+          "музе",
+          "донелайтис",
+          "виштын",
+          "досуг",
+        ]) ||
+        topicWords.some((w) => /^(гид|пущ[аеуи]|башн[а-я]*)$/.test(w));
+      const placeOnlyIntent =
+        matchedDocs.length === 0 &&
+        matchedDepts.length === 0 &&
+        (hasAnyStem(words, ["краснолес", "токарев"]) ||
+          /чист[а-я]*\s+пруд/.test(q) ||
+          /ясн[а-я]*\s+полян/.test(q));
+      if (tourismIntent || placeOnlyIntent) {
+        extraRows.push(visit);
+      }
+
+      const contactIntent = hasAnyStem(topicWords, [
+        "телефон",
+        "позвон",
+        "контакт",
+        "приемн",
+        "отдел",
+        "справочник",
+        "адрес",
+      ]);
+      const appealIntent =
+        hasAnyStem(topicWords, ["обращ", "жалоб", "пожалов", "черновик"]) ||
+        /сообщ[а-я]*\s+о\s+проблем/.test(topicNorm);
+
+      const hasMatch =
+        matchedDocs.length > 0 ||
+        matchedDepts.length > 0 ||
+        matchedStories.length > 0 ||
+        extraRows.length > 0 ||
+        contactIntent ||
+        appealIntent;
+
+      const appealSection =
+        '<section class="search-block search-appeal">' +
+        '<h3 class="search-label">Подготовить обращение</h3>' +
+        '<p class="note">Если в черновике уже есть текст, запрос добавится в конец. Вы сможете всё отредактировать перед отправкой. Сайт не отправляет обращение и хранит черновик только до обновления страницы.</p>' +
+        '<button class="primary" data-go="reportFromSearch">Подготовить обращение по запросу</button>' +
+        "</section>";
+
+      const auditNotes = [
+        "Режим: локальный поиск без внешнего ИИ и передачи данных (" +
+          elapsedMs +
+          " мс · 0 сетевых запросов · 0 ₽).",
+        "Сверенные данные на 15 декабря 2026 года: 3 постановления PDF (№ 1526, 1495, 1441), 6 публикаций admnesterov.ru, 9 отделов.",
+      ];
+      if (parsed.removedLandmarks.length > 0) {
+        auditNotes.push(
+          "Ориентир отделён от темы («" +
+            parsed.removedLandmarks.map(escapeHtml).join("», «") +
+            "»), чтобы не подставлять лишние отделы и документы.",
         );
-      if (/символ|герб|флаг/.test(q))
-        out += row("symbols", "Символика округа и России");
-      if (/новост|извещен|публикац/.test(q))
-        out += row("news", "Новости и извещения");
-      const words = q
-        .replaceAll("ё", "е")
-        .split(/[^а-я0-9]+/)
-        .filter((w) => w.length >= 3);
-      publications.forEach((post, i) => {
-        if (i === 4 && out.includes('data-go="doc0"')) return;
-        const text = post
-          .slice(2, 5)
-          .join(" ")
-          .toLowerCase()
-          .replaceAll("ё", "е");
+      }
+      if (matchedDocs.length > 0) {
+        matchedDocs.forEach((docIdx) => {
+          const num = docs[docIdx][0];
+          const ev = docEvidence[num];
+          if (ev) {
+            auditNotes.push(
+              "Постановление № " + num + " (" + ev.pages + "): " + ev.limit,
+            );
+          }
+        });
+      } else {
+        auditNotes.push(
+          "Подходящее постановление не найдено — документ не подставлялся.",
+        );
+      }
+      if (matchedDepts.length > 0) {
+        auditNotes.push(
+          "Подобранный отдел: " +
+            matchedDepts.map((item) => item[0]).join("; ") +
+            ".",
+        );
+      } else if (!hasMatch) {
+        auditNotes.push(
+          "Честный отказ: в локальном каталоге нет подтверждённого совпадения.",
+        );
+      }
+      const verificationDetails =
+        '<details class="source-check"><summary>Как подобран результат и границы проверки</summary><ul>' +
+        auditNotes.map((line) => "<li>" + line + "</li>").join("") +
+        "</ul></details>";
+
+      if (!hasMatch) {
+        out =
+          '<p class="search-empty">По этому запросу ничего не найдено. Подходящих документов и отделов в локальной базе нет — можно уточнить вопрос в приёмной или подготовить обращение.</p>' +
+          appealSection +
+          verificationDetails +
+          '<section class="search-block"><h3 class="search-label">Другие разделы</h3>' +
+          cards([people, ["docs", "Документы"]]) +
+          "</section>";
+      } else {
+        if (matchedDocs.length > 0) {
+          out +=
+            '<section class="search-block"><h3 class="search-label">' +
+            (matchedDocs.length === 1
+              ? "Подходящий документ"
+              : "Подходящие документы") +
+            "</h3>" +
+            matchedDocs.map(searchDocCard).join("") +
+            "</section>";
+        } else if (matchedDepts.length > 0) {
+          out +=
+            '<p class="note search-no-doc">Подходящего постановления среди загруженных документов нет.</p>';
+        }
+
+        if (matchedDepts.length > 0) {
+          out +=
+            '<section class="search-block"><h3 class="search-label">' +
+            (matchedDepts.length === 1
+              ? "Подходящий отдел"
+              : "Подходящие отделы") +
+            "</h3>" +
+            matchedDepts.map(contact).join("") +
+            "</section>";
+        }
+
+        if (matchedStories.length > 0 || extraRows.length > 0) {
+          out +=
+            '<section class="search-block"><h3 class="search-label">Материалы и разделы</h3>' +
+            matchedStories.map(([post, idx]) => newsRow(post, idx)).join("") +
+            cards(extraRows) +
+            "</section>";
+        }
+
+        out += appealSection + verificationDetails;
+
+        const fallbackRows = [people];
         if (
-          words.some(
-            (w) =>
-              text.includes(w) ||
-              post[5].split(" ").some((key) => w.startsWith(key)),
-          )
-        )
-          out += newsRow(post, i);
-      });
-      if (q.length > 1) out += matchDept(q).map(contact).join("");
-      if (/документ|постановлен|решени/.test(q) && !out)
-        out += row("docs", "Документы");
-      if (/эфир|глав[аы]|родин|видео|конференц|трансляц/.test(q))
-        out += row(...live);
-      if (
-        /тури|гост|культур|путеше|прогул|посмотр|краснолес|токарев|чистые пруды|ясная поляна|виштын|пуща|гид|маршрут|башн|досуг/.test(
-          q,
-        )
-      )
-        out += row(...visit);
-      if (
-        out ||
-        /телефон|позвон|контакт|при[её]мн|управлен|отдел|адрес|связ/.test(q)
-      )
-        out += row(...people);
-      if (
-        out ||
-        /фонар|дорог|ям[ауы]|заяв|свет|обращ|освещ|жалоб|сообщ|проблем/.test(q)
-      )
-        out += row(...report);
+          appealIntent &&
+          matchedDocs.length === 0 &&
+          !extraRows.some((r) => r[0] === "docs")
+        ) {
+          fallbackRows.push(["docs", "Документы"]);
+        }
+        out +=
+          '<section class="search-block"><h3 class="search-label">Справочник</h3>' +
+          cards(fallbackRows) +
+          "</section>";
+      }
     }
     show(
       q ? "Результаты поиска" : "Что вы ищете?",
       '<p id="term" class="sub"></p>' +
-        (out ||
-          "<p>По этому запросу ничего не найдено. Можно уточнить вопрос в приёмной.</p>" +
-            cards([people, report, ["docs", "Документы"]])) +
-        '<button class="primary" data-go="close">Вернуться на главную</button>',
+        out +
+        '<button class="' +
+        (q ? "secondary" : "primary") +
+        '" data-go="close">Вернуться на главную</button>',
     );
     $("term").textContent = q
-      ? "«" + q + "» · Поиск по сайту"
+      ? "«" + rawQuery + "» · Поиск по сайту"
       : "Выберите раздел или введите запрос на главной.";
   };
 }
