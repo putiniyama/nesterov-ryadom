@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Нестеровский округ · Вариант Б — Чистый поиск и фотогалерея (в духе Рейкьявика)</title>
+    <link rel="stylesheet" href="shared.css" />
+    <link rel="stylesheet" href="variant-b.css" />
+  </head>
+  <body>
+    <a class="jump" href="#main">К содержанию</a>
+
+    <div class="statebar">
+      <div class="statebar-in">
+        <span class="statebar-id">
+          <img
+            src="assets/flag.svg"
+            alt="Государственный флаг Российской Федерации"
+            width="21"
+            height="14"
+          />
+          <span>Калининградская область</span>
+          <span class="proto-pill">Прототип</span>
+        </span>
+        <nav class="vswitch" aria-label="Переключение вариантов главной">
+          <a href="variant-a.html">А · Панорама</a>
+          <a href="variant-b.html" aria-current="page">Б · Поиск</a>
+          <a href="variant-c.html">В · Город</a>
+          <a href="variants.html">Все 3</a>
+        </nav>
+      </div>
+    </div>
+
+    <header class="r-head">
+      <div class="r-wrap r-head-in">
+        <div class="r-brand">
+          <img
+            class="crest"
+            src="assets/municipality.png"
+            alt="Герб Нестеровского муниципального округа"
+          />
+          <div class="r-brand-txt">
+            <strong>Нестеровский округ</strong>
+            <small>Администрация · Прототип</small>
+          </div>
+        </div>
+
+        <div class="r-head-right">
+          <a class="r-tel" href="tel:+74014422235">+7 (40144) 2-22-35</a>
+          <button
+            data-go="access"
+            class="r-sq-outline"
+            aria-label="Доступность"
+            title="Доступность"
+          >
+            Аа
+          </button>
+          <button
+            data-go="menu"
+            class="r-sq-solid"
+            aria-label="Меню"
+          >
+            <i data-icon="menu"></i>
+            <span>Меню</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main id="main" tabindex="-1">
+      <div class="net" role="status" hidden></div>
+
+      <!-- Reykjavík Search-First White Hero: Zero visual clutter behind text -->
+      <section class="r-hero" aria-label="Поиск и быстрые услуги">
+        <div class="r-wrap">
+          <div class="r-hero-top">
+            <h1>Здравствуйте, чем вам помочь?</h1>
+            <button class="place r-place" data-go="place">
+              <i data-icon="pin"></i>
+              <span id="locality">Весь округ</span>
+              <i data-icon="down"></i>
+            </button>
+          </div>
+
+          <form class="r-search" role="search" id="search">
+            <input
+              type="search"
+              id="query"
+              placeholder="№ 1526, телефон отдела или тема"
+              data-placeholder="№ 1526, телефон отдела или тема"
+              aria-label="Поиск по округу"
+              autocomplete="off"
+              maxlength="160"
+            />
+            <button type="submit" class="r-search-btn" aria-label="Найти">
+              <i data-icon="search"></i>
+              <span>Найти</span>
+            </button>
+          </form>
+
+          <div class="r-tags" aria-label="Частые задачи и разделы">
+            <button type="button" data-go="doc0">Постановление № 1526</button>
+            <button type="button" data-qfill="управляющая компания">Управляющие компании</button>
+            <button type="button" data-qfill="дороги">Дороги и освещение</button>
+            <button type="button" data-go="people">Контакты отделов</button>
+            <button type="button" data-go="report">Подать обращение</button>
+            <button type="button" data-go="live">Эфир главы 7 августа</button>
+            <button type="button" data-qfill="земля">Земельные участки</button>
+            <button type="button" data-qfill="загс">ЗАГС</button>
+            <button type="button" data-qfill="образование">Образование</button>
+            <button type="button" data-go="visit">Гид по округу</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Full-Width Real Nesterov Photo Banner with Floating Blue CTA & Vertical Bar Pagination -->
+      <section class="r-banner-sec" aria-label="Фотогалерея Нестерова">
+        <div class="r-wrap">
+          <figure class="r-banner">
+            <img
+              id="citySlideImg"
+              src="assets/photo-platforma.jpg"
+              alt="Молодёжный центр «ПлатФорма» в Нестерове"
+              width="1400"
+              height="934"
+            />
+            <div class="r-banner-veil" aria-hidden="true"></div>
+            <figcaption class="r-banner-overlay">
+              <div class="r-banner-left">
+                <span class="r-banner-tag" id="citySlideTag">Современный Нестеров</span>
+                <strong id="citySlideTitle">Молодёжный центр «ПлатФорма»</strong>
+                <p id="citySlideNote">Стеклянный фасад и открытое общественное пространство в центре города</p>
+                <button type="button" class="r-banner-cta" id="citySlideBtn" data-go="live">
+                  <span>Эфиры и жизнь округа</span>
+                  <i data-icon="arrow"></i>
+                </button>
+              </div>
+
+              <div class="r-vbars" role="group" aria-label="Переключение фотографий Нестерова">
+                <button type="button" data-city-slide="0" aria-pressed="true" aria-label="Кадр 1: Центр ПлатФорма">
+                  <span class="vbar"></span><small>01</small>
+                </button>
+                <button type="button" data-city-slide="1" aria-pressed="false" aria-label="Кадр 2: Пожарное депо">
+                  <span class="vbar"></span><small>02</small>
+                </button>
+                <button type="button" data-city-slide="2" aria-pressed="false" aria-label="Кадр 3: Улицы Нестерова">
+                  <span class="vbar"></span><small>03</small>
+                </button>
+              </div>
+            </figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <!-- Reykjavík Spotlight Trio: crisp 1px cards with thin colored top rules & dash links -->
+      <section class="r-spotlight" aria-label="Три главные задачи">
+        <div class="r-wrap">
+          <div class="r-spot-grid">
+            <button class="act r-spot-card top-blue" data-go="docs">
+              <span class="r-spot-kicker">Документы</span>
+              <b>Найти постановление округа</b>
+              <small>№ 1526 об управляющих компаниях, № 1495, № 1441 и ссылки на оригиналы</small>
+              <span class="r-dash-link">— Открыть документы</span>
+            </button>
+
+            <button class="act r-spot-card top-pine" data-go="people">
+              <span class="r-spot-kicker">Справочник</span>
+              <b>Позвонить в нужный отдел</b>
+              <small>Приёмная и 8 подразделений с прямым поиском по теме и звонком по tel:</small>
+              <span class="r-dash-link">— Открыть контакты</span>
+            </button>
+
+            <button class="act r-spot-card top-ember" data-go="report">
+              <span class="r-spot-kicker">Электронная приёмная</span>
+              <b>Подготовить обращение</b>
+              <small>Черновик на устройстве, сохранение кадра JPG из видео и переход в приёмную</small>
+              <span class="r-dash-link">— Подготовить текст</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Editorial 2-Column Board: Official Notices + Broadcasts & Settlements -->
+      <section class="r-board" aria-labelledby="near">
+        <div class="r-wrap">
+          <div class="r-board-head">
+            <h2 id="near">Официальная доска и жизнь округа</h2>
+            <div class="r-place-row" role="group" aria-label="Населённый пункт округа">
+              <button type="button" data-place-chip="0" aria-pressed="true">Весь округ</button>
+              <button type="button" data-place-chip="1" aria-pressed="false">Нестеров</button>
+              <button type="button" data-place-chip="2" aria-pressed="false">Краснолесье</button>
+              <button type="button" data-place-chip="3" aria-pressed="false">Ясная Поляна</button>
+              <button type="button" data-place-chip="4" aria-pressed="false">Токаревка</button>
+              <button type="button" data-place-chip="5" aria-pressed="false">Чистые Пруды</button>
+            </div>
+          </div>
+
+          <div class="r-cols">
+            <div class="r-notices">
+              <h3>Последние постановления</h3>
+              <ul class="r-notice-list">
+                <li>
+                  <button data-go="doc0">
+                    <span class="r-nmeta"><span class="r-ntag">ЖКХ</span> № 1526 · 1 декабря 2026</span>
+                    <b>Управляющие организации для многоквартирных домов</b>
+                    <span class="r-dash-link">— Читать карточку</span>
+                  </button>
+                </li>
+                <li>
+                  <button data-go="doc1">
+                    <span class="r-nmeta"><span class="r-ntag">Среда</span> № 1495 · 27 ноября 2026</span>
+                    <b>Изменения в программе «Формирование комфортной городской среды»</b>
+                    <span class="r-dash-link">— Читать карточку</span>
+                  </button>
+                </li>
+                <li>
+                  <button data-go="doc2">
+                    <span class="r-nmeta"><span class="r-ntag">Безопасность</span> № 1441 · 18 ноября 2026</span>
+                    <b>Безопасность на водных объектах зимой</b>
+                    <span class="r-dash-link">— Читать карточку</span>
+                  </button>
+                </li>
+              </ul>
+              <button class="r-all-btn" data-go="docs">— Все документы на сайте</button>
+            </div>
+
+            <div class="r-editorial">
+              <article class="r-lead-live">
+                <img
+                  src="assets/photo-monument.jpg"
+                  alt="Сквер и памятник Герою Советского Союза С. К. Нестерову"
+                  width="1000"
+                  height="1499"
+                />
+                <div class="r-lead-copy">
+                  <span class="r-nmeta">Прямой эфир · 7 августа · 32 мин 31 сек</span>
+                  <h3>Прямая линия с главой администрации Алексеем Родиным</h3>
+                  <p>
+                    Запись размещена в сообществе администрации округа в Одноклассниках. Поиск по таймкодам планируется в следующей версии.
+                  </p>
+                  <button class="r-dash-btn" data-go="live">— Где смотреть запись</button>
+                </div>
+              </article>
+
+              <article class="r-local-box">
+                <span class="r-nmeta" id="placeGuideSpot">Нестеров, Роминтская пуща, Виштынец</span>
+                <h3 id="placeGuideTitle">С чего начать прогулку по округу</h3>
+                <p id="placeGuideText">
+                  Выберите населённый пункт, чтобы увидеть ориентиры, контакты и сразу подставить место в черновик обращения.
+                </p>
+                <button class="r-dash-btn" data-go="visit">
+                  <span id="tour">— Откройте для себя Нестеров</span>
+                </button>
+              </article>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Reykjavík-inspired motif divider + structured white footer -->
+    <div class="r-motif-strip" aria-hidden="true">
+      <div class="r-wrap">
+        <img src="assets/neon-motif.svg" alt="" width="640" height="72" />
+      </div>
+    </div>
+
+    <footer class="r-foot">
+      <div class="r-wrap r-foot-grid">
+        <div>
+          <strong>Нестеровский муниципальный округ</strong>
+          <p>Калининградская область · г. Нестеров, ул. Черняховского, 20</p>
+          <p class="r-foot-proto">Прототип (Вариант Б · в духе Рейкьявика) · Обращения не отправляются</p>
+        </div>
+        <div>
+          <strong>Дежурные телефоны</strong>
+          <ul class="r-foot-tels">
+            <li>Приёмная: <a href="tel:+74014422235">+7 (40144) 2-22-35</a></li>
+            <li>Отдел ЖКХ: <a href="tel:+74014421122">+7 (40144) 2-11-22</a></li>
+            <li>Земельный отдел: <a href="tel:+74014422898">+7 (40144) 2-28-98</a></li>
+          </ul>
+        </div>
+        <div>
+          <strong>Официальные ресурсы</strong>
+          <div class="r-foot-links">
+            <a href="https://admnesterov.ru/" target="_blank" rel="noopener noreferrer">
+              Действующий сайт admnesterov.ru <i data-icon="out"></i>
+            </a>
+            <a href="https://admnesterov.ru/?page_id=12944" target="_blank" rel="noopener noreferrer">
+              Электронная приёмная <i data-icon="out"></i>
+            </a>
+          </div>
+        </div>
+      </div>
+    </footer>
+
+    <dialog id="panel" aria-labelledby="title">
+      <div class="dh">
+        <h2 id="title" tabindex="-1"></h2>
+        <button
+          aria-label="Закрыть"
+          class="iconbtn"
+          data-go="close"
+          data-icon="close"
+        ></button>
+      </div>
+      <div class="net" role="status" hidden></div>
+      <div class="body" id="content"></div>
+    </dialog>
+
+    <script src="app.js"></script>
+  </body>
+</html>

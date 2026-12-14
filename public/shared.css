@@ -1,0 +1,515 @@
+/* Shared accessible foundation, prototype bar & dialog system for «Нестеров рядом» */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+:root {
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --ink: #10242a;
+  --muted: #4b6166;
+  --accent: #0b5d4b;
+  --accent-ink: #ffffff;
+  --line: #d6e1de;
+  --soft: #eff6f2;
+  --focus: #1d5fd1;
+  --radius: 14px;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --font-serif: Georgia, "Times New Roman", serif;
+}
+
+html {
+  color: var(--ink);
+  background: var(--bg);
+  font: 17px/1.48 var(--font-sans);
+  overflow-wrap: anywhere;
+  -webkit-text-size-adjust: 100%;
+}
+
+body,
+h1,
+h2,
+h3,
+h4,
+p,
+ul,
+ol,
+figure {
+  margin: 0;
+}
+
+ul,
+ol {
+  padding: 0;
+  list-style: none;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button,
+a {
+  touch-action: manipulation;
+  cursor: pointer;
+}
+
+button {
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
+}
+
+button:active {
+  transform: scale(0.99);
+}
+
+a {
+  color: var(--accent);
+  text-underline-offset: 4px;
+}
+
+svg.ic,
+[data-icon] svg,
+dialog svg {
+  flex: none;
+  width: 21px;
+  height: 21px;
+  display: block;
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+
+.jump {
+  position: fixed;
+  left: 8px;
+  top: -160px;
+  background: #ffffff;
+  color: #0b162c;
+  border: 2px solid #0b162c;
+  z-index: 99;
+  padding: 12px 16px;
+  font-weight: 600;
+  text-decoration: none;
+  border-radius: 6px;
+}
+
+.jump:focus {
+  top: 8px;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* Official statebar + prototype variant switcher */
+.statebar {
+  background: #f3f5f7;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.82rem;
+  line-height: 1.3;
+  color: var(--muted);
+}
+
+.statebar-in {
+  max-width: 1280px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 7px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 18px;
+  flex-wrap: wrap;
+}
+
+.statebar-id {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.statebar-id img {
+  display: block;
+  box-shadow: 0 0 0 1px rgba(11, 22, 44, 0.22);
+  flex: none;
+}
+
+.proto-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.vswitch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.vswitch a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  text-decoration: none;
+  color: var(--ink);
+  font-size: 0.78rem;
+  font-weight: 560;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.vswitch a:hover {
+  border-color: var(--line);
+  background: rgba(255, 255, 255, 0.8);
+}
+
+.vswitch a[aria-current="page"] {
+  background: var(--ink);
+  color: #ffffff;
+  font-weight: 640;
+}
+
+/* Coat of arms clean crop (left emblem area of municipality.png 384x150) */
+.crest {
+  width: 48px;
+  height: 58px;
+  flex: none;
+  display: block;
+  object-fit: cover;
+  object-position: 0 center;
+}
+
+.iconbtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 48px;
+  min-height: 48px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: var(--soft);
+  color: var(--ink);
+  font-weight: 650;
+  gap: 6px;
+}
+
+.net {
+  padding: 12px 16px;
+  background: #fff2cb;
+  color: #2f230b;
+  border-bottom: 1px solid #e4c977;
+  font-size: 0.94rem;
+  font-weight: 550;
+}
+
+.net a {
+  display: inline-flex;
+  align-items: center;
+  color: #1c1506;
+  font-weight: 700;
+  margin-left: 6px;
+}
+
+/* Shared accessible modal dialog */
+dialog#panel {
+  border: 1px solid var(--line);
+  max-width: min(600px, 96vw);
+  width: 100%;
+  max-height: 90dvh;
+  padding: 0;
+  border-radius: 18px;
+  color: var(--ink);
+  background: #ffffff;
+  box-shadow: 0 24px 64px rgba(10, 22, 40, 0.24);
+  overscroll-behavior: contain;
+}
+
+dialog#panel::backdrop {
+  background: rgba(11, 22, 44, 0.56);
+}
+
+body:has(dialog[open]) {
+  overflow: hidden;
+}
+
+.dh {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 22px;
+  border-bottom: 1px solid var(--line);
+}
+
+.dh h2 {
+  margin: 0;
+  font-size: 1.28rem;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+
+#title:focus {
+  outline: none;
+}
+
+.body {
+  padding: 18px 22px calc(24px + env(safe-area-inset-bottom));
+}
+
+.body p {
+  margin: 0 0 14px;
+}
+
+.body h3 {
+  margin: 16px 0 8px;
+  font-size: 1.06rem;
+}
+
+.body label {
+  display: block;
+  font-weight: 620;
+  margin-top: 4px;
+}
+
+.body textarea,
+.body input {
+  display: block;
+  width: 100%;
+  background: #ffffff;
+  border: 1.5px solid #7d8e94;
+  padding: 12px 14px;
+  border-radius: 10px;
+  margin: 8px 0 14px;
+  min-height: 48px;
+}
+
+.body input[type="file"] {
+  font-size: 0.92rem;
+  padding: 10px;
+}
+
+.body video {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  max-height: 260px;
+  background: #0b162c;
+  border-radius: 8px;
+}
+
+.body .row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  width: 100%;
+  min-height: 52px;
+  padding: 14px 4px;
+  border-bottom: 1px solid var(--line);
+}
+
+.body .row:last-child {
+  border-bottom: 0;
+}
+
+.body .row b {
+  display: block;
+  font-size: 1.02rem;
+  font-weight: 630;
+  line-height: 1.25;
+}
+
+.body .row small,
+.body .sub,
+.body .note {
+  display: block;
+  color: var(--muted);
+  font-size: 0.9rem;
+  margin-top: 3px;
+  line-height: 1.38;
+}
+
+.body a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 6px 0;
+  font-weight: 560;
+}
+
+.body button {
+  min-height: 48px;
+}
+
+.body .primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 52px;
+  padding: 12px 20px;
+  margin: 12px 0;
+  border-radius: 10px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 640;
+  text-decoration: none;
+}
+
+.body .info {
+  background: var(--soft);
+  border-left: 3px solid var(--accent);
+  border-radius: 8px;
+  padding: 14px 16px;
+  font-size: 0.94rem;
+  margin: 12px 0;
+}
+
+.body [aria-pressed="true"] {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.dept {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.dept h3 {
+  margin: 0 0 4px;
+  font-size: 1rem;
+  line-height: 1.3;
+}
+
+.dept a {
+  font-size: 1.06rem;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+}
+
+#draftActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+}
+
+#notice,
+#resultFile {
+  color: var(--accent);
+  font-weight: 640;
+  margin-bottom: 8px;
+}
+
+#preview button {
+  padding: 10px 0;
+  text-decoration: underline;
+}
+
+#preview .primary {
+  padding: 10px 14px;
+  text-decoration: none;
+}
+
+/* Global accessibility modes (Аа) */
+html.big {
+  font-size: 21px;
+}
+
+html.contrast {
+  --bg: #ffffff !important;
+  --surface: #ffffff !important;
+  --ink: #000000 !important;
+  --muted: #111111 !important;
+  --accent: #00237d !important;
+  --accent-ink: #ffffff !important;
+  --line: #000000 !important;
+  --soft: #efefef !important;
+  --focus: #000000 !important;
+}
+
+html.contrast img.pano-img,
+html.contrast .afisha-plate img,
+html.contrast .motif-wrap {
+  filter: contrast(1.15);
+}
+
+html.contrast .iconbtn,
+html.contrast input,
+html.contrast textarea,
+html.contrast .vswitch a {
+  border: 2px solid #000000 !important;
+}
+
+@media (max-width: 640px) {
+  .statebar-in {
+    padding: 7px 14px;
+    gap: 6px 10px;
+  }
+
+  .vswitch a {
+    min-height: 36px;
+    padding: 4px 9px;
+    font-size: 0.76rem;
+  }
+
+  dialog#panel {
+    border-radius: 18px 18px 0 0;
+    margin: auto auto 0;
+    max-width: 100vw;
+  }
+
+  .dh,
+  .body {
+    padding-inline: 16px;
+  }
+}
+
+@media (max-width: 370px) {
+  .statebar-in {
+    padding: 6px 12px;
+  }
+
+  .crest {
+    width: 36px;
+    height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Нестеровский округ · Вариант В — Городской фотопортал</title>
+    <link rel="stylesheet" href="shared.css" />
+    <link rel="stylesheet" href="variant-c.css" />
+  </head>
+  <body>
+    <a class="jump" href="#main">К содержанию</a>
+
+    <div class="statebar">
+      <div class="statebar-in">
+        <span class="statebar-id">
+          <img
+            src="assets/flag.svg"
+            alt="Государственный флаг Российской Федерации"
+            width="21"
+            height="14"
+          />
+          <span>Калининградская область</span>
+          <span class="proto-pill">Прототип</span>
+        </span>
+        <nav class="vswitch" aria-label="Переключение вариантов главной">
+          <a href="variant-a.html">А · Панорама</a>
+          <a href="variant-b.html">Б · Поиск</a>
+          <a href="variant-c.html" aria-current="page">В · Город</a>
+          <a href="variants.html">Все 3</a>
+        </nav>
+      </div>
+    </div>
+
+    <header class="g-head">
+      <div class="g-wrap g-head-in">
+        <div class="g-brand">
+          <img
+            class="crest"
+            src="assets/municipality.png"
+            alt="Герб Нестеровского муниципального округа"
+          />
+          <div class="g-brand-txt">
+            <strong>Нестеровский округ</strong>
+            <small>Администрация · Прототип</small>
+          </div>
+        </div>
+
+        <nav class="g-nav" aria-label="Основные разделы">
+          <button data-go="docs">Документы</button>
+          <button data-go="people">Контакты</button>
+          <button data-go="report">Обращения</button>
+          <button data-go="live">Эфир главы</button>
+        </nav>
+
+        <div class="g-tools">
+          <button class="place g-place" data-go="place">
+            <i data-icon="pin"></i>
+            <span id="locality">Весь округ</span>
+            <i data-icon="down"></i>
+          </button>
+          <button
+            data-go="access"
+            class="iconbtn"
+            aria-label="Доступность"
+            title="Доступность"
+          >
+            Аа
+          </button>
+          <button
+            data-go="menu"
+            class="iconbtn"
+            aria-label="Меню"
+            data-icon="menu"
+          ></button>
+        </div>
+      </div>
+    </header>
+
+    <main id="main" tabindex="-1">
+      <div class="net" role="status" hidden></div>
+
+      <!-- Airy Daylight Architectural Hero + Floating Command Dock -->
+      <section class="g-hero" aria-label="Окно в Нестеров и быстрый поиск">
+        <div class="g-wrap">
+          <div class="g-hero-top">
+            <h1>Нестеровский муниципальный округ</h1>
+            <p class="g-sub">
+              Постановления, телефоны отделов и подготовка обращения — открываются сразу, без регистрации.
+            </p>
+          </div>
+
+          <figure class="g-frame">
+            <img
+              src="assets/photo-firehouse.jpg"
+              alt="Историческое пожарное депо с башней-каланчой и тремя красными воротами в Нестерове"
+              width="1600"
+              height="1070"
+            />
+            <figcaption>Нестеров · ул. Загородная, 1 · реальная фотография города</figcaption>
+          </figure>
+
+          <div class="g-dock">
+            <form class="g-search" role="search" id="search">
+              <input
+                type="search"
+                id="query"
+                placeholder="№ 1526, дороги, отдел"
+                data-placeholder="№ 1526, дороги, отдел"
+                aria-label="Поиск по округу"
+                autocomplete="off"
+                maxlength="160"
+              />
+              <button type="submit" class="g-search-btn" aria-label="Найти">
+                <i data-icon="search"></i>
+                <span>Найти</span>
+              </button>
+            </form>
+
+            <div class="g-dock-acts" aria-label="Три главные задачи">
+              <button class="act g-act" data-go="docs">
+                <span class="g-ic" data-icon="doc"></span>
+                <span><b>Документы</b><small>№ 1526, 1495, 1441</small></span>
+                <i class="g-arr" data-icon="right"></i>
+              </button>
+              <button class="act g-act" data-go="people">
+                <span class="g-ic" data-icon="phone"></span>
+                <span><b>Контакты</b><small>Телефоны отделов</small></span>
+                <i class="g-arr" data-icon="right"></i>
+              </button>
+              <button class="act g-act primary-act" data-go="report">
+                <span class="g-ic brick" data-icon="write"></span>
+                <span><b>Обращение</b><small>Черновик и приёмная</small></span>
+                <i class="g-arr" data-icon="right"></i>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Real-Photo 3-Story Civic Feed -->
+      <section class="g-stories" aria-labelledby="near">
+        <div class="g-wrap">
+          <div class="g-sec-head">
+            <div>
+              <p class="g-eyebrow">Реальные места и сервисы</p>
+              <h2 id="near">Жизнь округа</h2>
+            </div>
+            <div class="g-chips" role="group" aria-label="Выбор населённого пункта">
+              <button type="button" data-place-chip="0" aria-pressed="true">Весь округ</button>
+              <button type="button" data-place-chip="1" aria-pressed="false">Нестеров</button>
+              <button type="button" data-place-chip="2" aria-pressed="false">Краснолесье</button>
+              <button type="button" data-place-chip="3" aria-pressed="false">Ясная Поляна</button>
+              <button type="button" data-place-chip="4" aria-pressed="false">Токаревка</button>
+              <button type="button" data-place-chip="5" aria-pressed="false">Чистые Пруды</button>
+            </div>
+          </div>
+
+          <div class="g-cards3">
+            <!-- Story 1: Documents & Housing -->
+            <article class="g-card">
+              <div class="g-card-media">
+                <img
+                  src="assets/photo-heritage.jpg"
+                  alt="Исторический корпус из красного кирпича в Нестерове"
+                  width="1200"
+                  height="761"
+                />
+                <span class="g-badge">Документы и ЖКХ</span>
+              </div>
+              <div class="g-card-body">
+                <h3>Свежие постановления</h3>
+                <ul class="g-doc-links">
+                  <li>
+                    <button data-go="doc0">
+                      <b>№ 1526</b> · Управляющие компании домов
+                    </button>
+                  </li>
+                  <li>
+                    <button data-go="doc1">
+                      <b>№ 1495</b> · Комфортная городская среда
+                    </button>
+                  </li>
+                  <li>
+                    <button data-go="doc2">
+                      <b>№ 1441</b> · Безопасность на воде зимой
+                    </button>
+                  </li>
+                </ul>
+                <button class="g-card-foot" data-go="docs">
+                  <span>Открыть все документы</span>
+                  <i data-icon="arrow"></i>
+                </button>
+              </div>
+            </article>
+
+            <!-- Story 2: Places & Guide -->
+            <article class="g-card">
+              <div class="g-card-media p-vert-media">
+                <img
+                  class="pos-low" id="placeGuidePhoto"
+                  src="assets/photo-alley.jpg"
+                  alt="Липовая аллея Нестерова в тёплом вечернем свете"
+                  width="1000"
+                  height="1499"
+                />
+                <span class="g-badge" id="placeGuideSpot">Водонапорная башня, Роминтская пуща</span>
+              </div>
+              <div class="g-card-body">
+                <h3 id="placeGuideTitle">С чего начать прогулку по округу</h3>
+                <p id="placeGuideText">
+                  Выберите населённый пункт, чтобы посмотреть проверенные ориентиры для поездки по Нестеровскому округу.
+                </p>
+                <button class="g-card-foot" data-go="visit">
+                  <span id="tour">Откройте для себя Нестеров</span>
+                  <i data-icon="arrow"></i>
+                </button>
+              </div>
+            </article>
+
+            <!-- Story 3: Live Broadcast & Dialogue -->
+            <article class="g-card">
+              <div class="g-card-media">
+                <img
+                  src="assets/photo-monument.jpg"
+                  alt="Памятник Герою Советского Союза С. К. Нестерову"
+                  width="1000"
+                  height="1499"
+                />
+                <span class="g-badge red">Эфир · 7 августа · 32 мин</span>
+              </div>
+              <div class="g-card-body">
+                <h3>Прямая линия с Алексеем Родиным</h3>
+                <p>
+                  Полная запись эфира опубликована в официальном сообществе округа в Одноклассниках. Также можно подготовить письменное обращение.
+                </p>
+                <button class="g-card-foot" data-go="live">
+                  <span>Где смотреть запись</span>
+                  <i data-icon="arrow"></i>
+                </button>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- Compact Reference Phone & Reception Bar -->
+      <section class="g-contacts-bar" aria-label="Дежурные телефоны администрации">
+        <div class="g-wrap g-cbar-in">
+          <div class="g-cbar-list">
+            <div class="g-citem">
+              <span>Приёмная администрации</span>
+              <a href="tel:+74014422235">+7 (40144) 2-22-35</a>
+            </div>
+            <div class="g-citem">
+              <span>Отдел ЖКХ и дорог</span>
+              <a href="tel:+74014421122">+7 (40144) 2-11-22</a>
+            </div>
+            <div class="g-citem">
+              <span>Земельные отношения</span>
+              <a href="tel:+74014422898">+7 (40144) 2-28-98</a>
+            </div>
+            <div class="g-citem">
+              <span>Социальная защита</span>
+              <a href="tel:+74014421258">+7 (40144) 2-12-58</a>
+            </div>
+          </div>
+          <div class="g-cbar-acts">
+            <button class="g-brick-btn" data-go="report">
+              <span>Подготовить обращение</span>
+              <i data-icon="arrow"></i>
+            </button>
+            <button class="g-text-btn" data-go="people">Все 9 отделов</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="g-foot">
+      <div class="g-wrap g-foot-in">
+        <p>
+          <strong>Нестеровский муниципальный округ Калининградской области</strong><br />
+          Прототип (Вариант В · Городской фотопортал) · Обращения не отправляются
+        </p>
+        <a
+          href="https://admnesterov.ru/"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Действующий сайт администрации <i data-icon="out"></i>
+        </a>
+      </div>
+    </footer>
+
+    <dialog id="panel" aria-labelledby="title">
+      <div class="dh">
+        <h2 id="title" tabindex="-1"></h2>
+        <button
+          aria-label="Закрыть"
+          class="iconbtn"
+          data-go="close"
+          data-icon="close"
+        ></button>
+      </div>
+      <div class="net" role="status" hidden></div>
+      <div class="body" id="content"></div>
+    </dialog>
+
+    <script src="app.js"></script>
+  </body>
+</html>

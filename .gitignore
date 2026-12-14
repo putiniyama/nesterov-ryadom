@@ -1,0 +1,14 @@
+.DS_Store
+node_modules/
+.env
+.env.*
+!.env.example
+__pycache__/
+*.pyc
+playwright-report/
+test-results/
+
+# Local photo originals and temporary exports
+/archive/
+/Экспорт без названия/
+*.log
