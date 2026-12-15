@@ -648,13 +648,31 @@ body:has(dialog[open]) {
   margin-bottom: 6px;
 }
 
+.walk-list {
+  margin: 12px 0;
+  padding-left: 22px;
+  list-style: decimal;
+}
+
+.walk-list li {
+  margin-bottom: 12px;
+  line-height: 1.44;
+}
+
+.walk-list small {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
 /* Global accessibility modes (Аа) */
 html.big {
-  font-size: 21px;
+  font-size: 131.25%;
 }
 
 html.big.xl {
-  font-size: 25px;
+  font-size: 156.25%;
 }
 
 html.contrast {

@@ -73,7 +73,9 @@
 }
 
 html {
-  font: 16px/1.48 var(--font-sans);
+  font-family: var(--font-sans);
+  font-size: 100%;
+  line-height: 1.48;
   color: var(--ink);
   background: var(--bg);
 }
@@ -405,6 +407,7 @@ html {
 }
 
 .p-vert-media {
+  display: block;
   position: relative;
   flex: 1;
   min-height: 210px;
@@ -464,6 +467,7 @@ html {
 }
 
 .p-lead-caption {
+  display: block;
   position: relative;
   z-index: 2;
   padding: 22px 24px;
@@ -950,6 +954,7 @@ html {
 }
 
 .p-place-img {
+  display: block;
   width: 100%;
   aspect-ratio: 16 / 10.5;
   overflow: hidden;

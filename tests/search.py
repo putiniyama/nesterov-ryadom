@@ -363,6 +363,38 @@ def check_engine(page, engine):
     assert page.locator("dialog .staff-log li").count() >= 4
     page.keyboard.press("Escape")
 
+    # 9. Expanded 53-settlement picker (Уварово), validity deadline on story0, Nesterov text walk & HTML5 button phrasing
+    assert page.evaluate("""() => {
+        return ![...document.querySelectorAll('button')].some(
+            b => b.querySelector('div, h1, h2, h3, h4, p')
+        );
+    }"""), (engine, "block element inside <button>")
+    page.locator('[data-go="place"]:visible').first.click()
+    page.fill("#placeFilter", "Уварово")
+    assert "Найдено населённых пунктов: 1" in page.inner_text("#placeStatus")
+    page.locator('#placeList button[data-go^="xloc"]').first.click()
+    assert page.text_content("#locality") == "Уварово"
+    assert page.locator("[data-locality]:visible").first.inner_text() == "Уварово"
+    assert "Чистопрудненский" in page.inner_text("#heroPlaceTitle")
+    assert not page.locator("#placeGuidePhoto").is_visible()
+    page.click(".p-vert-card")
+    assert "Чистопрудненский" in page.inner_text("dialog")
+    assert page.locator('dialog [data-go="story0"]').count() == 1
+    page.click('dialog [data-go="story0"]')
+    assert "12 января 2027" in page.inner_text("dialog")
+    page.keyboard.press("Escape")
+
+    # Reset back to Весь округ & verify Nesterov text walk (bonus from PLAN.md)
+    page.click('[data-place-chip="1"]')
+    page.click(".p-vert-card")
+    page.click('dialog [data-go="walk"]')
+    walk_txt = page.inner_text("dialog")
+    assert "Железнодорожная станция Нестеров" in walk_txt
+    assert "не проверялись" in walk_txt
+    assert page.evaluate("panel.scrollWidth <= panel.clientWidth + 1"), (engine, "walk 320px overflow")
+    page.keyboard.press("Escape")
+    page.click('[data-place-chip="0"]')
+
     assert not requests, f"{engine} external requests: {requests}"
     assert not errors, f"{engine} JS errors: {errors}"
     print(f"  {engine} / search: OK", flush=True)

@@ -102,14 +102,97 @@ const placeGuides = [
   },
 ];
 
+const territorialDivisions = [
+  ["Пригородный территориальный отдел", "12916"],
+  ["Илюшинский территориальный отдел", "12918"],
+  ["Чистопрудненский территориальный отдел", "12920"],
+];
+
+// Полный проверенный перечень посёлков по admnesterov.ru/?page_id=27577 (помимо 5 основных в places)
+const extraSettlements = [
+  ["Бабушкино", 0],
+  ["Вознесенское", 0],
+  ["Воскресенское", 0],
+  ["Выселки", 0],
+  ["Детское", 0],
+  ["Луговое", 0],
+  ["Невское", 0],
+  ["Некрасово", 0],
+  ["Первомайское", 0],
+  ["Петровское", 0],
+  ["Покрышкино", 0],
+  ["Пригородное", 0],
+  ["Пушкино", 0],
+  ["Раздольное", 0],
+  ["Свободное", 0],
+  ["Чапаево", 0],
+  ["Чернышевское", 0],
+  ["Черняхово", 0],
+  ["Ягодное", 0],
+  ["Ватутино", 1],
+  ["Высокое", 1],
+  ["Дивное", 1],
+  ["Заводское", 1],
+  ["Зелёное", 1],
+  ["Илюшино", 1],
+  ["Калиново", 1],
+  ["Нежинское", 1],
+  ["Садовое", 1],
+  ["Совхозное", 1],
+  ["Сосновка", 1],
+  ["Фурмановка", 1],
+  ["Хуторское", 1],
+  ["Чкалово", 1],
+  ["Шолохово", 1],
+  ["Боровиково", 2],
+  ["Ветряк", 2],
+  ["Дмитриевка", 2],
+  ["Докучаево", 2],
+  ["Дубовая Роща", 2],
+  ["Знаменка", 2],
+  ["Ильинское", 2],
+  ["Калинино", 2],
+  ["Карпинское", 2],
+  ["Лесистое", 2],
+  ["Мичуринское", 2],
+  ["Озерки", 2],
+  ["Пугачёво", 2],
+  ["Уварово", 2],
+];
+
 const d = $("panel"),
   box = $("content"),
   root = document.documentElement;
 
 let loc = 0,
+  customPlace = null,
   draft = "",
   url = "",
   lastSearchQuery = "";
+
+function currentPlaceName() {
+  return customPlace !== null ? extraSettlements[customPlace][0] : places[loc];
+}
+
+function currentGuide() {
+  if (customPlace === null) return placeGuides[loc];
+  const [name, divIdx] = extraSettlements[customPlace];
+  const [divName, divPage] = territorialDivisions[divIdx];
+  const hasUvarovoStory = name === "Уварово";
+  return {
+    title: "п. " + name,
+    text:
+      "Входит в " +
+      divName +
+      " Нестеровского муниципального округа (по admnesterov.ru). Отдельных подтверждённых фото и маршрутов для этого посёлка в прототипе пока нет.",
+    spot: "п. " + name + " · " + divName,
+    heroHint:
+      divName + " · ЖКХ и дороги: +7 (40144) 2-11-22 · Приёмная: +7 (40144) 2-22-35.",
+    divName,
+    divPage,
+    storyIdx: hasUvarovoStory ? 0 : null,
+  };
+}
 
 function normalizeText(s) {
   return String(s || "")
@@ -141,8 +224,21 @@ function hasAnyExact(words, exacts) {
 }
 
 try {
-  loc = places.indexOf(localStorage.nestPlace);
-  if (loc < 0) loc = 0;
+  const savedPlace = localStorage.nestPlace || "";
+  const baseIdx = places.indexOf(savedPlace);
+  if (baseIdx >= 0) {
+    loc = baseIdx;
+    customPlace = null;
+  } else {
+    const extIdx = extraSettlements.findIndex((item) => item[0] === savedPlace);
+    if (extIdx >= 0) {
+      loc = 0;
+      customPlace = extIdx;
+    } else {
+      loc = 0;
+      customPlace = null;
+    }
+  }
   for (let key of ["big", "xl", "contrast", "dark", "noimg"]) {
     root.classList.toggle(key, localStorage["nest" + key] === "1");
   }
@@ -750,22 +846,24 @@ function matchDept(q, { partial = false } = {}) {
 }
 
 function sync() {
+  const placeName = currentPlaceName();
+  const isSpecific = customPlace !== null || loc > 0;
   document.querySelectorAll("#locality, [data-locality]").forEach((el) => {
-    el.textContent = places[loc];
+    el.textContent = placeName;
     const trigger = el.closest("button");
     if (trigger)
       trigger.setAttribute(
         "aria-label",
-        "Выбрать населённый пункт. Сейчас выбран вариант «" + places[loc] + "»",
+        "Выбрать населённый пункт. Сейчас выбран вариант «" + placeName + "»",
       );
   });
   if ($("near")) {
-    $("near").textContent = loc ? places[loc] + " и округ" : "Жизнь округа";
+    $("near").textContent = isSpecific ? placeName + " и округ" : "Жизнь округа";
   }
-  const guide = placeGuides[loc];
+  const guide = currentGuide();
   if ($("tour")) {
-    $("tour").textContent = loc
-      ? "Гид по округу · " + places[loc]
+    $("tour").textContent = isSpecific
+      ? "Гид по округу · " + placeName
       : "Открыть гид по округу";
   }
   if ($("placeGuideTitle")) $("placeGuideTitle").textContent = guide.title;
@@ -783,18 +881,18 @@ function sync() {
     placeImage.alt = guide.photoAlt;
   }
   if ($("heroPlaceTitle"))
-    $("heroPlaceTitle").textContent = loc
-      ? places[loc] + " · " + guide.spot.split("·").pop().trim()
+    $("heroPlaceTitle").textContent = isSpecific
+      ? placeName + " · " + guide.spot.split("·").pop().trim()
       : "Весь Нестеровский округ";
   if ($("heroPlaceNote")) $("heroPlaceNote").textContent = guide.heroHint;
   if ($("heroPlaceCta"))
-    $("heroPlaceCta").textContent = loc
-      ? "Обращение · " + places[loc]
+    $("heroPlaceCta").textContent = isSpecific
+      ? "Обращение · " + placeName
       : "Подготовить обращение";
 
   document.querySelectorAll("[data-place-chip]").forEach((btn) => {
     const idx = Number(btn.dataset.placeChip);
-    btn.setAttribute("aria-pressed", String(idx === loc));
+    btn.setAttribute("aria-pressed", String(customPlace === null && idx === loc));
   });
 
   if ($("query")) {
@@ -1305,8 +1403,20 @@ function show(t, content) {
 
 function selectPlace(i, closeModal = true) {
   loc = i;
+  customPlace = null;
   try {
     localStorage.nestPlace = places[loc];
+  } catch {}
+  sync();
+  if (closeModal && d && d.open) d.close();
+}
+
+function selectExtraPlace(i, closeModal = true) {
+  if (!extraSettlements[i]) return;
+  loc = 0;
+  customPlace = i;
+  try {
+    localStorage.nestPlace = extraSettlements[i][0];
   } catch {}
   sync();
   if (closeModal && d && d.open) d.close();
@@ -1468,9 +1578,11 @@ function staffDemo(statusMsg = "") {
     staffTopics.find((t) => t[0] === staffState.topicId) || staffTopics[5];
   const dept = departments[activeTopic[2]];
   const placeLabel = fromDraft
-    ? loc
-      ? places[loc]
-      : "Весь округ (не уточнён)"
+    ? customPlace !== null
+      ? "п. " + currentPlaceName()
+      : loc
+        ? places[loc]
+        : "Весь округ (не уточнён)"
     : "п. Краснолесье (учебный пример)";
   const mergeText =
     staffState.mergeStatus === "linked"
@@ -1600,6 +1712,30 @@ const publications = [
     "парков стоянк транспорт",
   ],
 ];
+const publicationDeadlines = {
+  56185: {
+    until: "2027-01-12",
+    label: "Приём заявлений: 14 декабря 2026 — 12 января 2027",
+  },
+};
+
+function publicationValidityNote(postId) {
+  const info = publicationDeadlines[postId];
+  if (!info) return "";
+  const nowIso = new Date().toISOString().slice(0, 10);
+  const expired = nowIso > info.until;
+  return (
+    '<div class="info"><b>' +
+    (expired ? "Срок приёма истёк" : "Срок актуальности") +
+    "</b><br>" +
+    info.label +
+    (expired
+      ? ". Проверьте более свежие извещения на admnesterov.ru."
+      : " (сверено по тексту извещения на admnesterov.ru).") +
+    "</div>"
+  );
+}
+
 const documentsByNumber = {
   1526: ["files/1526-1.pdf", "852 КБ", "2 страницы", "2 декабря 2026"],
   1495: ["files/1495.pdf", "1,7 МБ", "5 страниц", "28 ноября 2026"],
@@ -1685,6 +1821,7 @@ function go(k, photoIndex) {
         "</p><p>" +
         summary +
         "</p>" +
+        publicationValidityNote(post) +
         (post === "55975"
           ? row("doc0", "Постановление № 1526", "Карточка и PDF")
           : "") +
@@ -1693,6 +1830,11 @@ function go(k, photoIndex) {
     );
   }
 
+  if (/^guideXloc[0-9]+$/.test(k)) {
+    selectExtraPlace(Number(k.slice(9)), false);
+    return go("visit");
+  }
+  if (/^xloc[0-9]+$/.test(k)) return selectExtraPlace(Number(k.slice(4)));
   if (/^guideLoc[0-5]$/.test(k)) {
     selectPlace(Number(k.slice(-1)), false);
     return go("visit");
@@ -1757,28 +1899,114 @@ function go(k, photoIndex) {
       );
       return staffDemo("Обращение оставлено отдельным. Решение записано в историю.");
     case "guidePlace":
-    case "place":
-      return show(
-        "Населённый пункт",
-        "<p>Гид и пример обращения учитывают выбранное место. Поиск документов работает по всему округу.</p>" +
-          places
-            .map((x, i) =>
+    case "place": {
+      const fromGuide = k === "guidePlace";
+      const renderPlaceRows = (filterText) => {
+        const qNorm = normalizeText(filterText);
+        if (!qNorm) {
+          return (
+            places
+              .map((x, i) =>
+                row(
+                  (fromGuide ? "guideLoc" : "loc") + i,
+                  x,
+                  customPlace === null && loc === i ? "Выбрано" : "",
+                  customPlace === null && loc === i ? "check" : "right",
+                ),
+              )
+              .join("") +
+            (customPlace !== null
+              ? row(
+                  (fromGuide ? "guideXloc" : "xloc") + customPlace,
+                  "п. " + extraSettlements[customPlace][0],
+                  "Выбрано · " +
+                    territorialDivisions[extraSettlements[customPlace][1]][0],
+                  "check",
+                )
+              : "")
+          );
+        }
+        const outRows = [];
+        places.forEach((x, i) => {
+          if (normalizeText(x).includes(qNorm)) {
+            outRows.push(
               row(
-                (k === "guidePlace" ? "guideLoc" : "loc") + i,
+                (fromGuide ? "guideLoc" : "loc") + i,
                 x,
-                loc === i ? "Выбрано" : "",
-                loc === i ? "check" : "right",
+                customPlace === null && loc === i ? "Выбрано" : "Быстрый выбор",
+                customPlace === null && loc === i ? "check" : "right",
               ),
-            )
+            );
+          }
+        });
+        extraSettlements.forEach(([name, divIdx], idx) => {
+          const divName = territorialDivisions[divIdx][0];
+          if (
+            normalizeText(name).includes(qNorm) ||
+            normalizeText(divName).includes(qNorm)
+          ) {
+            outRows.push(
+              row(
+                (fromGuide ? "guideXloc" : "xloc") + idx,
+                "п. " + name,
+                (customPlace === idx ? "Выбрано · " : "") + divName,
+                customPlace === idx ? "check" : "right",
+              ),
+            );
+          }
+        });
+        return outRows.join("");
+      };
+      show(
+        "Населённый пункт",
+        "<p>Гид и черновик обращения учитывают выбранный населённый пункт. В списке все 53 проверенных пункта округа (г. Нестеров и 52 посёлка по admnesterov.ru).</p>" +
+          '<label for="placeFilter">Найти посёлок или теротдел</label>' +
+          '<input id="placeFilter" type="search" placeholder="Например, Уварово или Пригородное">' +
+          '<p id="placeStatus" class="sub" role="status"></p>' +
+          '<div id="placeList">' +
+          renderPlaceRows("") +
+          "</div>" +
+          '<details class="source-check"><summary>Все посёлки по 3 территориальным отделам (48)</summary>' +
+          territorialDivisions
+            .map(([divName], divIdx) => {
+              const items = extraSettlements
+                .map((item, idx) => [item[0], item[1], idx])
+                .filter((item) => item[1] === divIdx);
+              return (
+                '<p class="note" style="padding:8px 14px 0"><b>' +
+                divName +
+                "</b></p>" +
+                items
+                  .map(([name, , idx]) =>
+                    row(
+                      (fromGuide ? "guideXloc" : "xloc") + idx,
+                      "п. " + name,
+                      customPlace === idx ? "Выбрано" : divName,
+                      customPlace === idx ? "check" : "right",
+                    ),
+                  )
+                  .join("")
+              );
+            })
             .join("") +
-          '<p class="sub">В быстром выборе показаны центр округа и 4 посёлка. Все остальные населённые пункты входят в три территориальных отдела:</p>' +
-          '<details class="source-check"><summary>Территориальные отделы округа (по admnesterov.ru)</summary><ul>' +
-          "<li><b>Пригородный теротдел:</b> Пригородное, Чернышевское, Детское, Луговое, Чапаево, Раздольное, Бабушкино, Первомайское, Петровское, Невское, Пушкино и др. (19 посёлков).</li>" +
-          "<li><b>Илюшинский теротдел:</b> Илюшино, Ясная Поляна, Сосновка, Хуторское, Чкалово, Совхозное, Дивное, Калиново, Фурмановка, Заводское и др. (16 посёлков).</li>" +
-          "<li><b>Чистопрудненский теротдел:</b> Чистые Пруды, Краснолесье, Токаревка, Калинино, Уварово, Ильинское, Знаменка, Лесистое, Пугачёво, Озерки и др. (19 посёлков).</li>" +
-          "</ul></details>" +
+          "</details>" +
           ext(base + "?page_id=12775", "Раздел «Район» на admnesterov.ru"),
       );
+      $("placeFilter").oninput = (e) => {
+        const val = e.target.value.trim();
+        const html = renderPlaceRows(val);
+        $("placeList").innerHTML =
+          html ||
+          "<p>Такого населённого пункта в перечне округа не найдено. Выберите «Весь округ».</p>";
+        const count = $("placeList").querySelectorAll("button.row").length;
+        $("placeStatus").textContent = val
+          ? count
+            ? "Найдено населённых пунктов: " + count
+            : "Совпадений не найдено."
+          : "";
+      };
+      return;
+    }
     case "news":
       return show(
         "Новости и извещения",
@@ -1803,7 +2031,7 @@ function go(k, photoIndex) {
       return show(
         "Меню",
         cards([
-          ["place", places[loc], "Выбрать населённый пункт"],
+          ["place", currentPlaceName(), "Выбрать населённый пункт"],
           ["news", "Новости и извещения"],
           [
             "head",
@@ -1872,13 +2100,15 @@ function go(k, photoIndex) {
       return reportForm();
     case "reportFromSearch": {
       let queryToTransfer = lastSearchQuery;
+      const activePlace = currentPlaceName();
+      const hasSpecificPlace = customPlace !== null || loc > 0;
       if (
-        loc > 0 &&
+        hasSpecificPlace &&
         queryToTransfer &&
         !/^(№\s*)?\d+$/.test(queryToTransfer) &&
-        !normalizeText(queryToTransfer).includes(normalizeText(places[loc]))
+        !normalizeText(queryToTransfer).includes(normalizeText(activePlace))
       ) {
-        queryToTransfer = places[loc] + ": " + queryToTransfer;
+        queryToTransfer = activePlace + ": " + queryToTransfer;
       }
       return reportForm(queryToTransfer);
     }
@@ -1897,15 +2127,18 @@ function go(k, photoIndex) {
       $("preview").innerHTML = "";
       $("file").focus();
       return;
-    case "sample":
+    case "sample": {
+      const activePlace = currentPlaceName();
+      const hasSpecificPlace = customPlace !== null || loc > 0;
       $("draft").value =
         (draft ? draft + "\n" : "") +
         "Прошу проверить уличное освещение возле остановки. " +
-        (loc ? places[loc] + ", " : "") +
+        (hasSpecificPlace ? activePlace + ", " : "") +
         "Ориентир — …";
       $("draft").dispatchEvent(new Event("input"));
       $("draft").focus();
       return;
+    }
     case "copy":
       return copyText();
     case "live":
@@ -1940,22 +2173,58 @@ function go(k, photoIndex) {
           row("visit", "Гид по округу"),
       );
     }
+    case "walk":
+      return show(
+        "Пешая прогулка по Нестерову",
+        '<p class="sub">Текстовый маршрут без карты · г. Нестеров</p>' +
+          '<div class="info"><b>Границы проверки</b><br>В маршрут включены только реально существующие объекты города (будущие музейные проекты не добавлялись). Точные расстояния, покрытие, ступени и доступность для колясок на местности не проверялись — учитывайте запас времени до обратного поезда.</div>' +
+          '<ol class="walk-list">' +
+          "<li><b>Железнодорожная станция Нестеров</b> — точка старта и возврата.<small>Доступность переходов и платформ не проверена.</small></li>" +
+          "<li><b>Сквер и памятник С. К. Нестерову</b> — тихий прогулочный сквер в центре города.<small>Покрытие и безбарьерные съезды не проверены.</small></li>" +
+          "<li><b>Историческая кирпичная застройка и центр «ПлатФорма»</b> — центр Нестерова, общественное пространство и обновлённые пешеходные участки.<small>Режим работы и доступность входа уточняйте заранее.</small></li>" +
+          "<li><b>Пожарное депо с башней-каланчой (ул. Загородная, 1)</b> — узнаваемый исторический ориентир Нестерова (наружный осмотр).<small>Покрытие тротуаров и наличие мест отдыха по пути не проверены.</small></li>" +
+          "</ol>" +
+          contact(departments[3]) +
+          row("visit", "Вернуться в гид по округу"),
+      );
     case "visit": {
-      const image = placeGuides[loc].photo
+      const guide = currentGuide();
+      const placeName = currentPlaceName();
+      const image = guide.photo
         ? '<img class="guide-photo" src="' +
-          placeGuides[loc].photo +
+          guide.photo +
           '" alt="' +
-          placeGuides[loc].photoAlt +
+          guide.photoAlt +
           '">'
         : "";
-      const guide = placeGuides[loc];
       let guideNote =
         "Перед поездкой уточните часы работы и доступность маршрута для людей на колясках.";
       let extraGuide = "";
-      if (loc === 0 || loc === 4) {
+      if (customPlace !== null) {
+        guideNote =
+          "Посёлок относится к " +
+          guide.divName +
+          ". Подтверждённых фото и маршрутов в прототипе пока нет; актуальные контакты и публикации доступны на сайте администрации.";
+        extraGuide =
+          (guide.storyIdx !== null
+            ? newsRow(publications[guide.storyIdx], guide.storyIdx)
+            : "") +
+          ext(
+            base + "?page_id=" + guide.divPage,
+            guide.divName + " на admnesterov.ru",
+          ) +
+          row("report", "Подготовить обращение по посёлку");
+      } else if (loc === 0 || loc === 4) {
         guideNote =
           "Действующий железнодорожный мост; в разных открытых источниках приводятся отличающиеся размеры (высота 21–25 м). Условия подхода, безопасность и доступность маршрута не проверялись — уточняйте перед поездкой.";
         extraGuide =
+          (loc === 0
+            ? row(
+                "walk",
+                "Пешая прогулка по Нестерову (без карты)",
+                "4 проверенные точки с честными пометками доступности",
+              )
+            : "") +
           ext(
             "https://visit-kaliningrad.ru/entertainment/sights/bridges/zheleznodorozhnyy-most-cherez-reku-krasnuyu/",
             "О мосте на туристическом портале области",
@@ -1964,6 +2233,12 @@ function go(k, photoIndex) {
             base + "?page_id=12994",
             "Раздел «Город и район» на admnesterov.ru",
           );
+      } else if (loc === 1) {
+        extraGuide = row(
+          "walk",
+          "Пешая прогулка по Нестерову (без карты)",
+          "4 проверенные точки с честными пометками доступности",
+        );
       } else if (loc === 5) {
         guideNote =
           "Официальное название с декабря 2024 года — Литературный музей в посёлке Чистые Пруды (ранее — Мемориальный музей К. Донелайтиса). Условия безбарьерного входа в исторические здания не проверялись — уточняйте перед поездкой.";
@@ -1985,7 +2260,7 @@ function go(k, photoIndex) {
       return show(
         "Гид по округу",
         '<p class="sub">' +
-          places[loc] +
+          placeName +
           "</p><h3>" +
           guide.title +
           "</h3>" +
