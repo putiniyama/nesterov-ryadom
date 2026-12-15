@@ -168,7 +168,11 @@ let loc = 0,
   customPlace = null,
   draft = "",
   url = "",
-  lastSearchQuery = "";
+  lastSearchQuery = "",
+  apiReady = false,
+  lastTicket = null,
+  lastSubmitSig = "",
+  lastSubmitKey = "";
 
 function currentPlaceName() {
   return customPlace !== null ? extraSettlements[customPlace][0] : places[loc];
@@ -1273,6 +1277,24 @@ function reportForm(prefillQuery = "") {
       '<label for="draft">Что произошло и где?</label><textarea rows="4" id="draft" placeholder="Укажите населённый пункт и ориентир"></textarea>' +
       '<div id="draftActions"><button data-go="sample"><u>Добавить пример</u></button><button data-go="clear"><u>Очистить текст</u></button></div>' +
       '<button class="primary" data-go="copy">Скопировать текст</button><div id="notice" role="status"></div>' +
+      (apiReady
+        ? '<section class="search-block search-appeal">' +
+          '<h3 class="search-label">Учебная подача в локальную CRM (SQLite)</h3>' +
+          '<p class="note">Заявка сохранится в локальной БД прототипа (без реальных ПДн и без отправки в официальную приёмную) и сразу появится в кабинете сотрудника.</p>' +
+          '<button type="button" class="primary" data-go="submitDemoReport">Отправить учебную заявку в CRM</button>' +
+          '<div id="crmResult" role="status"></div>' +
+          '<details class="source-check"><summary>Проверить статус учебной заявки по номеру и коду</summary>' +
+          '<div style="padding:8px 14px 14px">' +
+          '<label for="trackId">Номер заявки</label><input id="trackId" type="text" placeholder="Например, УЧ-2026-0003" value="' +
+          escapeHtml(lastTicket ? lastTicket.id : "") +
+          '">' +
+          '<label for="trackToken">Код проверки (токен)</label><input id="trackToken" type="text" placeholder="Код, выданный при создании" value="' +
+          escapeHtml(lastTicket ? lastTicket.trackToken : "") +
+          '">' +
+          '<button type="button" class="secondary" data-go="checkTicketStatus">Проверить статус</button>' +
+          '<div id="trackResult" role="status"></div>' +
+          "</div></details></section>"
+        : "") +
       '<h3>Если у вас есть видео</h3><p class="note" id="filehint">Приёмная принимает изображения и документы до 10 МБ. Для видео можно сохранить отдельный кадр. Выберите ролик до 25 МБ и остановите его в нужном месте.</p>' +
       '<label for="file">Выбрать видео на устройстве</label><input id="file" type="file" accept="video/*" aria-describedby="filehint"><div id="preview"></div><div id="resultFile" role="status"></div>' +
       "<h3>Как отправить обращение</h3><p>Откройте приёмную, заполните форму и вставьте текст. Если сохраняли кадр, прикрепите его отдельно. Убедитесь, что на снимке нет чужих персональных данных.</p>" +
@@ -1796,8 +1818,24 @@ function matchPublications(q, excludeDoc0) {
   if (!parsed.rawNorm) return [];
   const res = [];
   publications.forEach((post, i) => {
-    if (i === 4 && excludeDoc0) return;
-    if (publicationRules[i](parsed.topicNorm, parsed.topicWords, parsed)) {
+    if (i === 4 && post[0] === "55975" && excludeDoc0) return;
+    const rule = i < publicationRules.length ? publicationRules[i] : null;
+    if (rule && ["56185", "56175", "56162", "56032", "55975", "55940"].includes(post[0])) {
+      if (rule(parsed.topicNorm, parsed.topicWords, parsed)) {
+        res.push([post, i]);
+      }
+      return;
+    }
+    const kw = tokenize(post[5] || "");
+    const titleWords = tokenize(post[3] || "");
+    if (
+      parsed.topicWords.some(
+        (w) =>
+          w.length >= 3 &&
+          (kw.some((k) => k.length >= 3 && w.startsWith(k)) ||
+            titleWords.some((tw) => tw.length >= 4 && tw.startsWith(w.slice(0, 4)))),
+      )
+    ) {
       res.push([post, i]);
     }
   });
@@ -2055,12 +2093,27 @@ function go(k, photoIndex) {
             "О прототипе и проверке",
             "База на 15 декабря, безопасность и ограничения пилота",
           ],
-        ]) + ext(base, "Администрация округа"),
+        ]) +
+          (apiReady
+            ? '<a class="doc-download" href="admin.html">' +
+              svg("write") +
+              "<span>Кабинет сотрудника (CRM и CMS)</span></a>"
+            : "") +
+          ext(base, "Администрация округа"),
       );
     case "about":
       return show(
         "О прототипе и проверке",
-        '<div class="info"><b>Статус и безопасность</b><br>Локальный статический прототип портала Нестеровского округа. Обращения сайтом не отправляются, черновик хранится в браузере только до обновления страницы, видео обрабатывается локально (0 внешних HTTP-запросов, 0 ₽ на запрос).</div>' +
+        '<div class="info"><b>Статус и безопасность</b><br>' +
+          (apiReady
+            ? "Подключён локальный бэкенд SQLite (режим CRM и CMS): каталог загружен из БД, доступна учебная подача заявок и кабинет сотрудника. Официальная подача по 59-ФЗ — через admnesterov.ru."
+            : "Локальный статический прототип портала Нестеровского округа. Обращения сайтом не отправляются, черновик хранится в браузере только до обновления страницы, видео обрабатывается локально (0 внешних HTTP-запросов, 0 ₽ на запрос).") +
+          "</div>" +
+          (apiReady
+            ? '<a class="doc-download" href="admin.html">' +
+              svg("write") +
+              "<span>Открыть кабинет сотрудника (CRM и CMS)</span></a>"
+            : "") +
           "<h3>Сверенная база на 15 декабря 2026 года</h3>" +
           "<p>3 постановления PDF с контрольными суммами (№ 1526, 1495, 1441), 6 публикаций admnesterov.ru, 9 отделов администрации с проверенными адресами и графиками, запись эфира 7 августа 2026 года (32:31) и гид по округу.</p>" +
           demoQueriesBlock() +
@@ -2141,6 +2194,10 @@ function go(k, photoIndex) {
     }
     case "copy":
       return copyText();
+    case "submitDemoReport":
+      return submitDemoReport();
+    case "checkTicketStatus":
+      return checkTicketStatus();
     case "live":
       return show(
         "Эфиры главы администрации",
@@ -2556,6 +2613,243 @@ if ($("search")) {
 
 sync();
 initVariantBIndex();
+
+const ticketStatusLabels = {
+  new: "Новая",
+  in_progress: "В работе",
+  linked: "Связана с дублем",
+  resolved: "Решена",
+};
+
+async function submitDemoReport() {
+  const out = $("crmResult");
+  if (!out) return;
+  const text = (draft || "").trim();
+  if (text.length < 5) {
+    out.textContent = "Опишите ситуацию подробнее (не менее 5 символов).";
+    if ($("draft")) $("draft").focus();
+    return;
+  }
+  const locality = currentPlaceName();
+  const sig = locality + "||" + text;
+  if (sig !== lastSubmitSig) {
+    lastSubmitSig = sig;
+    lastSubmitKey =
+      "nest-" + Date.now() + "-" + Math.random().toString(36).slice(2, 10);
+  }
+  out.textContent = "Сохраняем учебную заявку в локальную БД…";
+  try {
+    const res = await fetch("/api/reports", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text,
+        locality,
+        idempotencyKey: lastSubmitKey,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      out.textContent = data.error || "Не удалось сохранить учебную заявку.";
+      return;
+    }
+    lastTicket = { id: data.id, trackToken: data.trackToken };
+    if ($("trackId")) $("trackId").value = data.id;
+    if ($("trackToken")) $("trackToken").value = data.trackToken;
+    out.innerHTML =
+      '<div class="info"><b>Учебная заявка сохранена: ' +
+      escapeHtml(data.id) +
+      "</b><br>Код проверки статуса: <code>" +
+      escapeHtml(data.trackToken) +
+      "</code><br>Тема: " +
+      escapeHtml(data.topic) +
+      " · Отдел: " +
+      escapeHtml(data.department ? data.department.name : "") +
+      (data.duplicateCandidateId
+        ? "<br>Найдена похожая учебная заявка: <b>" +
+          escapeHtml(data.duplicateCandidateId) +
+          "</b>"
+        : "") +
+      "<br><small>" +
+      escapeHtml(data.demoNotice || "") +
+      "</small></div>" +
+      '<a class="doc-download" href="admin.html">' +
+      svg("write") +
+      "<span>Открыть заявку в CRM сотрудника</span></a>";
+  } catch {
+    out.textContent = "Сервер CRM недоступен. Используйте копирование черновика.";
+  }
+}
+
+async function checkTicketStatus() {
+  const out = $("trackResult");
+  if (!out) return;
+  const id = ($("trackId") ? $("trackId").value : "").trim();
+  const token = ($("trackToken") ? $("trackToken").value : "").trim();
+  if (!id || !token) {
+    out.textContent = "Укажите номер заявки и код проверки.";
+    return;
+  }
+  out.textContent = "Проверяем статус…";
+  try {
+    const res = await fetch(
+      "/api/reports/" +
+        encodeURIComponent(id) +
+        "?token=" +
+        encodeURIComponent(token),
+      { cache: "no-store" },
+    );
+    const data = await res.json();
+    if (!res.ok) {
+      out.textContent = data.error || "Заявка не найдена или неверный код.";
+      return;
+    }
+    const statusLabel = ticketStatusLabels[data.status] || data.status;
+    out.innerHTML =
+      '<div class="info"><b>' +
+      escapeHtml(data.id) +
+      " · " +
+      escapeHtml(statusLabel) +
+      "</b><br>Тема: " +
+      escapeHtml(data.topic) +
+      " · Отдел: " +
+      escapeHtml(data.department ? data.department.name : "") +
+      (data.linkedToId
+        ? "<br>Связана с заявкой: " + escapeHtml(data.linkedToId)
+        : "") +
+      (data.publicReply
+        ? "<br><b>Ответ сотрудника:</b> " + escapeHtml(data.publicReply)
+        : "<br><small>Ответа сотрудника пока нет.</small>") +
+      "</div>";
+  } catch {
+    out.textContent = "Не удалось связаться с сервером.";
+  }
+}
+
+function renderBulletinFromPublications() {
+  const ul = document.querySelector("#news ul");
+  if (!ul) return;
+  const active = publications.filter((p) => {
+    const dl = publicationDeadlines[p[0]];
+    if (!dl) return true;
+    return new Date().toISOString().slice(0, 10) <= dl.until;
+  });
+  const topFour = active.slice(0, 4);
+  if (!topFour.length) return;
+  ul.innerHTML = topFour
+    .map((item) => {
+      const idx = publications.indexOf(item);
+      const shortDate = item[1].replace(/\s+20\d\d$/, "");
+      return (
+        '<li><button type="button" data-go="story' +
+        idx +
+        '"><span>' +
+        escapeHtml(shortDate) +
+        "<small>" +
+        escapeHtml(item[2]) +
+        "</small></span><strong>" +
+        escapeHtml(item[3]) +
+        "</strong>" +
+        svg("right") +
+        "</button></li>"
+      );
+    })
+    .join("");
+}
+
+function hydrateHotlinesFromDepartments() {
+  const hotCards = document.querySelectorAll(".p-hot-card");
+  const hotMap = [0, 1, 2, 4];
+  hotCards.forEach((card, i) => {
+    const dept = departments[hotMap[i]];
+    if (!dept) return;
+    card.setAttribute("href", "tel:+740144" + dept[1]);
+    const strong = card.querySelector("strong");
+    if (strong) strong.textContent = fmtTel(dept[1]);
+  });
+}
+
+async function hydrateFromApi() {
+  if (location.protocol !== "http:" && location.protocol !== "https:") return;
+  try {
+    const hRes = await fetch("/api/health", { cache: "no-store" });
+    if (!hRes.ok) return;
+    const hCt = hRes.headers.get("content-type") || "";
+    if (!hCt.includes("application/json")) return;
+    const health = await hRes.json();
+    if (!health || !health.ok) return;
+    apiReady = true;
+
+    const cRes = await fetch("/api/catalog", { cache: "no-store" });
+    if (!cRes.ok) return;
+    const cat = await cRes.json();
+    if (Array.isArray(cat.departments) && cat.departments.length) {
+      departments.length = 0;
+      cat.departments.forEach((item) => {
+        departments.push([item.name, item.phone, item.keys || "", item.meta || ""]);
+      });
+      hydrateHotlinesFromDepartments();
+    }
+    if (Array.isArray(cat.documents) && cat.documents.length) {
+      cat.documents.forEach((item) => {
+        const idx = docs.findIndex((dRow) => dRow[0] === String(item.num));
+        if (idx >= 0) {
+          docs[idx][1] = item.title;
+          docs[idx][2] = item.docDate;
+          docs[idx][3] = item.summary;
+          docs[idx][4] = item.sourceUrl;
+          catalog[idx] = [
+            "doc" + idx,
+            item.title,
+            "№ " + item.num + " · " + item.docDate,
+          ];
+          if (documentsByNumber[item.num]) {
+            documentsByNumber[item.num] = [
+              item.pdfPath || documentsByNumber[item.num][0],
+              item.pdfSize || documentsByNumber[item.num][1],
+              item.pdfPages || documentsByNumber[item.num][2],
+              item.pubDate || documentsByNumber[item.num][3],
+            ];
+          }
+          if (docEvidence[item.num]) {
+            docEvidence[item.num] = {
+              pages: item.verifiedPages || docEvidence[item.num].pages,
+              limit: item.limitNote || docEvidence[item.num].limit,
+            };
+          }
+        }
+      });
+    }
+    if (Array.isArray(cat.publications) && cat.publications.length) {
+      publications.length = 0;
+      cat.publications.forEach((item) => {
+        publications.push([
+          String(item.id),
+          item.pubDate || "",
+          item.category || "",
+          item.title || "",
+          item.summary || "",
+          item.keywords || "",
+        ]);
+        if (item.validUntil) {
+          const existing = publicationDeadlines[String(item.id)];
+          publicationDeadlines[String(item.id)] =
+            existing && existing.until === item.validUntil
+              ? existing
+              : {
+                  until: item.validUntil,
+                  label: "Актуально до " + item.validUntil,
+                };
+        }
+      });
+      renderBulletinFromPublications();
+    }
+  } catch {
+    apiReady = false;
+  }
+}
+
+hydrateFromApi();
 
 /* Variant B: Real-photo city gallery switcher (01 / 02 / 03) */
 const citySlides = [

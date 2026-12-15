@@ -1,0 +1,682 @@
+"""Локальный HTTP-сервер (ThreadingHTTPServer) для портала «Нестеров рядом».
+
+Отдаёт статику из `public/` и REST API `/api/*` поверх SQLite.
+Только стандартная библиотека Python 3.
+
+Запуск:
+    python3 backend/server.py --host 127.0.0.1 --port 4173
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections import deque
+import hmac
+from http import HTTPStatus
+from http.cookies import CookieError, SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import mimetypes
+import os
+from pathlib import Path
+import sys
+import threading
+import time
+from typing import Any
+from urllib.parse import parse_qs, unquote, urlsplit
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from backend.db import (  # type: ignore[import-not-found]
+        ConflictError,
+        Database,
+        NotFoundError,
+        PROJECT_ROOT,
+        ValidationError,
+        default_db_path,
+    )
+else:
+    from .db import (
+        ConflictError,
+        Database,
+        NotFoundError,
+        PROJECT_ROOT,
+        ValidationError,
+        default_db_path,
+    )
+
+
+MAX_BODY_BYTES = 64 * 1024  # 64 КБ
+DEFAULT_ADMIN_PASS = "nesterov2026"
+ADMIN_COOKIE_NAME = "nest_admin"
+API_VERSION = "1.0"
+
+STATIC_CONTENT_TYPES: dict[str, str] = {
+    ".html": "text/html; charset=utf-8",
+    ".htm": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".mjs": "text/javascript; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".svg": "image/svg+xml; charset=utf-8",
+    ".txt": "text/plain; charset=utf-8",
+    ".xml": "application/xml; charset=utf-8",
+    ".pdf": "application/pdf",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".ico": "image/x-icon",
+    ".woff": "font/woff",
+    ".woff2": "font/woff2",
+    ".ttf": "font/ttf",
+}
+
+
+class SlidingWindowRateLimiter:
+    """Ограничитель частоты запросов по IP (скользящее окно)."""
+
+    def __init__(self, max_requests: int = 15, window_seconds: float = 60.0) -> None:
+        self.max_requests = max_requests
+        self.window_seconds = window_seconds
+        self._lock = threading.Lock()
+        self._hits: dict[str, deque[float]] = {}
+
+    def allow(self, key: str) -> tuple[bool, int]:
+        now = time.monotonic()
+        cutoff = now - self.window_seconds
+        with self._lock:
+            bucket = self._hits.setdefault(key, deque())
+            while bucket and bucket[0] <= cutoff:
+                bucket.popleft()
+            if len(bucket) >= self.max_requests:
+                retry_after = max(1, int(self.window_seconds - (now - bucket[0])) + 1)
+                return False, retry_after
+            bucket.append(now)
+            return True, 0
+
+
+class PayloadTooLargeError(Exception):
+    """Тело запроса превышает 64 КБ (HTTP 413)."""
+
+
+class BadRequestError(Exception):
+    """Некорректный HTTP/JSON запрос (HTTP 400)."""
+
+
+class NesterovHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(
+        self,
+        server_address: tuple[str, int],
+        *,
+        db: Database,
+        public_dir: Path,
+        admin_password: str,
+        rate_limiter: SlidingWindowRateLimiter,
+        quiet: bool = False,
+    ) -> None:
+        self.db = db
+        self.public_dir = public_dir.resolve()
+        self.admin_password = admin_password
+        self.rate_limiter = rate_limiter
+        self.quiet = quiet
+        super().__init__(server_address, NesterovRequestHandler)
+
+
+class NesterovRequestHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server: NesterovHTTPServer
+
+    def log_message(self, format: str, *args: Any) -> None:
+        if not self.server.quiet:
+            super().log_message(format, *args)
+
+    # ------------------------------------------------------------------
+    # Базовые HTTP-хелперы
+    # ------------------------------------------------------------------
+
+    def _send_common_security_headers(self, *, is_api: bool) -> None:
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "SAMEORIGIN")
+        self.send_header("Referrer-Policy", "no-referrer")
+        if is_api:
+            self.send_header("Cache-Control", "no-store")
+
+    def _send_json(
+        self,
+        status: int | HTTPStatus,
+        payload: dict[str, Any],
+        extra_headers: list[tuple[str, str]] | None = None,
+    ) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(int(status))
+        self._send_common_security_headers(is_api=True)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        if extra_headers:
+            for name, value in extra_headers:
+                self.send_header(name, value)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _send_error_json(
+        self,
+        status: int | HTTPStatus,
+        message: str,
+        extra_headers: list[tuple[str, str]] | None = None,
+    ) -> None:
+        self._send_json(status, {"error": message}, extra_headers=extra_headers)
+
+    def _read_json_body(self, *, allow_empty: bool = False) -> dict[str, Any]:
+        raw_len = self.headers.get("Content-Length")
+        transfer_encoding = (self.headers.get("Transfer-Encoding") or "").lower()
+        if "chunked" in transfer_encoding:
+            raise BadRequestError("Передача chunked не поддерживается; укажите Content-Length.")
+
+        if raw_len is None or raw_len.strip() == "":
+            if allow_empty:
+                return {}
+            raise BadRequestError("Ожидается JSON-тело запроса.")
+
+        try:
+            length = int(raw_len.strip())
+        except ValueError as exc:
+            raise BadRequestError("Некорректный заголовок Content-Length.") from exc
+
+        if length < 0:
+            raise BadRequestError("Некорректный заголовок Content-Length.")
+        if length > MAX_BODY_BYTES:
+            raise PayloadTooLargeError("Размер тела запроса превышает допустимый лимит 64 КБ.")
+        if length == 0:
+            if allow_empty:
+                return {}
+            raise BadRequestError("Тело запроса не может быть пустым.")
+
+        raw_bytes = self.rfile.read(length)
+        if len(raw_bytes) > MAX_BODY_BYTES:
+            raise PayloadTooLargeError("Размер тела запроса превышает допустимый лимит 64 КБ.")
+
+        try:
+            text = raw_bytes.decode("utf-8")
+            parsed = json.loads(text)
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise BadRequestError("Некорректный JSON в теле запроса.") from exc
+
+        if not isinstance(parsed, dict):
+            raise BadRequestError("Тело запроса должно быть JSON-объектом.")
+        return parsed
+
+    def _extract_admin_token(self) -> str | None:
+        header_token = (self.headers.get("X-Admin-Token") or "").strip()
+        if header_token:
+            return header_token
+
+        cookie_header = self.headers.get("Cookie")
+        if not cookie_header:
+            return None
+
+        try:
+            cookie: SimpleCookie = SimpleCookie()
+            cookie.load(cookie_header)
+            morsel = cookie.get(ADMIN_COOKIE_NAME)
+            if morsel is not None and morsel.value.strip():
+                return morsel.value.strip()
+        except CookieError:
+            pass
+
+        # Запасной разбор на случай нестандартных куки в заголовке
+        for part in cookie_header.split(";"):
+            name, sep, value = part.strip().partition("=")
+            if sep and name.strip() == ADMIN_COOKIE_NAME and value.strip():
+                return value.strip()
+        return None
+
+    def _require_admin_session(self) -> dict[str, Any] | None:
+        token = self._extract_admin_token()
+        session = self.server.db.get_admin_session(token)
+        if session is None:
+            self._send_error_json(
+                HTTPStatus.UNAUTHORIZED,
+                "Требуется авторизация сотрудника.",
+            )
+            return None
+        return session
+
+    @staticmethod
+    def _extract_single_segment(path: str, prefix: str) -> str | None:
+        if not path.startswith(prefix):
+            return None
+        rest = path[len(prefix):]
+        if not rest or "/" in rest:
+            return None
+        return unquote(rest)
+
+    # ------------------------------------------------------------------
+    # Отдача статики из public/
+    # ------------------------------------------------------------------
+
+    def _resolve_static_file(self, raw_path: str) -> Path | None:
+        if "\x00" in raw_path or "\\" in raw_path:
+            return None
+        if "%00" in raw_path.lower() or "%5c" in raw_path.lower():
+            return None
+
+        decoded = unquote(raw_path)
+        if "\x00" in decoded or "\\" in decoded:
+            return None
+
+        if decoded in ("", "/", "/index.html"):
+            rel_parts = ["index.html"]
+        elif decoded in ("/admin", "/admin/"):
+            rel_parts = ["admin.html"]
+        else:
+            rel_parts = [p for p in decoded.lstrip("/").split("/") if p]
+            if not rel_parts:
+                rel_parts = ["index.html"]
+
+        for part in rel_parts:
+            if part in (".", "..") or part.startswith("."):
+                return None
+
+        candidate = (self.server.public_dir.joinpath(*rel_parts)).resolve()
+        if not candidate.is_relative_to(self.server.public_dir):
+            return None
+        if not candidate.is_file():
+            return None
+        return candidate
+
+    def _serve_static(self, raw_path: str) -> None:
+        target = self._resolve_static_file(raw_path)
+        if target is None:
+            body = b"404 Not Found"
+            self.send_response(HTTPStatus.NOT_FOUND)
+            self._send_common_security_headers(is_api=False)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+            return
+
+        suffix = target.suffix.lower()
+        content_type = STATIC_CONTENT_TYPES.get(suffix)
+        if content_type is None:
+            guessed, _ = mimetypes.guess_type(str(target))
+            content_type = guessed or "application/octet-stream"
+
+        data = target.read_bytes()
+        self.send_response(HTTPStatus.OK)
+        self._send_common_security_headers(is_api=False)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
+    # ------------------------------------------------------------------
+    # Диспетчеризация HTTP-методов
+    # ------------------------------------------------------------------
+
+    def _dispatch(self) -> None:
+        parsed = urlsplit(self.path)
+        raw_path = parsed.path or "/"
+        query = parse_qs(parsed.query, keep_blank_values=False)
+
+        if not raw_path.startswith("/api/"):
+            if self.command in ("GET", "HEAD"):
+                self._serve_static(raw_path)
+            else:
+                self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Метод не поддерживается.")
+            return
+
+        try:
+            self._dispatch_api(raw_path, query)
+        except PayloadTooLargeError as exc:
+            self.close_connection = True
+            self._send_error_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, str(exc))
+        except BadRequestError as exc:
+            self.close_connection = True
+            self._send_error_json(HTTPStatus.BAD_REQUEST, str(exc))
+        except ValidationError as exc:
+            self._send_error_json(HTTPStatus.BAD_REQUEST, str(exc))
+        except PermissionError as exc:
+            self._send_error_json(HTTPStatus.FORBIDDEN, str(exc))
+        except NotFoundError as exc:
+            self._send_error_json(HTTPStatus.NOT_FOUND, str(exc))
+        except ConflictError as exc:
+            self._send_error_json(HTTPStatus.CONFLICT, str(exc))
+        except Exception:
+            self._send_error_json(
+                HTTPStatus.INTERNAL_SERVER_ERROR,
+                "Внутренняя ошибка сервера.",
+            )
+
+    def _dispatch_api(self, raw_path: str, query: dict[str, list[str]]) -> None:
+        method = self.command
+        if method == "HEAD":
+            method = "GET"
+
+        # 1. GET /api/health
+        if raw_path == "/api/health":
+            if method != "GET":
+                self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только GET.", [("Allow", "GET")])
+                return
+            if self.server.db.health_check():
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"ok": True, "mode": "sqlite", "db": "ready", "version": API_VERSION},
+                )
+            else:
+                self._send_json(
+                    HTTPStatus.SERVICE_UNAVAILABLE,
+                    {"ok": False, "mode": "sqlite", "db": "error", "version": API_VERSION},
+                )
+            return
+
+        # 2. GET /api/catalog
+        if raw_path == "/api/catalog":
+            if method != "GET":
+                self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только GET.", [("Allow", "GET")])
+                return
+            self._send_json(HTTPStatus.OK, self.server.db.get_catalog())
+            return
+
+        # 3. POST /api/reports (публичного GET-списка чужих заявок НЕТ)
+        if raw_path in ("/api/reports", "/api/reports/"):
+            if method != "POST":
+                self._send_error_json(
+                    HTTPStatus.METHOD_NOT_ALLOWED,
+                    "Публичный список заявок недоступен. Используйте POST для подачи заявки.",
+                    [("Allow", "POST")],
+                )
+                return
+            client_ip = self.client_address[0] if self.client_address else "unknown"
+            allowed, retry_after = self.server.rate_limiter.allow(client_ip)
+            if not allowed:
+                self._send_error_json(
+                    HTTPStatus.TOO_MANY_REQUESTS,
+                    "Превышен лимит обращений (15 в минуту). Повторите попытку позже.",
+                    [("Retry-After", str(retry_after))],
+                )
+                return
+            body = self._read_json_body()
+            idem_key = body.get("idempotencyKey")
+            if idem_key is None:
+                header_idem = (self.headers.get("Idempotency-Key") or "").strip()
+                if header_idem:
+                    idem_key = header_idem
+            result, created = self.server.db.create_report(
+                text=body.get("text"),
+                locality=body.get("locality"),
+                idempotency_key=idem_key,
+            )
+            self._send_json(HTTPStatus.CREATED if created else HTTPStatus.OK, result)
+            return
+
+        # 4. GET /api/reports/<ticket_id>?token=<trackToken>
+        report_id = self._extract_single_segment(raw_path, "/api/reports/")
+        if report_id is not None:
+            if method != "GET":
+                self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только GET.", [("Allow", "GET")])
+                return
+            token = (query.get("token") or [""])[0]
+            if not token:
+                token = (self.headers.get("X-Track-Token") or "").strip()
+            payload = self.server.db.get_public_report(report_id, token)
+            self._send_json(HTTPStatus.OK, payload)
+            return
+
+        # 5. Админ-авторизация: login / session / logout
+        if raw_path == "/api/admin/login":
+            if method != "POST":
+                self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только POST.", [("Allow", "POST")])
+                return
+            body = self._read_json_body()
+            password = body.get("password")
+            if not isinstance(password, str) or not hmac.compare_digest(
+                password.encode("utf-8"),
+                self.server.admin_password.encode("utf-8"),
+            ):
+                self._send_error_json(HTTPStatus.UNAUTHORIZED, "Неверный код доступа сотрудника.")
+                return
+            session = self.server.db.create_admin_session(role="staff", ttl_hours=24)
+            cookie_val = (
+                f"{ADMIN_COOKIE_NAME}={session['token']}; "
+                "HttpOnly; SameSite=Strict; Path=/; Max-Age=86400"
+            )
+            self._send_json(
+                HTTPStatus.OK,
+                {"ok": True, "token": session["token"], "role": session["role"]},
+                extra_headers=[("Set-Cookie", cookie_val)],
+            )
+            return
+
+        if raw_path == "/api/admin/session":
+            if method != "GET":
+                self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только GET.", [("Allow", "GET")])
+                return
+            token = self._extract_admin_token()
+            session = self.server.db.get_admin_session(token)
+            if session is None:
+                self._send_json(HTTPStatus.OK, {"authenticated": False, "role": None})
+            else:
+                self._send_json(HTTPStatus.OK, {"authenticated": True, "role": session["role"]})
+            return
+
+        # Все остальные /api/admin/* требуют действующую сессию
+        if raw_path.startswith("/api/admin/"):
+            session = self._require_admin_session()
+            if session is None:
+                return
+            actor = str(session["role"])
+
+            if raw_path == "/api/admin/logout":
+                if method != "POST":
+                    self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только POST.", [("Allow", "POST")])
+                    return
+                self._read_json_body(allow_empty=True)
+                self.server.db.delete_admin_session(session["token"])
+                clear_cookie = f"{ADMIN_COOKIE_NAME}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"ok": True},
+                    extra_headers=[("Set-Cookie", clear_cookie)],
+                )
+                return
+
+            # 6. CRM: GET /api/admin/tickets
+            if raw_path in ("/api/admin/tickets", "/api/admin/tickets/"):
+                if method != "GET":
+                    self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только GET.", [("Allow", "GET")])
+                    return
+                status_filter = (query.get("status") or [None])[0]
+                q_filter = (query.get("q") or [None])[0]
+                raw_dept = (query.get("department_id") or query.get("departmentId") or [None])[0]
+                dept_filter: int | None = None
+                if raw_dept is not None and raw_dept.strip() != "":
+                    try:
+                        dept_filter = int(raw_dept.strip())
+                    except ValueError as exc:
+                        raise ValidationError("Параметр department_id должен быть целым числом.") from exc
+                data = self.server.db.list_admin_tickets(
+                    status=status_filter,
+                    department_id=dept_filter,
+                    q=q_filter,
+                )
+                self._send_json(HTTPStatus.OK, data)
+                return
+
+            # 6. CRM: PATCH /api/admin/tickets/<ticket_id>
+            ticket_id = self._extract_single_segment(raw_path, "/api/admin/tickets/")
+            if ticket_id is not None:
+                if method != "PATCH":
+                    self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только PATCH.", [("Allow", "PATCH")])
+                    return
+                body = self._read_json_body()
+                updated = self.server.db.update_ticket(ticket_id, body, actor=actor)
+                self._send_json(HTTPStatus.OK, {"ok": True, "ticket": updated})
+                return
+
+            # 7. CMS: GET /api/admin/content
+            if raw_path == "/api/admin/content":
+                if method != "GET":
+                    self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только GET.", [("Allow", "GET")])
+                    return
+                self._send_json(HTTPStatus.OK, self.server.db.get_admin_content())
+                return
+
+            # 7. CMS: POST /api/admin/publications
+            if raw_path in ("/api/admin/publications", "/api/admin/publications/"):
+                if method != "POST":
+                    self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только POST.", [("Allow", "POST")])
+                    return
+                body = self._read_json_body()
+                created_pub = self.server.db.create_publication(body, actor=actor)
+                self._send_json(HTTPStatus.CREATED, {"ok": True, "publication": created_pub})
+                return
+
+            # 7. CMS: PATCH / DELETE /api/admin/publications/<pub_id>
+            pub_id = self._extract_single_segment(raw_path, "/api/admin/publications/")
+            if pub_id is not None:
+                if method == "PATCH":
+                    body = self._read_json_body()
+                    updated_pub = self.server.db.update_publication(pub_id, body, actor=actor)
+                    self._send_json(HTTPStatus.OK, {"ok": True, "publication": updated_pub})
+                    return
+                if method == "DELETE":
+                    deleted_id = self.server.db.delete_publication(pub_id, actor=actor)
+                    self._send_json(HTTPStatus.OK, {"ok": True, "deleted": deleted_id})
+                    return
+                self._send_error_json(
+                    HTTPStatus.METHOD_NOT_ALLOWED,
+                    "Разрешены только PATCH и DELETE.",
+                    [("Allow", "PATCH, DELETE")],
+                )
+                return
+
+            # 7. CMS: PATCH /api/admin/documents/<num>
+            doc_num = self._extract_single_segment(raw_path, "/api/admin/documents/")
+            if doc_num is not None:
+                if method != "PATCH":
+                    self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только PATCH.", [("Allow", "PATCH")])
+                    return
+                body = self._read_json_body()
+                updated_doc = self.server.db.update_document(doc_num, body, actor=actor)
+                self._send_json(HTTPStatus.OK, {"ok": True, "document": updated_doc})
+                return
+
+            # 7. CMS: PATCH /api/admin/departments/<dept_id>
+            raw_dept_id = self._extract_single_segment(raw_path, "/api/admin/departments/")
+            if raw_dept_id is not None:
+                if method != "PATCH":
+                    self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только PATCH.", [("Allow", "PATCH")])
+                    return
+                try:
+                    dept_id = int(raw_dept_id)
+                except ValueError as exc:
+                    raise ValidationError("Идентификатор отдела должен быть целым числом.") from exc
+                body = self._read_json_body()
+                updated_dept = self.server.db.update_department(dept_id, body, actor=actor)
+                self._send_json(HTTPStatus.OK, {"ok": True, "department": updated_dept})
+                return
+
+        self._send_error_json(HTTPStatus.NOT_FOUND, "Эндпоинт не найден.")
+
+    def do_GET(self) -> None:
+        self._dispatch()
+
+    def do_HEAD(self) -> None:
+        self._dispatch()
+
+    def do_POST(self) -> None:
+        self._dispatch()
+
+    def do_PATCH(self) -> None:
+        self._dispatch()
+
+    def do_DELETE(self) -> None:
+        self._dispatch()
+
+    def do_OPTIONS(self) -> None:
+        self.send_response(HTTPStatus.NO_CONTENT)
+        self._send_common_security_headers(is_api=True)
+        self.send_header("Allow", "GET, HEAD, POST, PATCH, DELETE, OPTIONS")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
+def create_server(
+    *,
+    host: str = "127.0.0.1",
+    port: int = 4173,
+    db_path: str | Path | None = None,
+    public_dir: str | Path | None = None,
+    admin_password: str | None = None,
+    rate_limit_max: int = 15,
+    rate_limit_window: float = 60.0,
+    quiet: bool = False,
+) -> NesterovHTTPServer:
+    resolved_db = Path(db_path) if db_path is not None else default_db_path()
+    resolved_public = Path(public_dir) if public_dir is not None else (PROJECT_ROOT / "public")
+    resolved_pass = (
+        admin_password
+        if admin_password is not None
+        else os.environ.get("NESTEROV_ADMIN_PASS", DEFAULT_ADMIN_PASS)
+    )
+    db = Database(resolved_db)
+    limiter = SlidingWindowRateLimiter(
+        max_requests=rate_limit_max,
+        window_seconds=rate_limit_window,
+    )
+    return NesterovHTTPServer(
+        (host, port),
+        db=db,
+        public_dir=resolved_public,
+        admin_password=resolved_pass,
+        rate_limiter=limiter,
+        quiet=quiet,
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Локальный сервер портала «Нестеров рядом» (SQLite CRM + CMS)."
+    )
+    parser.add_argument("--host", default="127.0.0.1", help="Хост привязки (по умолчанию 127.0.0.1)")
+    parser.add_argument("--port", type=int, default=4173, help="Порт (по умолчанию 4173)")
+    parser.add_argument("--db", default=None, help="Путь к файлу SQLite (или env NESTEROV_DB)")
+    parser.add_argument("--public-dir", default=None, help="Каталог статики (по умолчанию public/)")
+    parser.add_argument("--quiet", action="store_true", help="Отключить логи запросов")
+    args = parser.parse_args(argv)
+
+    server = create_server(
+        host=args.host,
+        port=args.port,
+        db_path=args.db,
+        public_dir=args.public_dir,
+        quiet=args.quiet,
+    )
+    bound_host, bound_port = server.server_address
+    if not args.quiet:
+        print(
+            f"Сервер «Нестеров рядом» запущен на http://{bound_host}:{bound_port} "
+            f"(БД: {server.db.db_path})",
+            flush=True,
+        )
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

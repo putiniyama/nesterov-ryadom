@@ -1,0 +1,729 @@
+"""Интеграционные тесты локального SQLite-бэкенда (CRM + CMS) «Нестеров рядом».
+
+Используется только стандартная библиотека Python 3 (`unittest`, `urllib.request`).
+Запуск:
+    python3 "Нестеров рядом/tests/test_backend.py"
+"""
+
+from __future__ import annotations
+
+import http.client
+import json
+import os
+from pathlib import Path
+import sqlite3
+import sys
+import tempfile
+import threading
+import unittest
+from urllib.error import HTTPError
+from urllib.parse import quote
+from urllib.request import Request, urlopen
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from backend.db import Database, route_report
+from backend.server import create_server
+
+
+class BackendTestBase(unittest.TestCase):
+    admin_password = "test-staff-pass-2026"
+    rate_limit_max = 100
+    rate_limit_window = 60.0
+
+    def setUp(self) -> None:
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self.tmp_path = Path(self._tmpdir.name)
+        self.db_path = self.tmp_path / "test_nesterov.db"
+        self.server = create_server(
+            host="127.0.0.1",
+            port=0,
+            db_path=self.db_path,
+            public_dir=PROJECT_ROOT / "public",
+            admin_password=self.admin_password,
+            rate_limit_max=self.rate_limit_max,
+            rate_limit_window=self.rate_limit_window,
+            quiet=True,
+        )
+        host, port = self.server.server_address
+        self.base_url = f"http://{host}:{port}"
+        self.host = host
+        self.port = port
+        self._thread = threading.Thread(
+            target=self.server.serve_forever,
+            kwargs={"poll_interval": 0.05},
+            daemon=True,
+        )
+        self._thread.start()
+
+    def tearDown(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self._thread.join(timeout=3.0)
+        self._tmpdir.cleanup()
+
+    def request_raw(
+        self,
+        method: str,
+        path: str,
+        *,
+        body: bytes | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> tuple[int, dict[str, str], bytes]:
+        req_headers = dict(headers or {})
+        req = Request(self.base_url + path, data=body, headers=req_headers, method=method)
+        try:
+            with urlopen(req, timeout=5.0) as resp:
+                return resp.status, dict(resp.headers.items()), resp.read()
+        except HTTPError as err:
+            return err.code, dict(err.headers.items()), err.read()
+
+    def request_json(
+        self,
+        method: str,
+        path: str,
+        *,
+        payload: dict | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> tuple[int, dict[str, str], dict]:
+        req_headers = dict(headers or {})
+        body: bytes | None = None
+        if payload is not None:
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            req_headers.setdefault("Content-Type", "application/json; charset=utf-8")
+        status, resp_headers, raw = self.request_raw(
+            method, path, body=body, headers=req_headers
+        )
+        data = json.loads(raw.decode("utf-8")) if raw else {}
+        return status, resp_headers, data
+
+    def login_admin(self) -> tuple[str, str]:
+        status, headers, data = self.request_json(
+            "POST",
+            "/api/admin/login",
+            payload={"password": self.admin_password},
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["role"], "staff")
+        token = data["token"]
+        set_cookie = headers.get("Set-Cookie", "")
+        self.assertIn(f"nest_admin={token}", set_cookie)
+        self.assertIn("HttpOnly", set_cookie)
+        self.assertIn("SameSite=Strict", set_cookie)
+        return token, f"nest_admin={token}"
+
+
+class TestDatabaseAndRouting(unittest.TestCase):
+    def test_seed_data_and_sqlite_pragmas(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "seed.db"
+            db = Database(db_path)
+            self.assertTrue(db.health_check())
+
+            conn = sqlite3.connect(str(db_path))
+            try:
+                journal = conn.execute("PRAGMA journal_mode").fetchone()[0].lower()
+                self.assertEqual(journal, "wal")
+
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM departments").fetchone()[0], 9)
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0], 3)
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM publications").fetchone()[0], 6)
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM tickets").fetchone()[0], 2)
+
+                pub = conn.execute(
+                    "SELECT valid_until FROM publications WHERE id = '56185'"
+                ).fetchone()
+                self.assertEqual(pub[0], "2027-01-12")
+
+                # Повторная инициализация не дублирует данные
+                Database(db_path)
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM departments").fetchone()[0], 9)
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM tickets").fetchone()[0], 2)
+            finally:
+                conn.close()
+
+            # Проверка, что PRAGMA foreign_keys = ON реально работает на соединениях Database
+            with self.assertRaises(sqlite3.IntegrityError):
+                with db.connect() as c:
+                    c.execute(
+                        "INSERT INTO ticket_history (ticket_id, actor, action, details, created_at) "
+                        "VALUES ('NO-SUCH-ID', 'test', 'x', 'x', '2026-12-15T00:00:00Z')"
+                    )
+
+    def test_deterministic_routing_rules(self) -> None:
+        r_light = route_report("В Краснолесье у остановки третий вечер темно")
+        self.assertEqual(r_light["topic"], "Уличное освещение")
+        self.assertEqual(r_light["department_id"], 1)
+
+        r_school_road = route_report("Ремонт дороги у школы")
+        self.assertEqual(r_school_road["topic"], "Дороги и тротуары")
+        self.assertEqual(r_school_road["department_id"], 1)
+        self.assertIn("у школы", r_school_road["routing_reason"])
+
+        r_mkd_road = route_report("Яма на дороге возле многоквартирного дома")
+        self.assertEqual(r_mkd_road["topic"], "Дороги и тротуары")
+        self.assertEqual(r_mkd_road["department_id"], 1)
+        self.assertIn("возле многоквартирного дома", r_mkd_road["routing_reason"])
+
+        r_expensive = route_report("Мне дорого ездить на автобусе")
+        self.assertEqual(r_expensive["topic"], "Уточнить в приёмной администрации")
+        self.assertEqual(r_expensive["department_id"], 0)
+
+        r_expensive_adj = route_report("Дорогой проезд в автобусе до Калининграда")
+        self.assertEqual(r_expensive_adj["department_id"], 0)
+
+        r_uk = route_report("У нас в доме не выбрали управляющую компанию")
+        self.assertEqual(r_uk["topic"], "Управляющие компании и ЖКХ (№ 1526)")
+        self.assertEqual(r_uk["department_id"], 1)
+
+        r_edu = route_report("Как записать ребёнка в школу в Нестерове?")
+        self.assertEqual(r_edu["topic"], "Образование")
+        self.assertEqual(r_edu["department_id"], 5)
+
+        r_land = route_report("Как проверить границы земельного участка?")
+        self.assertEqual(r_land["topic"], "Земельные отношения")
+        self.assertEqual(r_land["department_id"], 2)
+
+    def test_env_configuration_db_and_admin_pass(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            env_db = Path(tmp) / "env_nesterov.db"
+            old_db = os.environ.get("NESTEROV_DB")
+            old_pass = os.environ.get("NESTEROV_ADMIN_PASS")
+            os.environ["NESTEROV_DB"] = str(env_db)
+            os.environ["NESTEROV_ADMIN_PASS"] = "custom-env-pass"
+            try:
+                srv = create_server(host="127.0.0.1", port=0, quiet=True)
+                try:
+                    self.assertEqual(srv.db.db_path, env_db)
+                    self.assertEqual(srv.admin_password, "custom-env-pass")
+                    self.assertTrue(env_db.is_file())
+                finally:
+                    srv.server_close()
+            finally:
+                if old_db is None:
+                    os.environ.pop("NESTEROV_DB", None)
+                else:
+                    os.environ["NESTEROV_DB"] = old_db
+                if old_pass is None:
+                    os.environ.pop("NESTEROV_ADMIN_PASS", None)
+                else:
+                    os.environ["NESTEROV_ADMIN_PASS"] = old_pass
+
+
+class TestStaticAndCatalogEndpoints(BackendTestBase):
+    def test_health_and_catalog(self) -> None:
+        status, _, health = self.request_json("GET", "/api/health")
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            health,
+            {"ok": True, "mode": "sqlite", "db": "ready", "version": "1.0"},
+        )
+
+        status, _, cat = self.request_json("GET", "/api/catalog")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(cat["departments"]), 9)
+        self.assertEqual([d["id"] for d in cat["departments"]], list(range(9)))
+        self.assertEqual(cat["departments"][0]["phoneFormatted"], "+7 (40144) 2-22-35")
+
+        self.assertEqual([d["num"] for d in cat["documents"]], ["1526", "1495", "1441"])
+        self.assertEqual(cat["documents"][0]["verifiedPages"], "стр. 2 PDF")
+        self.assertEqual(cat["documents"][0]["pdfPath"], "files/1526-1.pdf")
+
+        self.assertEqual(
+            [p["id"] for p in cat["publications"]],
+            ["56185", "56175", "56162", "56032", "55975", "55940"],
+        )
+        self.assertEqual(cat["publications"][0]["validUntil"], "2027-01-12")
+        self.assertIs(cat["publications"][0]["expired"], False)
+        self.assertTrue(cat["updatedAt"])
+
+    def test_static_files_and_path_traversal_blocked(self) -> None:
+        status, headers, body = self.request_raw("GET", "/")
+        self.assertEqual(status, 200)
+        self.assertIn("text/html", headers.get("Content-Type", ""))
+        self.assertIn("Нестеров", body.decode("utf-8"))
+
+        status, headers, body = self.request_raw("GET", "/files/1526-1.pdf")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get("Content-Type"), "application/pdf")
+        self.assertTrue(body.startswith(b"%PDF-"))
+
+        for bad_path in (
+            "/../backend/db.py",
+            "/%2e%2e/backend/db.py",
+            "/assets/../../README.md",
+            "/..%5cbackend%5cdb.py",
+            "/.DS_Store",
+        ):
+            conn = http.client.HTTPConnection(self.host, self.port, timeout=5.0)
+            try:
+                conn.request("GET", bad_path)
+                resp = conn.getresponse()
+                resp.read()
+                self.assertEqual(resp.status, 404, f"Path traversal not blocked: {bad_path}")
+            finally:
+                conn.close()
+
+    def test_admin_route_serves_admin_html(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_pub = Path(tmp) / "public"
+            tmp_pub.mkdir()
+            (tmp_pub / "index.html").write_text("<h1>Index</h1>", encoding="utf-8")
+            (tmp_pub / "admin.html").write_text("<h1>Admin CRM</h1>", encoding="utf-8")
+            srv = create_server(
+                host="127.0.0.1",
+                port=0,
+                db_path=Path(tmp) / "admin_route.db",
+                public_dir=tmp_pub,
+                quiet=True,
+            )
+            t = threading.Thread(
+                target=srv.serve_forever,
+                kwargs={"poll_interval": 0.05},
+                daemon=True,
+            )
+            t.start()
+            try:
+                h, p = srv.server_address
+                with urlopen(f"http://{h}:{p}/admin", timeout=5.0) as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertIn("Admin CRM", resp.read().decode("utf-8"))
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                t.join(timeout=3.0)
+
+
+class TestReportsLifecycleAndSecurity(BackendTestBase):
+    def test_report_creation_idempotency_duplicates_and_token_protection(self) -> None:
+        # Публичного списка всех заявок нет
+        status, _, _ = self.request_json("GET", "/api/reports")
+        self.assertEqual(status, 405)
+
+        # Валидация длины текста и размера тела > 64 КБ
+        status, _, err = self.request_json("POST", "/api/reports", payload={"text": "яма"})
+        self.assertEqual(status, 400)
+        self.assertIn("error", err)
+
+        big_payload = json.dumps({"text": "а" * 70000}, ensure_ascii=False).encode("utf-8")
+        status, _, _ = self.request_raw(
+            "POST",
+            "/api/reports",
+            body=big_payload,
+            headers={"Content-Type": "application/json"},
+        )
+        self.assertEqual(status, 413)
+
+        # Создаём заявку в Краснолесье по освещению → должен найтись дубль УЧ-2026-0001
+        idem = "idem-krasnolesye-001"
+        status, _, created = self.request_json(
+            "POST",
+            "/api/reports",
+            payload={
+                "text": "В Краснолесье снова не горит фонарь у остановки",
+                "locality": "Краснолесье",
+                "idempotencyKey": idem,
+            },
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(created["id"], "УЧ-2026-0003")
+        self.assertEqual(created["status"], "new")
+        self.assertEqual(created["topic"], "Уличное освещение")
+        self.assertEqual(created["department"]["id"], 1)
+        self.assertEqual(created["duplicateCandidateId"], "УЧ-2026-0001")
+        self.assertTrue(created["trackToken"])
+        self.assertTrue(created["demoNotice"])
+
+        # Идемпотентный повтор с тем же idempotencyKey → 200, тот же ID и trackToken, без дубля
+        status, _, replay = self.request_json(
+            "POST",
+            "/api/reports",
+            payload={
+                "text": "В Краснолесье снова не горит фонарь у остановки",
+                "locality": "Краснолесье",
+                "idempotencyKey": idem,
+            },
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(replay["id"], created["id"])
+        self.assertEqual(replay["trackToken"], created["trackToken"])
+
+        # Защита 403 при отсутствии или неверном trackToken, 404 на несуществующий ID
+        encoded_id = quote(created["id"], safe="")
+        status, _, _ = self.request_json("GET", f"/api/reports/{encoded_id}")
+        self.assertEqual(status, 403)
+
+        status, _, _ = self.request_json("GET", f"/api/reports/{encoded_id}?token=wrong-token")
+        self.assertEqual(status, 403)
+
+        missing_id = quote("УЧ-2026-9999", safe="")
+        status, _, _ = self.request_json("GET", f"/api/reports/{missing_id}?token=any")
+        self.assertEqual(status, 404)
+
+        # Доступ с верным токеном → 200, только безопасные поля
+        status, _, public_view = self.request_json(
+            "GET",
+            f"/api/reports/{encoded_id}?token={quote(created['trackToken'], safe='')}",
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(public_view["id"], "УЧ-2026-0003")
+        self.assertEqual(public_view["locality"], "Краснолесье")
+        self.assertEqual(public_view["topic"], "Уличное освещение")
+        self.assertNotIn("staffNote", public_view)
+        self.assertNotIn("trackToken", public_view)
+        self.assertGreaterEqual(len(public_view["history"]), 1)
+
+        # Заявка по дороге с ориентиром «возле многоквартирного дома» не должна уйти в УК № 1526
+        status, _, road_ticket = self.request_json(
+            "POST",
+            "/api/reports",
+            payload={
+                "text": "Глубокая яма на дороге возле многоквартирного дома",
+                "locality": "Токаревка",
+            },
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(road_ticket["id"], "УЧ-2026-0004")
+        self.assertEqual(road_ticket["topic"], "Дороги и тротуары")
+        self.assertEqual(road_ticket["department"]["id"], 1)
+        self.assertIsNone(road_ticket["duplicateCandidateId"])
+
+        # Заявка со словом «дорого» не попадает в дорожное хозяйство
+        status, _, bus_ticket = self.request_json(
+            "POST",
+            "/api/reports",
+            payload={
+                "text": "Мне дорого ездить на автобусе каждый день",
+                "locality": "Нестеров",
+            },
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(bus_ticket["topic"], "Уточнить в приёмной администрации")
+        self.assertEqual(bus_ticket["department"]["id"], 0)
+
+
+class TestRateLimit(BackendTestBase):
+    rate_limit_max = 15
+    rate_limit_window = 60.0
+
+    def test_reports_rate_limit_15_per_minute(self) -> None:
+        for i in range(15):
+            status, _, data = self.request_json(
+                "POST",
+                "/api/reports",
+                payload={"text": f"Проверка лимита обращений № {i + 1} на улице Советской"},
+            )
+            self.assertEqual(status, 201, f"Request {i + 1} unexpectedly failed: {data}")
+
+        status, headers, err = self.request_json(
+            "POST",
+            "/api/reports",
+            payload={"text": "Шестнадцатый запрос в течение минуты"},
+        )
+        self.assertEqual(status, 429)
+        self.assertIn("Retry-After", headers)
+        self.assertIn("error", err)
+
+
+class TestAdminAuthCRMAndCMS(BackendTestBase):
+    def test_admin_auth_guards_and_session_lifecycle(self) -> None:
+        # Неавторизованная сессия
+        status, _, sess = self.request_json("GET", "/api/admin/session")
+        self.assertEqual(status, 200)
+        self.assertEqual(sess, {"authenticated": False, "role": None})
+
+        # Все защищённые /api/admin/* без сессии → 401
+        protected = [
+            ("GET", "/api/admin/tickets", None),
+            ("PATCH", "/api/admin/tickets/" + quote("УЧ-2026-0001", safe=""), {"status": "resolved"}),
+            ("GET", "/api/admin/content", None),
+            ("POST", "/api/admin/publications", {"category": "Тест", "title": "Тест", "summary": "Тест"}),
+            ("PATCH", "/api/admin/publications/56185", {"published": 0}),
+            ("DELETE", "/api/admin/publications/56185", None),
+            ("PATCH", "/api/admin/documents/1526", {"title": "Новое название"}),
+            ("PATCH", "/api/admin/departments/1", {"phone": "21199"}),
+            ("POST", "/api/admin/logout", {}),
+        ]
+        for method, path, payload in protected:
+            status, _, _ = self.request_json(method, path, payload=payload)
+            self.assertEqual(status, 401, f"Expected 401 for {method} {path}")
+
+        # Неверный пароль → 401
+        status, _, _ = self.request_json(
+            "POST", "/api/admin/login", payload={"password": "wrong-password"}
+        )
+        self.assertEqual(status, 401)
+
+        # Верный пароль → вход по cookie и по X-Admin-Token
+        token, cookie_header = self.login_admin()
+
+        status, _, sess = self.request_json(
+            "GET", "/api/admin/session", headers={"Cookie": cookie_header}
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(sess, {"authenticated": True, "role": "staff"})
+
+        status, _, sess2 = self.request_json(
+            "GET", "/api/admin/session", headers={"X-Admin-Token": token}
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(sess2, {"authenticated": True, "role": "staff"})
+
+        # Logout сбрасывает cookie и удаляет сессию
+        status, headers, out = self.request_json(
+            "POST", "/api/admin/logout", headers={"Cookie": cookie_header}
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(out["ok"])
+        self.assertIn("Max-Age=0", headers.get("Set-Cookie", ""))
+
+        status, _, sess_after = self.request_json(
+            "GET", "/api/admin/session", headers={"X-Admin-Token": token}
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(sess_after, {"authenticated": False, "role": None})
+
+        status, _, _ = self.request_json(
+            "GET", "/api/admin/tickets", headers={"X-Admin-Token": token}
+        )
+        self.assertEqual(status, 401)
+
+    def test_crm_tickets_filtering_linking_history_and_privacy(self) -> None:
+        token, _ = self.login_admin()
+        auth = {"X-Admin-Token": token}
+
+        # Создаём новую заявку от жителя (похожую на УЧ-2026-0001)
+        status, _, created = self.request_json(
+            "POST",
+            "/api/reports",
+            payload={
+                "text": "Нет света на улице у автобусной остановки вечером",
+                "locality": "Краснолесье",
+            },
+        )
+        self.assertEqual(status, 201)
+        new_id = created["id"]
+        track_token = created["trackToken"]
+        self.assertEqual(created["duplicateCandidateId"], "УЧ-2026-0001")
+
+        # Список заявок и счётчики
+        status, _, listing = self.request_json("GET", "/api/admin/tickets", headers=auth)
+        self.assertEqual(status, 200)
+        self.assertEqual(listing["counts"]["total"], 3)
+        self.assertEqual(listing["counts"]["new"], 2)
+        self.assertEqual(listing["counts"]["in_progress"], 1)
+        self.assertEqual(len(listing["tickets"]), 3)
+        self.assertTrue(all("history" in t and "departmentName" in t for t in listing["tickets"]))
+
+        # Фильтры status, department_id и кириллический поиск q
+        status, _, by_status = self.request_json(
+            "GET", "/api/admin/tickets?status=in_progress", headers=auth
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual([t["id"] for t in by_status["tickets"]], ["УЧ-2026-0002"])
+
+        status, _, by_q = self.request_json(
+            "GET", "/api/admin/tickets?q=" + quote("краснолесье"), headers=auth
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(len(by_q["tickets"]), 2)
+
+        status, _, by_dept = self.request_json(
+            "GET", "/api/admin/tickets?department_id=1", headers=auth
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(len(by_dept["tickets"]), 3)
+
+        # CRM-правка: связываем дубль, добавляем внутреннюю заметку и публичный ответ
+        secret_staff_note = "СЕКРЕТНАЯ_ВНУТРЕННЯЯ_ЗАМЕТКА_НЕ_ДЛЯ_ЖИТЕЛЯ"
+        public_reply = "Обращение объединено с заявкой УЧ-2026-0001; бригада выедет 16 декабря."
+        encoded_new_id = quote(new_id, safe="")
+        status, _, updated_resp = self.request_json(
+            "PATCH",
+            f"/api/admin/tickets/{encoded_new_id}",
+            payload={
+                "status": "linked",
+                "linkedToId": "УЧ-2026-0001",
+                "topic": "Уличное освещение (общий выезд)",
+                "departmentId": 1,
+                "staffNote": secret_staff_note,
+                "publicReply": public_reply,
+            },
+            headers=auth,
+        )
+        self.assertEqual(status, 200)
+        ticket = updated_resp["ticket"]
+        self.assertEqual(ticket["status"], "linked")
+        self.assertEqual(ticket["linkedToId"], "УЧ-2026-0001")
+        self.assertEqual(ticket["staffNote"], secret_staff_note)
+        self.assertEqual(ticket["publicReply"], public_reply)
+        self.assertGreaterEqual(len(ticket["history"]), 3)
+
+        # Защита от некорректных правок (самоссылка / плохой статус)
+        status, _, _ = self.request_json(
+            "PATCH",
+            f"/api/admin/tickets/{encoded_new_id}",
+            payload={"linkedToId": new_id},
+            headers=auth,
+        )
+        self.assertEqual(status, 400)
+
+        status, _, _ = self.request_json(
+            "PATCH",
+            f"/api/admin/tickets/{encoded_new_id}",
+            payload={"status": "invalid_status"},
+            headers=auth,
+        )
+        self.assertEqual(status, 400)
+
+        # Публичный просмотр жителем отражает ответ и связь, но НЕ раскрывает staffNote
+        status, _, public_view = self.request_json(
+            "GET",
+            f"/api/reports/{encoded_new_id}?token={quote(track_token, safe='')}",
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(public_view["status"], "linked")
+        self.assertEqual(public_view["linkedToId"], "УЧ-2026-0001")
+        self.assertEqual(public_view["publicReply"], public_reply)
+        self.assertNotIn(secret_staff_note, json.dumps(public_view, ensure_ascii=False))
+
+    def test_cms_mutations_reflect_in_catalog_and_audit_log(self) -> None:
+        _, cookie_header = self.login_admin()
+        auth = {"Cookie": cookie_header}
+
+        # 1. Создаём новую публикацию с истекшим сроком + черновик
+        status, _, created_pub = self.request_json(
+            "POST",
+            "/api/admin/publications",
+            payload={
+                "pubDate": "15 декабря 2026",
+                "category": "Объявление",
+                "title": "График работы пунктов обогрева в округе",
+                "summary": "Опубликован обновлённый график пунктов обогрева на зимний период.",
+                "keywords": "обогрев зима график",
+                "validUntil": "2026-12-01",
+                "published": 1,
+            },
+            headers=auth,
+        )
+        self.assertEqual(status, 201)
+        pub_id = created_pub["publication"]["id"]
+        self.assertTrue(created_pub["publication"]["expired"])
+
+        status, _, draft_pub = self.request_json(
+            "POST",
+            "/api/admin/publications",
+            payload={
+                "category": "Черновик",
+                "title": "Скрытый черновик новости",
+                "summary": "Не должен попадать в публичный каталог до публикации.",
+                "published": 0,
+            },
+            headers=auth,
+        )
+        self.assertEqual(status, 201)
+        draft_id = draft_pub["publication"]["id"]
+
+        # Проверяем отражение в /api/catalog
+        status, _, cat = self.request_json("GET", "/api/catalog")
+        self.assertEqual(status, 200)
+        cat_pub_ids = [p["id"] for p in cat["publications"]]
+        self.assertEqual(cat_pub_ids[0], pub_id)
+        self.assertTrue(cat["publications"][0]["expired"])
+        self.assertNotIn(draft_id, cat_pub_ids)
+
+        # 2. Обновляем публикацию и скрываем с витрины
+        status, _, patched_pub = self.request_json(
+            "PATCH",
+            f"/api/admin/publications/{pub_id}",
+            payload={
+                "title": "Обновлённый график пунктов обогрева",
+                "validUntil": "2027-02-01",
+                "published": 0,
+            },
+            headers=auth,
+        )
+        self.assertEqual(status, 200)
+        self.assertFalse(patched_pub["publication"]["expired"])
+        self.assertFalse(patched_pub["publication"]["published"])
+
+        status, _, cat2 = self.request_json("GET", "/api/catalog")
+        self.assertNotIn(pub_id, [p["id"] for p in cat2["publications"]])
+
+        # 3. Удаляем публикацию
+        status, _, deleted = self.request_json(
+            "DELETE", f"/api/admin/publications/{pub_id}", headers=auth
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(deleted["deleted"], pub_id)
+
+        status, _, _ = self.request_json(
+            "DELETE", f"/api/admin/publications/{pub_id}", headers=auth
+        )
+        self.assertEqual(status, 404)
+
+        # 4. Обновляем постановление № 1526
+        status, _, bad_doc = self.request_json(
+            "PATCH",
+            "/api/admin/documents/1526",
+            payload={"sourceUrl": "javascript:alert(1)"},
+            headers=auth,
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("error", bad_doc)
+
+        status, _, patched_doc = self.request_json(
+            "PATCH",
+            "/api/admin/documents/1526",
+            payload={
+                "verifiedPages": "стр. 1–2 PDF",
+                "limitNote": "Уточнено примечание по постановлению № 1526.",
+            },
+            headers=auth,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(patched_doc["document"]["verifiedPages"], "стр. 1–2 PDF")
+
+        # 5. Обновляем отдел ЖКХ (id=1)
+        status, _, patched_dept = self.request_json(
+            "PATCH",
+            "/api/admin/departments/1",
+            payload={
+                "phone": "21123",
+                "meta": "ул. Черняховского, 20, каб. 12 · пн–пт 8:00–17:00",
+            },
+            headers=auth,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(patched_dept["department"]["phoneFormatted"], "+7 (40144) 2-11-23")
+
+        # Проверяем, что правки документа и отдела видны в /api/catalog
+        status, _, cat3 = self.request_json("GET", "/api/catalog")
+        doc_1526 = next(d for d in cat3["documents"] if d["num"] == "1526")
+        dept_1 = next(d for d in cat3["departments"] if d["id"] == 1)
+        self.assertEqual(doc_1526["verifiedPages"], "стр. 1–2 PDF")
+        self.assertEqual(doc_1526["limitNote"], "Уточнено примечание по постановлению № 1526.")
+        self.assertEqual(dept_1["phone"], "21123")
+        self.assertEqual(dept_1["phoneFormatted"], "+7 (40144) 2-11-23")
+        self.assertIn("каб. 12", dept_1["meta"])
+
+        # 6. Проверяем /api/admin/content и журнал аудита auditLog
+        status, _, content = self.request_json("GET", "/api/admin/content", headers=auth)
+        self.assertEqual(status, 200)
+        self.assertIn(draft_id, [p["id"] for p in content["publications"]])
+        self.assertNotIn(pub_id, [p["id"] for p in content["publications"]])
+        self.assertLessEqual(len(content["auditLog"]), 50)
+
+        audit_pairs = {(e["entityType"], e["action"]) for e in content["auditLog"]}
+        self.assertIn(("publication", "create"), audit_pairs)
+        self.assertIn(("publication", "update"), audit_pairs)
+        self.assertIn(("publication", "delete"), audit_pairs)
+        self.assertIn(("document", "update"), audit_pairs)
+        self.assertIn(("department", "update"), audit_pairs)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

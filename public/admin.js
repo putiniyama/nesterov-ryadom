@@ -1,0 +1,2040 @@
+(() => {
+  "use strict";
+
+  const $ = (id) => document.getElementById(id);
+  const root = document.documentElement;
+
+  const STATUS_LABELS = {
+    new: "Новая",
+    in_progress: "В работе",
+    linked: "Связана с дублем",
+    resolved: "Решена",
+  };
+
+  const STANDARD_TOPICS = [
+    "Уличное освещение",
+    "Дороги и тротуары",
+    "Управляющие компании и ЖКХ (№ 1526)",
+    "Благоустройство и комфортная среда",
+    "Земельные отношения",
+    "Образование",
+    "Социальная защита",
+    "Культура и туризм",
+    "Архитектура, строительство и газификация",
+    "Архивный отдел",
+    "Отдел ЗАГС",
+    "Уточнить в приёмной администрации",
+  ];
+
+  const TOPIC_SLUG_LABELS = {
+    light: "Уличное освещение",
+    road: "Дороги и тротуары",
+    uk: "Управляющие компании и ЖКХ (№ 1526)",
+    land: "Земельные отношения",
+    edu: "Образование",
+    other: "Уточнить в приёмной администрации",
+  };
+
+  const ENTITY_LABELS = {
+    ticket: "Заявка",
+    tickets: "Заявка",
+    publication: "Публикация",
+    publications: "Публикация",
+    document: "Постановление",
+    documents: "Постановление",
+    department: "Отдел",
+    departments: "Отдел",
+    auth: "Вход",
+    session: "Сессия",
+    admin: "Кабинет",
+  };
+
+  const RU_MONTHS_GEN = [
+    "января",
+    "февраля",
+    "марта",
+    "апреля",
+    "мая",
+    "июня",
+    "июля",
+    "августа",
+    "сентября",
+    "октября",
+    "ноября",
+    "декабря",
+  ];
+
+  const state = {
+    token: "",
+    authenticated: false,
+    activeTab: "tickets",
+    tickets: [],
+    allTickets: [],
+    counts: { new: 0, in_progress: 0, linked: 0, resolved: 0, total: 0 },
+    selectedTicketId: null,
+    selectedTicketSnapshot: null,
+    filters: { status: "", department_id: "", q: "" },
+    publications: [],
+    documents: [],
+    departments: [],
+    auditLog: [],
+    editingPubId: null,
+  };
+
+  let searchTimer = null;
+
+  class AuthError extends Error {
+    constructor(message) {
+      super(message);
+      this.name = "AuthError";
+    }
+  }
+
+  /* ---------- Утилиты безопасности и форматирования ---------- */
+
+  function escapeHtml(value) {
+    return String(value ?? "")
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;")
+      .replaceAll("'", "&#39;");
+  }
+
+  function safeUrl(value) {
+    const raw = String(value ?? "").trim();
+    if (!raw) return "";
+    if (/^(https?:\/\/|\/)/i.test(raw)) return raw;
+    return "";
+  }
+
+  function fmtTel(num) {
+    const digits = String(num ?? "").replace(/\D/g, "");
+    if (digits.length === 5) {
+      return (
+        "+7 (40144) " +
+        digits[0] +
+        "-" +
+        digits.slice(1, 3) +
+        "-" +
+        digits.slice(3)
+      );
+    }
+    return String(num ?? "");
+  }
+
+  function getTodayIso() {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, "0");
+    const d = String(now.getDate()).padStart(2, "0");
+    return y + "-" + m + "-" + d;
+  }
+
+  function getTodayRuLabel() {
+    const now = new Date();
+    return (
+      now.getDate() +
+      " " +
+      RU_MONTHS_GEN[now.getMonth()] +
+      " " +
+      now.getFullYear()
+    );
+  }
+
+  function formatDateTime(value) {
+    const raw = String(value ?? "").trim();
+    if (!raw) return "—";
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+      const [y, m, d] = raw.split("-");
+      return d + "." + m + "." + y;
+    }
+    const isoCandidate = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(raw)
+      ? raw.replace(" ", "T")
+      : "";
+    if (isoCandidate) {
+      const dt = new Date(isoCandidate);
+      if (!Number.isNaN(dt.getTime())) {
+        const dd = String(dt.getDate()).padStart(2, "0");
+        const mm = String(dt.getMonth() + 1).padStart(2, "0");
+        const yyyy = dt.getFullYear();
+        const hh = String(dt.getHours()).padStart(2, "0");
+        const mi = String(dt.getMinutes()).padStart(2, "0");
+        return dd + "." + mm + "." + yyyy + ", " + hh + ":" + mi;
+      }
+    }
+    return raw;
+  }
+
+  function pluralize(n, one, few, many) {
+    const abs = Math.abs(Number(n) || 0) % 100;
+    const mod10 = abs % 10;
+    if (abs >= 11 && abs <= 19) return many;
+    if (mod10 === 1) return one;
+    if (mod10 >= 2 && mod10 <= 4) return few;
+    return many;
+  }
+
+  function parseBool(value, fallback = true) {
+    if (value === undefined || value === null) return fallback;
+    if (typeof value === "boolean") return value;
+    if (typeof value === "number") return value !== 0;
+    const str = String(value).trim().toLowerCase();
+    if (str === "0" || str === "false" || str === "no" || str === "") {
+      return false;
+    }
+    return true;
+  }
+
+  function statusLabel(code) {
+    return STATUS_LABELS[code] || String(code || "Новая");
+  }
+
+  function badgeStatusClass(code) {
+    if (
+      code === "new" ||
+      code === "in_progress" ||
+      code === "linked" ||
+      code === "resolved"
+    ) {
+      return "adm-badge-" + code;
+    }
+    return "adm-badge-new";
+  }
+
+  function setStatusMessage(el, text, isError = false) {
+    if (!el) return;
+    el.textContent = text || "";
+    el.classList.toggle("is-error", Boolean(isError && text));
+  }
+
+  function setGlobalStatus(text, type = "") {
+    const el = $("globalStatus");
+    if (!el) return;
+    el.textContent = text || "";
+    el.classList.remove("is-ok", "is-error");
+    if (text && type === "ok") el.classList.add("is-ok");
+    if (text && type === "error") el.classList.add("is-error");
+  }
+
+  /* ---------- Нормализация ответов API (camelCase + snake_case) ---------- */
+
+  function normalizeHistoryItem(raw) {
+    if (!raw || typeof raw !== "object") {
+      return {
+        actor: "Система",
+        action: String(raw || ""),
+        details: "",
+        createdAt: "",
+      };
+    }
+    return {
+      actor: String(raw.actor ?? raw.user ?? "Система"),
+      action: String(raw.action ?? ""),
+      details: String(raw.details ?? raw.note ?? ""),
+      createdAt: String(raw.createdAt ?? raw.created_at ?? ""),
+    };
+  }
+
+  function normalizeTicket(raw) {
+    const deptId =
+      raw.departmentId !== undefined
+        ? raw.departmentId
+        : raw.department_id !== undefined
+          ? raw.department_id
+          : null;
+    const linked =
+      raw.linkedToId !== undefined
+        ? raw.linkedToId
+        : raw.linked_to_id !== undefined
+          ? raw.linked_to_id
+          : null;
+    return {
+      id: raw.id,
+      idStr: String(raw.id ?? ""),
+      text: String(raw.text ?? raw.message ?? ""),
+      locality: String(raw.locality ?? raw.place ?? ""),
+      status: String(raw.status ?? "new"),
+      topic: String(raw.topic ?? ""),
+      departmentId: deptId,
+      departmentName: String(raw.departmentName ?? raw.department_name ?? ""),
+      routingReason: String(raw.routingReason ?? raw.routing_reason ?? ""),
+      linkedToId: linked === "" ? null : linked,
+      staffNote: String(raw.staffNote ?? raw.staff_note ?? ""),
+      publicReply: String(raw.publicReply ?? raw.public_reply ?? ""),
+      createdAt: String(raw.createdAt ?? raw.created_at ?? ""),
+      updatedAt: String(raw.updatedAt ?? raw.updated_at ?? ""),
+      history: Array.isArray(raw.history)
+        ? raw.history.map(normalizeHistoryItem)
+        : [],
+    };
+  }
+
+  function normalizePublication(raw) {
+    const validUntil = String(raw.validUntil ?? raw.valid_until ?? "").slice(0, 10);
+    return {
+      id: raw.id,
+      idStr: String(raw.id ?? ""),
+      postId: String(raw.postId ?? raw.post_id ?? ""),
+      pubDate: String(raw.pubDate ?? raw.pub_date ?? raw.date ?? ""),
+      category: String(raw.category ?? ""),
+      title: String(raw.title ?? ""),
+      summary: String(raw.summary ?? ""),
+      keywords: String(raw.keywords ?? ""),
+      validUntil,
+      expired: Boolean(raw.expired) || Boolean(validUntil && validUntil < getTodayIso()),
+      published: parseBool(raw.published, true),
+      sourceUrl: String(raw.sourceUrl ?? raw.source_url ?? ""),
+    };
+  }
+
+  function normalizeDocument(raw) {
+    const num = String(
+      raw.num ?? raw.number ?? raw.docNumber ?? raw.doc_number ?? raw.id ?? "",
+    );
+    return {
+      num,
+      title: String(raw.title ?? ""),
+      docDate: String(raw.docDate ?? raw.doc_date ?? raw.date ?? ""),
+      summary: String(raw.summary ?? ""),
+      verifiedPages: String(
+        raw.verifiedPages ?? raw.verified_pages ?? raw.pages ?? "",
+      ),
+      limitNote: String(raw.limitNote ?? raw.limit_note ?? raw.limit ?? ""),
+      sourceUrl: String(raw.sourceUrl ?? raw.source_url ?? raw.url ?? ""),
+    };
+  }
+
+  function normalizeDepartment(raw) {
+    return {
+      id: raw.id,
+      idStr: String(raw.id ?? ""),
+      name: String(raw.name ?? ""),
+      phone: String(raw.phone ?? "").replace(/\D/g, "") || String(raw.phone ?? ""),
+      meta: String(raw.meta ?? ""),
+      keywords: String(raw.keywords ?? ""),
+    };
+  }
+
+  function normalizeAuditItem(raw) {
+    return {
+      id: raw.id ?? "",
+      createdAt: String(raw.createdAt ?? raw.created_at ?? ""),
+      actor: String(raw.actor ?? "staff"),
+      entityType: String(raw.entityType ?? raw.entity_type ?? ""),
+      entityId: String(raw.entityId ?? raw.entity_id ?? ""),
+      action: String(raw.action ?? ""),
+      details: String(raw.details ?? ""),
+    };
+  }
+
+  /* ---------- Доступность (синхронизировано с shared.css и app.js) ---------- */
+
+  function loadAccessFlags() {
+    try {
+      for (const key of ["big", "xl", "contrast", "dark"]) {
+        root.classList.toggle(key, localStorage["nest" + key] === "1");
+      }
+      if (root.classList.contains("xl")) root.classList.add("big");
+      if (root.classList.contains("dark")) root.classList.remove("contrast");
+    } catch {}
+  }
+
+  function saveAccessFlags() {
+    try {
+      for (const key of ["big", "xl", "contrast", "dark"]) {
+        localStorage["nest" + key] = root.classList.contains(key) ? "1" : "0";
+      }
+    } catch {}
+  }
+
+  function toggleAccessFlag(key) {
+    if (key === "xl") {
+      const next = !root.classList.contains("xl");
+      root.classList.toggle("xl", next);
+      root.classList.toggle("big", next);
+    } else if (key === "big") {
+      const next = !root.classList.contains("big");
+      root.classList.toggle("big", next);
+      if (!next) root.classList.remove("xl");
+    } else if (key === "contrast") {
+      const next = !root.classList.contains("contrast");
+      root.classList.toggle("contrast", next);
+      if (next) root.classList.remove("dark");
+    } else if (key === "dark") {
+      const next = !root.classList.contains("dark");
+      root.classList.toggle("dark", next);
+      if (next) root.classList.remove("contrast");
+    } else if (key === "resetAccess") {
+      for (const k of ["big", "xl", "contrast", "dark"]) {
+        root.classList.remove(k);
+      }
+    }
+    saveAccessFlags();
+    renderAccessDialog();
+    const dlg = $("panel");
+    const target = dlg.querySelector(
+      '[data-access="' + (key === "resetAccess" ? "big" : key) + '"]',
+    );
+    if (target) target.focus();
+  }
+
+  function renderAccessDialog() {
+    const controls = [
+      ["big", "Крупный текст (+35%)", "Удобный одноколоночный режим"],
+      ["xl", "Очень крупный текст (+65%)", "Максимальный размер шрифта"],
+      ["contrast", "Высокий контраст (белый фон)", "Чёрный текст на белом"],
+      ["dark", "Высокий контраст (тёмный фон)", "Белый текст на чёрном"],
+    ];
+    $("dialogContent").innerHTML =
+      controls
+        .map(([k, title, sub]) => {
+          const on = root.classList.contains(k);
+          return (
+            '<button type="button" class="row" aria-pressed="' +
+            String(on) +
+            '" data-access="' +
+            k +
+            '"><span><b>' +
+            title +
+            "</b><small>" +
+            sub +
+            "</small></span><span>" +
+            (on ? "Вкл." : "Выкл.") +
+            "</span></button>"
+          );
+        })
+        .join("") +
+      '<p class="sub">Настройки сохраняются в этом браузере и действуют на портале и в кабинете сотрудника.</p>' +
+      '<button type="button" class="secondary" data-access="resetAccess">Сбросить настройки</button>' +
+      '<button type="button" class="primary" data-access="close">Готово</button>';
+  }
+
+  function openAccessDialog() {
+    renderAccessDialog();
+    const dlg = $("panel");
+    if (!dlg.open) dlg.showModal();
+    dlg.scrollTop = 0;
+    $("title").focus({ preventScroll: true });
+  }
+
+  /* ---------- Переключение экранов ---------- */
+
+  function showScreen(name) {
+    $("loadingView").hidden = name !== "loading";
+    $("offlineView").hidden = name !== "offline";
+    $("loginView").hidden = name !== "login";
+    $("workspaceView").hidden = name !== "workspace";
+    $("logoutBtn").hidden = name !== "workspace";
+  }
+
+  function showOfflineScreen(reasonText) {
+    state.authenticated = false;
+    showScreen("offline");
+    $("offlineReason").textContent = reasonText || "";
+    setStatusMessage($("offlineStatus"), "");
+  }
+
+  function showLoginScreen(message = "", isError = false) {
+    state.authenticated = false;
+    state.token = "";
+    showScreen("login");
+    setStatusMessage($("loginStatus"), message, isError);
+    if ($("loginPassword")) {
+      $("loginPassword").focus();
+    }
+  }
+
+  /* ---------- Сетевой клиент ---------- */
+
+  async function apiRequest(path, options = {}) {
+    const {
+      method = "GET",
+      body,
+      handleAuth = true,
+      skipToken = false,
+    } = options;
+
+    const headers = { Accept: "application/json" };
+    if (!skipToken && state.token) {
+      headers["X-Admin-Token"] = state.token;
+    }
+    const init = {
+      method,
+      credentials: "same-origin",
+      headers,
+    };
+    if (body !== undefined) {
+      headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(body);
+    }
+
+    let response;
+    try {
+      response = await fetch(path, init);
+    } catch {
+      throw new Error("Нет ответа от локального сервера CRM/CMS.");
+    }
+
+    const rawText = await response.text();
+    let data = null;
+    if (rawText) {
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        data = null;
+      }
+    }
+
+    if (handleAuth && (response.status === 401 || response.status === 403)) {
+      const msg =
+        (data && (data.error || data.message)) ||
+        "Сессия завершена. Войдите в кабинет снова.";
+      showLoginScreen(msg, true);
+      throw new AuthError(msg);
+    }
+
+    if (!response.ok) {
+      const msg =
+        (data && (data.error || data.message || data.detail)) ||
+        "Ошибка запроса (" + response.status + ")";
+      throw new Error(msg);
+    }
+
+    if (rawText && data === null) {
+      throw new Error("Сервер вернул некорректный ответ (ожидался JSON).");
+    }
+
+    return data || {};
+  }
+
+  async function checkHealth() {
+    if (window.location.protocol === "file:") {
+      return {
+        ok: false,
+        reason:
+          "Страница открыта как локальный файл (file://). Запустите локальный сервер Python и откройте кабинет по HTTP.",
+      };
+    }
+
+    let response;
+    try {
+      response = await fetch("/api/health", {
+        method: "GET",
+        credentials: "same-origin",
+        headers: { Accept: "application/json" },
+      });
+    } catch {
+      return {
+        ok: false,
+        reason:
+          "Не удалось подключиться к /api/health на текущем адресе (" +
+          window.location.origin +
+          ").",
+      };
+    }
+
+    const text = await response.text();
+    let data = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = null;
+    }
+
+    if (!response.ok || !data || data.ok !== true) {
+      return {
+        ok: false,
+        reason:
+          "Адрес /api/health не вернул корректный JSON-ответ (статус " +
+          response.status +
+          "). Убедитесь, что запущен python3 backend/server.py.",
+      };
+    }
+
+    return { ok: true, data };
+  }
+
+  /* ---------- Загрузка данных ---------- */
+
+  function computeFallbackCounts(list) {
+    const counts = {
+      new: 0,
+      in_progress: 0,
+      linked: 0,
+      resolved: 0,
+      total: list.length,
+    };
+    list.forEach((t) => {
+      if (t.status in counts) counts[t.status] += 1;
+    });
+    return counts;
+  }
+
+  function mergeIntoAllTickets(tickets) {
+    if (
+      !state.filters.status &&
+      !state.filters.department_id &&
+      !state.filters.q
+    ) {
+      state.allTickets = tickets.slice();
+      return;
+    }
+    const byId = new Map(state.allTickets.map((t) => [t.idStr, t]));
+    tickets.forEach((t) => byId.set(t.idStr, t));
+    state.allTickets = Array.from(byId.values());
+  }
+
+  async function loadAllTicketsForLinking() {
+    try {
+      const data = await apiRequest("/api/admin/tickets?status=&department_id=&q=");
+      const list = Array.isArray(data.tickets)
+        ? data.tickets.map(normalizeTicket)
+        : [];
+      state.allTickets = list;
+    } catch (err) {
+      if (err instanceof AuthError) throw err;
+    }
+  }
+
+  async function loadTickets({ silent = false } = {}) {
+    const params = new URLSearchParams({
+      status: state.filters.status,
+      department_id: state.filters.department_id,
+      q: state.filters.q,
+    });
+    if (!silent) {
+      $("ticketListMeta").textContent = "Загрузка заявок…";
+    }
+    const data = await apiRequest("/api/admin/tickets?" + params.toString());
+    const list = Array.isArray(data.tickets)
+      ? data.tickets.map(normalizeTicket)
+      : [];
+    state.tickets = list;
+    mergeIntoAllTickets(list);
+
+    const rawCounts = data.counts && typeof data.counts === "object"
+      ? data.counts
+      : computeFallbackCounts(list);
+    state.counts = {
+      new: Number(rawCounts.new ?? 0),
+      in_progress: Number(rawCounts.in_progress ?? 0),
+      linked: Number(rawCounts.linked ?? 0),
+      resolved: Number(rawCounts.resolved ?? 0),
+      total: Number(rawCounts.total ?? list.length),
+    };
+
+    if (state.selectedTicketId !== null) {
+      const freshMatch =
+        list.find((t) => t.idStr === state.selectedTicketId) ||
+        state.allTickets.find((t) => t.idStr === state.selectedTicketId);
+      if (freshMatch) {
+        state.selectedTicketSnapshot = freshMatch;
+      }
+    } else if (list.length > 0) {
+      state.selectedTicketId = list[0].idStr;
+      state.selectedTicketSnapshot = list[0];
+    }
+
+    renderTicketCounters();
+    renderTicketList();
+    renderTicketDetail();
+  }
+
+  async function loadContent({ silent = false } = {}) {
+    if (!silent) {
+      $("pubListMeta").textContent = "Загрузка публикаций…";
+      $("auditMeta").textContent = "Загрузка журнала…";
+    }
+    const data = await apiRequest("/api/admin/content");
+    state.publications = Array.isArray(data.publications)
+      ? data.publications.map(normalizePublication)
+      : [];
+    state.documents = Array.isArray(data.documents)
+      ? data.documents.map(normalizeDocument)
+      : [];
+    state.departments = Array.isArray(data.departments)
+      ? data.departments.map(normalizeDepartment)
+      : [];
+    const rawAudit = Array.isArray(data.auditLog)
+      ? data.auditLog
+      : Array.isArray(data.audit_log)
+        ? data.audit_log
+        : [];
+    state.auditLog = rawAudit.map(normalizeAuditItem);
+
+    renderDepartmentSelects();
+    renderPublications();
+    renderDocuments();
+    renderDepartments();
+    renderAuditLog();
+    renderTicketList();
+    renderTicketDetail();
+  }
+
+  async function enterWorkspace() {
+    state.authenticated = true;
+    showScreen("workspace");
+    setGlobalStatus("");
+    resetPubForm(false);
+
+    try {
+      await Promise.all([loadContent(), loadTickets()]);
+    } catch (err) {
+      if (err instanceof AuthError) return;
+      setGlobalStatus(err.message || "Не удалось загрузить данные кабинета.", "error");
+    }
+  }
+
+  /* ---------- Отрисовка CRM («Заявки») ---------- */
+
+  function findDepartmentById(deptId) {
+    if (deptId === null || deptId === undefined || deptId === "") return null;
+    return (
+      state.departments.find((d) => d.idStr === String(deptId)) || null
+    );
+  }
+
+  function renderDepartmentSelects() {
+    const filterSel = $("filterDept");
+    const currentFilter = filterSel.value || state.filters.department_id;
+    filterSel.innerHTML =
+      '<option value="">Все отделы</option>' +
+      state.departments
+        .map(
+          (d) =>
+            '<option value="' +
+            escapeHtml(d.idStr) +
+            '">' +
+            escapeHtml(d.name) +
+            "</option>",
+        )
+        .join("");
+    filterSel.value = currentFilter;
+
+    const editSel = $("editTicketDept");
+    const currentEdit = editSel.value;
+    editSel.innerHTML =
+      state.departments.length > 0
+        ? state.departments
+            .map(
+              (d) =>
+                '<option value="' +
+                escapeHtml(d.idStr) +
+                '">' +
+                escapeHtml(d.name) +
+                "</option>",
+            )
+            .join("")
+        : '<option value="">Отделы не загружены</option>';
+    if (currentEdit) editSel.value = currentEdit;
+  }
+
+  function renderTicketCounters() {
+    $("cntTotal").textContent = String(state.counts.total);
+    $("cntNew").textContent = String(state.counts.new);
+    $("cntInProgress").textContent = String(state.counts.in_progress);
+    $("cntLinked").textContent = String(state.counts.linked);
+    $("cntResolved").textContent = String(state.counts.resolved);
+    $("tabTicketsCount").textContent = String(state.counts.total);
+
+    document.querySelectorAll("[data-count-status]").forEach((btn) => {
+      const targetStatus = btn.dataset.countStatus || "";
+      btn.setAttribute(
+        "aria-pressed",
+        String(state.filters.status === targetStatus),
+      );
+    });
+  }
+
+  function renderTicketList() {
+    const listEl = $("ticketList");
+    const count = state.tickets.length;
+    $("ticketListMeta").textContent =
+      count === 0
+        ? "Заявки по текущему фильтру не найдены"
+        : "Показано: " +
+          count +
+          " " +
+          pluralize(count, "заявка", "заявки", "заявок");
+
+    if (count === 0) {
+      listEl.innerHTML =
+        '<li class="adm-card adm-empty-box"><p>Нет заявок, соответствующих выбранным фильтрам.</p></li>';
+      return;
+    }
+
+    listEl.innerHTML = state.tickets
+      .map((t) => {
+        const dept = findDepartmentById(t.departmentId);
+        const deptLabel = t.departmentName || (dept ? dept.name : "Отдел не назначен");
+        const isSelected = state.selectedTicketId === t.idStr;
+        const metaParts = [
+          t.locality || "Весь округ",
+          deptLabel,
+          formatDateTime(t.createdAt),
+        ].filter(Boolean);
+        return (
+          '<li><button type="button" class="adm-ticket-item" data-ticket-id="' +
+          escapeHtml(t.idStr) +
+          '" aria-current="' +
+          String(isSelected) +
+          '">' +
+          '<span class="adm-ticket-top">' +
+          '<span class="adm-ticket-id">#' +
+          escapeHtml(t.idStr) +
+          "</span>" +
+          '<span class="adm-badge ' +
+          badgeStatusClass(t.status) +
+          '">' +
+          escapeHtml(statusLabel(t.status)) +
+          "</span></span>" +
+          '<span class="adm-ticket-text">' +
+          escapeHtml(t.text || "Без текста") +
+          "</span>" +
+          '<span class="adm-ticket-meta">' +
+          escapeHtml(metaParts.join(" · ")) +
+          "</span>" +
+          (t.linkedToId !== null && t.linkedToId !== ""
+            ? '<span class="adm-ticket-linked-tag">Связана с заявкой #' +
+              escapeHtml(String(t.linkedToId)) +
+              "</span>"
+            : "") +
+          "</button></li>"
+        );
+      })
+      .join("");
+  }
+
+  function updateDeptHint() {
+    const dept = findDepartmentById($("editTicketDept").value);
+    if (!dept) {
+      $("editTicketDeptHint").textContent = "";
+      return;
+    }
+    const parts = [fmtTel(dept.phone), dept.meta].filter(Boolean);
+    $("editTicketDeptHint").textContent = parts.join(" · ");
+  }
+
+  function renderTicketDetail() {
+    const emptyEl = $("ticketEmptyState");
+    const editorEl = $("ticketEditorWrap");
+
+    const ticket =
+      state.tickets.find((t) => t.idStr === state.selectedTicketId) ||
+      (state.selectedTicketSnapshot &&
+      state.selectedTicketSnapshot.idStr === state.selectedTicketId
+        ? state.selectedTicketSnapshot
+        : null);
+
+    if (!ticket) {
+      emptyEl.hidden = false;
+      editorEl.hidden = true;
+      return;
+    }
+
+    emptyEl.hidden = true;
+    editorEl.hidden = false;
+
+    $("detailId").textContent = "Заявка #" + ticket.idStr;
+    const badgeEl = $("detailBadge");
+    badgeEl.textContent = statusLabel(ticket.status);
+    badgeEl.className = "adm-badge " + badgeStatusClass(ticket.status);
+
+    const metaParts = [
+      ticket.locality ? "Населённый пункт: " + ticket.locality : "Весь округ",
+      "Создана: " + formatDateTime(ticket.createdAt),
+    ];
+    if (ticket.updatedAt) {
+      metaParts.push("Обновлена: " + formatDateTime(ticket.updatedAt));
+    }
+    $("detailMeta").textContent = metaParts.join(" · ");
+    $("detailText").textContent = ticket.text || "—";
+
+    const routingBox = $("detailRoutingBox");
+    if (ticket.routingReason) {
+      routingBox.hidden = false;
+      $("detailRoutingReason").textContent = ticket.routingReason;
+    } else {
+      routingBox.hidden = true;
+      $("detailRoutingReason").textContent = "";
+    }
+
+    // Статус
+    const statusSel = $("editTicketStatus");
+    if (
+      !Array.from(statusSel.options).some((opt) => opt.value === ticket.status)
+    ) {
+      const opt = document.createElement("option");
+      opt.value = ticket.status;
+      opt.textContent = statusLabel(ticket.status);
+      statusSel.appendChild(opt);
+    }
+    statusSel.value = ticket.status;
+
+    // Тема
+    const topicSel = $("editTicketTopic");
+    const topicOptions = [];
+    const seenTopicValues = new Set();
+    const currentTopic = ticket.topic || "";
+    if (currentTopic && !STANDARD_TOPICS.includes(currentTopic)) {
+      const label = TOPIC_SLUG_LABELS[currentTopic] || currentTopic;
+      topicOptions.push([currentTopic, label]);
+      seenTopicValues.add(currentTopic);
+    }
+    STANDARD_TOPICS.forEach((label) => {
+      if (!seenTopicValues.has(label)) {
+        topicOptions.push([label, label]);
+        seenTopicValues.add(label);
+      }
+    });
+    topicSel.innerHTML = topicOptions
+      .map(
+        ([val, lbl]) =>
+          '<option value="' +
+          escapeHtml(val) +
+          '">' +
+          escapeHtml(lbl) +
+          "</option>",
+      )
+      .join("");
+    topicSel.value = currentTopic || STANDARD_TOPICS[STANDARD_TOPICS.length - 1];
+
+    // Отдел
+    const deptSel = $("editTicketDept");
+    const deptVal =
+      ticket.departmentId !== null && ticket.departmentId !== undefined
+        ? String(ticket.departmentId)
+        : "";
+    if (
+      deptVal &&
+      !Array.from(deptSel.options).some((opt) => opt.value === deptVal)
+    ) {
+      const opt = document.createElement("option");
+      opt.value = deptVal;
+      opt.textContent = ticket.departmentName || "Отдел #" + deptVal;
+      deptSel.appendChild(opt);
+    }
+    if (deptVal) {
+      deptSel.value = deptVal;
+    } else if (deptSel.options.length > 0) {
+      deptSel.selectedIndex = 0;
+    }
+    updateDeptHint();
+
+    // Связывание с другой заявкой
+    const linkSel = $("editTicketLinked");
+    const pool =
+      state.allTickets.length > 0 ? state.allTickets : state.tickets;
+    const otherTickets = pool.filter((item) => item.idStr !== ticket.idStr);
+    const linkedVal =
+      ticket.linkedToId !== null && ticket.linkedToId !== undefined
+        ? String(ticket.linkedToId)
+        : "";
+    let linkOptionsHtml = '<option value="">Отдельная заявка</option>';
+    otherTickets.forEach((other) => {
+      const snippet =
+        other.text.length > 56 ? other.text.slice(0, 56) + "…" : other.text;
+      const label =
+        "#" +
+        other.idStr +
+        (other.locality ? " · " + other.locality : "") +
+        " — " +
+        snippet;
+      linkOptionsHtml +=
+        '<option value="' +
+        escapeHtml(other.idStr) +
+        '">' +
+        escapeHtml(label) +
+        "</option>";
+    });
+    if (
+      linkedVal &&
+      !otherTickets.some((item) => item.idStr === linkedVal)
+    ) {
+      linkOptionsHtml +=
+        '<option value="' +
+        escapeHtml(linkedVal) +
+        '">Заявка #' +
+        escapeHtml(linkedVal) +
+        "</option>";
+    }
+    linkSel.innerHTML = linkOptionsHtml;
+    linkSel.value = linkedVal;
+
+    $("editTicketStaffNote").value = ticket.staffNote;
+    $("editTicketPublicReply").value = ticket.publicReply;
+
+    // Хронология
+    const historyEl = $("detailHistory");
+    if (!ticket.history || ticket.history.length === 0) {
+      historyEl.innerHTML =
+        '<li class="adm-history-item">Записей в истории пока нет.</li>';
+    } else {
+      historyEl.innerHTML = ticket.history
+        .map(
+          (h) =>
+            '<li class="adm-history-item">' +
+            '<div class="adm-history-head">' +
+            '<span class="adm-history-actor">' +
+            escapeHtml(h.actor || "Система") +
+            (h.action ? " · " + escapeHtml(h.action) : "") +
+            "</span>" +
+            '<span class="adm-history-time">' +
+            escapeHtml(formatDateTime(h.createdAt)) +
+            "</span></div>" +
+            (h.details
+              ? '<p class="adm-history-details">' +
+                escapeHtml(h.details) +
+                "</p>"
+              : "") +
+            "</li>",
+        )
+        .join("");
+    }
+  }
+
+  function resolveTypedId(strVal, list) {
+    if (!strVal) return null;
+    const found = list.find((item) => String(item.id) === String(strVal));
+    if (found) return found.id;
+    return /^\d+$/.test(strVal) ? Number(strVal) : strVal;
+  }
+
+  async function handleSaveTicket(e) {
+    e.preventDefault();
+    const ticketId = state.selectedTicketId;
+    if (!ticketId) return;
+
+    const statusEl = $("ticketSaveStatus");
+    const submitBtn = $("saveTicketBtn");
+    submitBtn.disabled = true;
+    setStatusMessage(statusEl, "Сохранение изменений…");
+
+    const deptStr = $("editTicketDept").value;
+    const linkStr = $("editTicketLinked").value;
+    const payload = {
+      status: $("editTicketStatus").value,
+      topic: $("editTicketTopic").value,
+      departmentId: resolveTypedId(deptStr, state.departments),
+      linkedToId: linkStr ? String(linkStr) : null,
+      staffNote: $("editTicketStaffNote").value.trim(),
+      publicReply: $("editTicketPublicReply").value.trim(),
+    };
+
+    try {
+      const resp = await apiRequest(
+        "/api/admin/tickets/" + encodeURIComponent(ticketId),
+        { method: "PATCH", body: payload },
+      );
+
+      const updatedRaw =
+        resp && resp.ticket && typeof resp.ticket === "object"
+          ? resp.ticket
+          : resp && resp.id !== undefined
+            ? resp
+            : null;
+      if (updatedRaw) {
+        const normalized = normalizeTicket(updatedRaw);
+        state.selectedTicketSnapshot = normalized;
+        state.selectedTicketId = normalized.idStr;
+      }
+
+      const refreshTasks = [loadTickets({ silent: true }), loadContent({ silent: true })];
+      if (
+        state.filters.status ||
+        state.filters.department_id ||
+        state.filters.q
+      ) {
+        refreshTasks.push(loadAllTicketsForLinking());
+      }
+      await Promise.all(refreshTasks);
+
+      setStatusMessage(
+        statusEl,
+        "Изменения по заявке #" + ticketId + " сохранены.",
+      );
+    } catch (err) {
+      if (err instanceof AuthError) return;
+      setStatusMessage(
+        statusEl,
+        err.message || "Не удалось сохранить заявку.",
+        true,
+      );
+    } finally {
+      submitBtn.disabled = false;
+    }
+  }
+
+  /* ---------- Отрисовка CMS («Новости и извещения») ---------- */
+
+  function renderPublications() {
+    const listEl = $("pubList");
+    const count = state.publications.length;
+    $("tabPubsCount").textContent = String(count);
+    $("pubListMeta").textContent =
+      count === 0
+        ? "Публикаций пока нет"
+        : "Всего в базе: " +
+          count +
+          " " +
+          pluralize(count, "публикация", "публикации", "публикаций");
+
+    if (count === 0) {
+      listEl.innerHTML =
+        '<div class="adm-card adm-empty-box"><p>Список публикаций пуст. Добавьте первую новость или извещение в форме справа.</p></div>';
+      return;
+    }
+
+    const todayIso = getTodayIso();
+
+    listEl.innerHTML = state.publications
+      .map((p) => {
+        const isExpired = Boolean(p.expired || (p.validUntil && p.validUntil < todayIso));
+        const isEditing = state.editingPubId === p.idStr;
+        const badges = [];
+        badges.push(
+          p.published
+            ? '<span class="adm-badge adm-badge-published">Опубликовано</span>'
+            : '<span class="adm-badge adm-badge-hidden">Скрыто</span>',
+        );
+        if (isExpired) {
+          badges.push(
+            '<span class="adm-badge adm-badge-expired">Срок истёк</span>',
+          );
+        } else if (p.validUntil) {
+          badges.push(
+            '<span class="adm-badge adm-badge-valid">До ' +
+              escapeHtml(formatDateTime(p.validUntil)) +
+              "</span>",
+          );
+        }
+        if (p.category) {
+          badges.push(
+            '<span class="adm-badge adm-badge-cat">' +
+              escapeHtml(p.category) +
+              "</span>",
+          );
+        }
+
+        return (
+          '<article class="adm-pub-card' +
+          (isEditing ? " is-editing" : "") +
+          '">' +
+          '<div class="adm-pub-badges">' +
+          badges.join("") +
+          '<span class="adm-pub-date">' +
+          escapeHtml(p.pubDate || "Без даты") +
+          "</span></div>" +
+          "<h3>" +
+          escapeHtml(p.title || "Без заголовка") +
+          "</h3>" +
+          '<p class="adm-pub-summary">' +
+          escapeHtml(p.summary) +
+          "</p>" +
+          (p.keywords
+            ? '<p class="adm-pub-kw">Ключевые слова: ' +
+              escapeHtml(p.keywords) +
+              "</p>"
+            : "") +
+          '<div class="adm-pub-actions">' +
+          '<button type="button" class="adm-btn-secondary" data-pub-action="edit" data-pub-id="' +
+          escapeHtml(p.idStr) +
+          '">Редактировать</button>' +
+          '<button type="button" class="adm-btn-secondary" data-pub-action="toggle" data-pub-id="' +
+          escapeHtml(p.idStr) +
+          '">' +
+          (p.published ? "Скрыть" : "Опубликовать") +
+          "</button>" +
+          '<button type="button" class="adm-btn-danger" data-pub-action="delete" data-pub-id="' +
+          escapeHtml(p.idStr) +
+          '">Удалить</button>' +
+          "</div></article>"
+        );
+      })
+      .join("");
+  }
+
+  function resetPubForm(clearStatus = true) {
+    state.editingPubId = null;
+    $("pubEditId").value = "";
+    $("pubFormTitle").textContent = "Новая публикация";
+    $("pubSubmitBtn").textContent = "Добавить публикацию";
+    $("pubCancelBtn").hidden = true;
+    $("pubDate").value = getTodayRuLabel();
+    $("pubCategory").value = "Извещение";
+    $("pubTitle").value = "";
+    $("pubSummary").value = "";
+    $("pubKeywords").value = "";
+    $("pubValidUntil").value = "";
+    $("pubPublished").checked = true;
+    if (clearStatus) setStatusMessage($("pubFormStatus"), "");
+    renderPublications();
+  }
+
+  function startEditPublication(pubId) {
+    const pub = state.publications.find((p) => p.idStr === String(pubId));
+    if (!pub) return;
+    state.editingPubId = pub.idStr;
+    $("pubEditId").value = pub.idStr;
+    $("pubFormTitle").textContent = "Редактирование публикации";
+    $("pubSubmitBtn").textContent = "Сохранить публикацию";
+    $("pubCancelBtn").hidden = false;
+    $("pubDate").value = pub.pubDate;
+    $("pubCategory").value = pub.category;
+    $("pubTitle").value = pub.title;
+    $("pubSummary").value = pub.summary;
+    $("pubKeywords").value = pub.keywords;
+    $("pubValidUntil").value = pub.validUntil || "";
+    $("pubPublished").checked = Boolean(pub.published);
+    setStatusMessage($("pubFormStatus"), "");
+    renderPublications();
+    const card = $("pubEditorCard");
+    if (card) {
+      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      card.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "nearest" });
+    }
+    $("pubTitle").focus();
+  }
+
+  async function handlePubSubmit(e) {
+    e.preventDefault();
+    const statusEl = $("pubFormStatus");
+    const submitBtn = $("pubSubmitBtn");
+
+    const payload = {
+      pubDate: $("pubDate").value.trim(),
+      category: $("pubCategory").value.trim(),
+      title: $("pubTitle").value.trim(),
+      summary: $("pubSummary").value.trim(),
+      keywords: $("pubKeywords").value.trim(),
+      validUntil: $("pubValidUntil").value.trim(),
+      published: Boolean($("pubPublished").checked),
+    };
+
+    if (!payload.pubDate || !payload.category || !payload.title || !payload.summary) {
+      setStatusMessage(
+        statusEl,
+        "Заполните дату, рубрику, заголовок и краткий текст публикации.",
+        true,
+      );
+      return;
+    }
+    if (payload.title.length < 3 || payload.summary.length < 3) {
+      setStatusMessage(
+        statusEl,
+        "Заголовок и краткий текст должны содержать не менее 3 символов.",
+        true,
+      );
+      return;
+    }
+
+    const editId = $("pubEditId").value.trim();
+    submitBtn.disabled = true;
+    setStatusMessage(statusEl, "Сохранение…");
+
+    try {
+      if (editId) {
+        await apiRequest("/api/admin/publications/" + encodeURIComponent(editId), {
+          method: "PATCH",
+          body: payload,
+        });
+        await loadContent({ silent: true });
+        resetPubForm(false);
+        setStatusMessage(statusEl, "Публикация обновлена.");
+      } else {
+        await apiRequest("/api/admin/publications", {
+          method: "POST",
+          body: payload,
+        });
+        await loadContent({ silent: true });
+        resetPubForm(false);
+        setStatusMessage(statusEl, "Публикация добавлена.");
+      }
+    } catch (err) {
+      if (err instanceof AuthError) return;
+      setStatusMessage(
+        statusEl,
+        err.message || "Не удалось сохранить публикацию.",
+        true,
+      );
+    } finally {
+      submitBtn.disabled = false;
+    }
+  }
+
+  async function handleTogglePublication(pubId) {
+    const pub = state.publications.find((p) => p.idStr === String(pubId));
+    if (!pub) return;
+    const statusEl = $("pubActionStatus");
+    const nextPublished = !pub.published;
+    setStatusMessage(statusEl, "Обновление статуса публикации…");
+    try {
+      await apiRequest("/api/admin/publications/" + encodeURIComponent(pub.idStr), {
+        method: "PATCH",
+        body: {
+          pubDate: pub.pubDate,
+          category: pub.category,
+          title: pub.title,
+          summary: pub.summary,
+          keywords: pub.keywords,
+          validUntil: pub.validUntil || "",
+          published: nextPublished,
+        },
+      });
+      await loadContent({ silent: true });
+      setStatusMessage(
+        statusEl,
+        nextPublished
+          ? "Публикация «" + pub.title + "» опубликована."
+          : "Публикация «" + pub.title + "» скрыта.",
+      );
+    } catch (err) {
+      if (err instanceof AuthError) return;
+      setStatusMessage(
+        statusEl,
+        err.message || "Не удалось изменить статус публикации.",
+        true,
+      );
+    }
+  }
+
+  async function handleDeletePublication(pubId) {
+    const pub = state.publications.find((p) => p.idStr === String(pubId));
+    if (!pub) return;
+    const statusEl = $("pubActionStatus");
+    setStatusMessage(statusEl, "Удаление публикации…");
+    try {
+      await apiRequest("/api/admin/publications/" + encodeURIComponent(pub.idStr), {
+        method: "DELETE",
+      });
+      if (state.editingPubId === pub.idStr) {
+        resetPubForm(true);
+      }
+      await loadContent({ silent: true });
+      setStatusMessage(statusEl, "Публикация «" + pub.title + "» удалена.");
+    } catch (err) {
+      if (err instanceof AuthError) return;
+      setStatusMessage(
+        statusEl,
+        err.message || "Не удалось удалить публикацию.",
+        true,
+      );
+    }
+  }
+
+  /* ---------- Отрисовка CMS («Документы и отделы») ---------- */
+
+  function renderDocuments() {
+    const listEl = $("docsList");
+    const count = state.documents.length;
+    $("docsCountMeta").textContent =
+      count + " " + pluralize(count, "постановление", "постановления", "постановлений");
+
+    if (count === 0) {
+      listEl.innerHTML =
+        '<div class="adm-card adm-empty-box"><p>Постановления не загружены.</p></div>';
+      return;
+    }
+
+    listEl.innerHTML = state.documents
+      .map((doc) => {
+        const key = escapeHtml(doc.num);
+        const safeLink = safeUrl(doc.sourceUrl);
+        return (
+          '<article class="adm-entity-card">' +
+          '<div class="adm-entity-head">' +
+          "<h4>Постановление № " +
+          key +
+          "</h4>" +
+          '<span class="adm-entity-meta">' +
+          escapeHtml(doc.docDate || "") +
+          "</span></div>" +
+          (safeLink
+            ? '<a class="adm-inline-link" href="' +
+              escapeHtml(safeLink) +
+              '" target="_blank" rel="noopener noreferrer">Официальный источник на admnesterov.ru ↗</a>'
+            : "") +
+          '<form class="adm-form" data-doc-form="' +
+          key +
+          '" novalidate>' +
+          '<div class="adm-field">' +
+          '<label for="doc-title-' +
+          key +
+          '">Название постановления</label>' +
+          '<input id="doc-title-' +
+          key +
+          '" name="title" type="text" required value="' +
+          escapeHtml(doc.title) +
+          '" /></div>' +
+          '<div class="adm-field">' +
+          '<label for="doc-summary-' +
+          key +
+          '">Краткое содержание</label>' +
+          '<textarea id="doc-summary-' +
+          key +
+          '" name="summary" rows="3" required>' +
+          escapeHtml(doc.summary) +
+          "</textarea></div>" +
+          '<div class="adm-field">' +
+          '<label for="doc-pages-' +
+          key +
+          '">Проверенные страницы PDF</label>' +
+          '<input id="doc-pages-' +
+          key +
+          '" name="verifiedPages" type="text" value="' +
+          escapeHtml(doc.verifiedPages) +
+          '" placeholder="Например, стр. 2 PDF" /></div>' +
+          '<div class="adm-field">' +
+          '<label for="doc-limit-' +
+          key +
+          '">Границы применимости / примечание</label>' +
+          '<textarea id="doc-limit-' +
+          key +
+          '" name="limitNote" rows="2">' +
+          escapeHtml(doc.limitNote) +
+          "</textarea></div>" +
+          '<div class="adm-field">' +
+          '<label for="doc-url-' +
+          key +
+          '">Ссылка на официальный источник</label>' +
+          '<input id="doc-url-' +
+          key +
+          '" name="sourceUrl" type="url" required value="' +
+          escapeHtml(doc.sourceUrl) +
+          '" placeholder="https://admnesterov.ru/..." /></div>' +
+          '<div class="adm-btn-row">' +
+          '<button type="submit" class="adm-btn-primary">Сохранить постановление</button>' +
+          "</div>" +
+          '<p class="adm-status" data-doc-status="' +
+          key +
+          '" role="status" aria-live="polite"></p>' +
+          "</form></article>"
+        );
+      })
+      .join("");
+  }
+
+  function renderDepartments() {
+    const listEl = $("deptsList");
+    const count = state.departments.length;
+    $("deptsCountMeta").textContent =
+      count + " " + pluralize(count, "отдел", "отдела", "отделов");
+
+    if (count === 0) {
+      listEl.innerHTML =
+        '<div class="adm-card adm-empty-box"><p>Список отделов не загружен.</p></div>';
+      return;
+    }
+
+    listEl.innerHTML = state.departments
+      .map((dept) => {
+        const key = escapeHtml(dept.idStr);
+        return (
+          '<article class="adm-entity-card">' +
+          '<div class="adm-entity-head">' +
+          "<h4>" +
+          escapeHtml(dept.name) +
+          "</h4>" +
+          '<span class="adm-entity-meta" data-dept-tel-preview="' +
+          key +
+          '">' +
+          escapeHtml(fmtTel(dept.phone)) +
+          "</span></div>" +
+          '<form class="adm-form" data-dept-form="' +
+          key +
+          '" novalidate>' +
+          '<div class="adm-field">' +
+          '<label for="dept-name-' +
+          key +
+          '">Название подразделения</label>' +
+          '<input id="dept-name-' +
+          key +
+          '" name="name" type="text" required value="' +
+          escapeHtml(dept.name) +
+          '" /></div>' +
+          '<div class="adm-field">' +
+          '<label for="dept-phone-' +
+          key +
+          '">Местный телефон (5 цифр, код 40144)</label>' +
+          '<input id="dept-phone-' +
+          key +
+          '" name="phone" type="text" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" required value="' +
+          escapeHtml(dept.phone) +
+          '" data-dept-phone-input="' +
+          key +
+          '" /></div>' +
+          '<div class="adm-field">' +
+          '<label for="dept-meta-' +
+          key +
+          '">Адрес, кабинет, часы работы</label>' +
+          '<textarea id="dept-meta-' +
+          key +
+          '" name="meta" rows="2">' +
+          escapeHtml(dept.meta) +
+          "</textarea></div>" +
+          '<div class="adm-btn-row">' +
+          '<button type="submit" class="adm-btn-primary">Сохранить отдел</button>' +
+          "</div>" +
+          '<p class="adm-status" data-dept-status="' +
+          key +
+          '" role="status" aria-live="polite"></p>' +
+          "</form></article>"
+        );
+      })
+      .join("");
+  }
+
+  async function handleSaveDocument(form) {
+    const num = form.dataset.docForm;
+    const statusEl = form.querySelector("[data-doc-status]");
+    const submitBtn = form.querySelector('button[type="submit"]');
+    const payload = {
+      title: form.elements.title.value.trim(),
+      summary: form.elements.summary.value.trim(),
+      verifiedPages: form.elements.verifiedPages.value.trim(),
+      limitNote: form.elements.limitNote.value.trim(),
+      sourceUrl: form.elements.sourceUrl.value.trim(),
+    };
+    if (payload.title.length < 3 || payload.summary.length < 3) {
+      setStatusMessage(
+        statusEl,
+        "Укажите название и краткое содержание постановления (не менее 3 символов).",
+        true,
+      );
+      return;
+    }
+    if (!payload.sourceUrl || !/^https?:\/\/\S+$/.test(payload.sourceUrl)) {
+      setStatusMessage(
+        statusEl,
+        "Ссылка на источник должна начинаться с http:// или https://.",
+        true,
+      );
+      form.elements.sourceUrl.focus();
+      return;
+    }
+
+    submitBtn.disabled = true;
+    setStatusMessage(statusEl, "Сохранение…");
+
+    try {
+      await apiRequest("/api/admin/documents/" + encodeURIComponent(num), {
+        method: "PATCH",
+        body: payload,
+      });
+      await loadContent({ silent: true });
+      const freshStatus = document.querySelector(
+        '[data-doc-status="' + CSS.escape(num) + '"]',
+      );
+      setStatusMessage(freshStatus, "Постановление № " + num + " сохранено.");
+    } catch (err) {
+      if (err instanceof AuthError) return;
+      setStatusMessage(
+        statusEl,
+        err.message || "Не удалось сохранить постановление.",
+        true,
+      );
+      submitBtn.disabled = false;
+    }
+  }
+
+  async function handleSaveDepartment(form) {
+    const deptId = form.dataset.deptForm;
+    const statusEl = form.querySelector("[data-dept-status]");
+    const submitBtn = form.querySelector('button[type="submit"]');
+    const name = form.elements.name.value.trim();
+    const phone = form.elements.phone.value.replace(/\D/g, "");
+    const meta = form.elements.meta.value.trim();
+
+    if (!name) {
+      setStatusMessage(statusEl, "Укажите название отдела.", true);
+      return;
+    }
+    if (!/^\d{5}$/.test(phone)) {
+      setStatusMessage(
+        statusEl,
+        "Введите ровно 5 цифр местного телефона (например, 21122).",
+        true,
+      );
+      form.elements.phone.focus();
+      return;
+    }
+
+    submitBtn.disabled = true;
+    setStatusMessage(statusEl, "Сохранение…");
+
+    try {
+      await apiRequest("/api/admin/departments/" + encodeURIComponent(deptId), {
+        method: "PATCH",
+        body: { name, phone, meta },
+      });
+      await loadContent({ silent: true });
+      const freshStatus = document.querySelector(
+        '[data-dept-status="' + CSS.escape(deptId) + '"]',
+      );
+      setStatusMessage(freshStatus, "Контакты отдела сохранены.");
+    } catch (err) {
+      if (err instanceof AuthError) return;
+      setStatusMessage(
+        statusEl,
+        err.message || "Не удалось сохранить отдел.",
+        true,
+      );
+      submitBtn.disabled = false;
+    }
+  }
+
+  /* ---------- Отрисовка «Журнал аудита» ---------- */
+
+  function renderAuditLog() {
+    const tbody = $("auditTableBody");
+    const count = state.auditLog.length;
+    $("auditMeta").textContent =
+      count === 0
+        ? "Записей в журнале аудита пока нет"
+        : "Показано записей: " + count;
+
+    if (count === 0) {
+      tbody.innerHTML =
+        '<tr><td colspan="5" data-label="Статус">Журнал действий пуст.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = state.auditLog
+      .map((item) => {
+        const entityLabel =
+          ENTITY_LABELS[item.entityType.toLowerCase()] || item.entityType || "—";
+        const entityFull = item.entityId
+          ? entityLabel + " #" + item.entityId
+          : entityLabel;
+        return (
+          "<tr>" +
+          '<td class="adm-audit-time" data-label="Время">' +
+          escapeHtml(formatDateTime(item.createdAt)) +
+          "</td>" +
+          '<td data-label="Исполнитель">' +
+          escapeHtml(item.actor || "staff") +
+          "</td>" +
+          '<td class="adm-audit-entity" data-label="Сущность">' +
+          escapeHtml(entityFull) +
+          "</td>" +
+          '<td data-label="Действие">' +
+          escapeHtml(item.action || "—") +
+          "</td>" +
+          '<td data-label="Подробности">' +
+          escapeHtml(item.details || "—") +
+          "</td>" +
+          "</tr>"
+        );
+      })
+      .join("");
+  }
+
+  /* ---------- Вкладки ---------- */
+
+  function activateTab(tabKey, focusTab = false) {
+    state.activeTab = tabKey;
+    const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+    tabs.forEach((tab) => {
+      const active = tab.dataset.tab === tabKey;
+      tab.setAttribute("aria-selected", String(active));
+      tab.tabIndex = active ? 0 : -1;
+      const panelId = tab.getAttribute("aria-controls");
+      const panel = panelId ? $(panelId) : null;
+      if (panel) panel.hidden = !active;
+      if (active && focusTab) tab.focus();
+    });
+    if (tabKey === "audit" && state.authenticated) {
+      loadContent({ silent: true }).catch(() => {});
+    }
+  }
+
+  /* ---------- События интерфейса ---------- */
+
+  function bindEvents() {
+    // Доступность
+    $("accessBtn").addEventListener("click", openAccessDialog);
+    $("closeDialogBtn").addEventListener("click", () => $("panel").close());
+    $("dialogContent").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-access]");
+      if (!btn) return;
+      const action = btn.dataset.access;
+      if (action === "close") {
+        $("panel").close();
+      } else {
+        toggleAccessFlag(action);
+      }
+    });
+    $("panel").addEventListener("click", (e) => {
+      const dlg = $("panel");
+      if (e.target !== dlg) return;
+      const rect = dlg.getBoundingClientRect();
+      if (
+        e.clientX < rect.left ||
+        e.clientX > rect.right ||
+        e.clientY < rect.top ||
+        e.clientY > rect.bottom
+      ) {
+        dlg.close();
+      }
+    });
+
+    // Офлайн-экран
+    $("retryHealthBtn").addEventListener("click", async () => {
+      setStatusMessage($("offlineStatus"), "Проверка подключения…");
+      await bootstrap();
+    });
+
+    $("copyCmdBtn").addEventListener("click", async () => {
+      const cmd = "python3 backend/server.py";
+      try {
+        await navigator.clipboard.writeText(cmd);
+        setStatusMessage(
+          $("offlineStatus"),
+          "Команда скопирована: " + cmd,
+        );
+      } catch {
+        setStatusMessage(
+          $("offlineStatus"),
+          "Скопируйте вручную: " + cmd,
+        );
+      }
+    });
+
+    // Вход и выход
+    $("togglePwBtn").addEventListener("click", () => {
+      const input = $("loginPassword");
+      const nextText = input.type === "password";
+      input.type = nextText ? "text" : "password";
+      $("togglePwBtn").setAttribute("aria-pressed", String(nextText));
+      $("togglePwBtn").textContent = nextText ? "Скрыть" : "Показать";
+    });
+
+    $("fillDemoPwBtn").addEventListener("click", () => {
+      $("loginPassword").value = "nesterov2026";
+      setStatusMessage(
+        $("loginStatus"),
+        "Учебный пароль подставлен. Нажмите «Войти в кабинет».",
+      );
+      $("loginSubmitBtn").focus();
+    });
+
+    $("loginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const password = $("loginPassword").value;
+      const statusEl = $("loginStatus");
+      const submitBtn = $("loginSubmitBtn");
+
+      if (!password.trim()) {
+        setStatusMessage(statusEl, "Введите пароль сотрудника.", true);
+        $("loginPassword").focus();
+        return;
+      }
+
+      submitBtn.disabled = true;
+      setStatusMessage(statusEl, "Проверка пароля…");
+      try {
+        const data = await apiRequest("/api/admin/login", {
+          method: "POST",
+          body: { password },
+          handleAuth: false,
+          skipToken: true,
+        });
+        if (!data || data.ok !== true) {
+          throw new Error(
+            (data && (data.error || data.message)) || "Неверный пароль.",
+          );
+        }
+        state.token = String(data.token || "");
+        $("loginPassword").value = "";
+        setStatusMessage(statusEl, "");
+        await enterWorkspace();
+      } catch (err) {
+        setStatusMessage(
+          statusEl,
+          err.message ||
+            "Неверный пароль. Для локальной проверки используйте nesterov2026.",
+          true,
+        );
+        $("loginPassword").focus();
+      } finally {
+        submitBtn.disabled = false;
+      }
+    });
+
+    $("logoutBtn").addEventListener("click", async () => {
+      const btn = $("logoutBtn");
+      btn.disabled = true;
+      try {
+        await apiRequest("/api/admin/logout", {
+          method: "POST",
+          handleAuth: false,
+        });
+      } catch {}
+      btn.disabled = false;
+      state.tickets = [];
+      state.allTickets = [];
+      state.publications = [];
+      state.documents = [];
+      state.departments = [];
+      state.auditLog = [];
+      state.selectedTicketId = null;
+      state.selectedTicketSnapshot = null;
+      showLoginScreen("Вы вышли из кабинета сотрудника.");
+    });
+
+    // Вкладки и клавиатурная навигация
+    const tablist = document.querySelector('[role="tablist"]');
+    tablist.addEventListener("click", (e) => {
+      const tab = e.target.closest('[role="tab"]');
+      if (!tab) return;
+      activateTab(tab.dataset.tab, false);
+    });
+    tablist.addEventListener("keydown", (e) => {
+      const tabs = Array.from(tablist.querySelectorAll('[role="tab"]'));
+      const idx = tabs.indexOf(document.activeElement);
+      if (idx < 0) return;
+      let nextIdx = -1;
+      if (e.key === "ArrowRight") nextIdx = (idx + 1) % tabs.length;
+      else if (e.key === "ArrowLeft")
+        nextIdx = (idx - 1 + tabs.length) % tabs.length;
+      else if (e.key === "Home") nextIdx = 0;
+      else if (e.key === "End") nextIdx = tabs.length - 1;
+      if (nextIdx >= 0) {
+        e.preventDefault();
+        activateTab(tabs[nextIdx].dataset.tab, true);
+      }
+    });
+
+    // CRM: счётчики статусов
+    $("ticketCounters").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-count-status]");
+      if (!btn) return;
+      const status = btn.dataset.countStatus || "";
+      state.filters.status = status;
+      $("filterStatus").value = status;
+      loadTickets().catch((err) => {
+        if (!(err instanceof AuthError)) {
+          setGlobalStatus(err.message, "error");
+        }
+      });
+    });
+
+    // CRM: фильтры
+    $("filterStatus").addEventListener("change", () => {
+      state.filters.status = $("filterStatus").value;
+      loadTickets().catch((err) => {
+        if (!(err instanceof AuthError)) setGlobalStatus(err.message, "error");
+      });
+    });
+
+    $("filterDept").addEventListener("change", () => {
+      state.filters.department_id = $("filterDept").value;
+      loadTickets().catch((err) => {
+        if (!(err instanceof AuthError)) setGlobalStatus(err.message, "error");
+      });
+    });
+
+    $("filterQuery").addEventListener("input", () => {
+      window.clearTimeout(searchTimer);
+      searchTimer = window.setTimeout(() => {
+        state.filters.q = $("filterQuery").value.trim();
+        loadTickets().catch((err) => {
+          if (!(err instanceof AuthError)) setGlobalStatus(err.message, "error");
+        });
+      }, 240);
+    });
+
+    $("ticketFiltersForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      window.clearTimeout(searchTimer);
+      state.filters.status = $("filterStatus").value;
+      state.filters.department_id = $("filterDept").value;
+      state.filters.q = $("filterQuery").value.trim();
+      loadTickets().catch((err) => {
+        if (!(err instanceof AuthError)) setGlobalStatus(err.message, "error");
+      });
+    });
+
+    $("resetFiltersBtn").addEventListener("click", () => {
+      window.clearTimeout(searchTimer);
+      state.filters = { status: "", department_id: "", q: "" };
+      $("filterStatus").value = "";
+      $("filterDept").value = "";
+      $("filterQuery").value = "";
+      loadTickets().catch((err) => {
+        if (!(err instanceof AuthError)) setGlobalStatus(err.message, "error");
+      });
+    });
+
+    $("refreshTicketsBtn").addEventListener("click", async () => {
+      setGlobalStatus("");
+      try {
+        await loadTickets();
+        setGlobalStatus("Список заявок обновлён.", "ok");
+      } catch (err) {
+        if (!(err instanceof AuthError)) setGlobalStatus(err.message, "error");
+      }
+    });
+
+    // CRM: выбор заявки и сохранение
+    $("ticketList").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-ticket-id]");
+      if (!btn) return;
+      const idStr = btn.dataset.ticketId;
+      const found = state.tickets.find((t) => t.idStr === idStr);
+      if (!found) return;
+      state.selectedTicketId = found.idStr;
+      state.selectedTicketSnapshot = found;
+      setStatusMessage($("ticketSaveStatus"), "");
+      renderTicketList();
+      renderTicketDetail();
+      if (window.innerWidth <= 1024) {
+        const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        $("ticketDetail").scrollIntoView({
+          behavior: reduced ? "auto" : "smooth",
+          block: "start",
+        });
+      }
+    });
+
+    $("editTicketDept").addEventListener("change", updateDeptHint);
+    $("ticketEditForm").addEventListener("submit", handleSaveTicket);
+
+    // CMS: Новости и извещения
+    $("newPubBtn").addEventListener("click", () => {
+      resetPubForm(true);
+      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      $("pubEditorCard").scrollIntoView({
+        behavior: reduced ? "auto" : "smooth",
+        block: "nearest",
+      });
+      $("pubTitle").focus();
+    });
+
+    $("pubCancelBtn").addEventListener("click", () => resetPubForm(true));
+
+    $("refreshPubsBtn").addEventListener("click", async () => {
+      setStatusMessage($("pubActionStatus"), "Обновление списка…");
+      try {
+        await loadContent({ silent: true });
+        setStatusMessage($("pubActionStatus"), "Список публикаций обновлён.");
+      } catch (err) {
+        if (!(err instanceof AuthError)) {
+          setStatusMessage($("pubActionStatus"), err.message, true);
+        }
+      }
+    });
+
+    $("pubForm").addEventListener("submit", handlePubSubmit);
+
+    $("pubList").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-pub-action]");
+      if (!btn) return;
+      const action = btn.dataset.pubAction;
+      const pubId = btn.dataset.pubId;
+      if (action === "edit") startEditPublication(pubId);
+      else if (action === "toggle") handleTogglePublication(pubId);
+      else if (action === "delete") handleDeletePublication(pubId);
+    });
+
+    // CMS: Документы и отделы
+    $("refreshDirectoryBtn").addEventListener("click", async () => {
+      setGlobalStatus("");
+      try {
+        await loadContent();
+        setGlobalStatus("Документы и контакты отделов обновлены.", "ok");
+      } catch (err) {
+        if (!(err instanceof AuthError)) setGlobalStatus(err.message, "error");
+      }
+    });
+
+    $("docsList").addEventListener("submit", (e) => {
+      const form = e.target.closest("[data-doc-form]");
+      if (!form) return;
+      e.preventDefault();
+      handleSaveDocument(form);
+    });
+
+    $("deptsList").addEventListener("submit", (e) => {
+      const form = e.target.closest("[data-dept-form]");
+      if (!form) return;
+      e.preventDefault();
+      handleSaveDepartment(form);
+    });
+
+    $("deptsList").addEventListener("input", (e) => {
+      const input = e.target.closest("[data-dept-phone-input]");
+      if (!input) return;
+      const key = input.dataset.deptPhoneInput;
+      const preview = document.querySelector(
+        '[data-dept-tel-preview="' + CSS.escape(key) + '"]',
+      );
+      if (preview) {
+        const digits = input.value.replace(/\D/g, "");
+        preview.textContent =
+          digits.length === 5 ? fmtTel(digits) : "Введите 5 цифр";
+      }
+    });
+
+    // Журнал аудита
+    $("refreshAuditBtn").addEventListener("click", async () => {
+      setStatusMessage($("auditStatus"), "Обновление журнала…");
+      try {
+        await loadContent({ silent: true });
+        setStatusMessage($("auditStatus"), "Журнал аудита обновлён.");
+      } catch (err) {
+        if (!(err instanceof AuthError)) {
+          setStatusMessage($("auditStatus"), err.message, true);
+        }
+      }
+    });
+
+    // Статус сети браузера
+    const syncNetworkBanner = () => {
+      const banner = $("netBanner");
+      if (!banner) return;
+      if (navigator.onLine) {
+        banner.hidden = true;
+        banner.textContent = "";
+      } else {
+        banner.hidden = false;
+        banner.textContent =
+          "Браузер в автономном режиме. Запросы к серверу CRM/CMS временно недоступны.";
+      }
+    };
+    window.addEventListener("offline", syncNetworkBanner);
+    window.addEventListener("online", syncNetworkBanner);
+    syncNetworkBanner();
+  }
+
+  /* ---------- Запуск ---------- */
+
+  async function bootstrap() {
+    showScreen("loading");
+    const health = await checkHealth();
+    if (!health.ok) {
+      showOfflineScreen(health.reason);
+      return;
+    }
+
+    try {
+      const session = await apiRequest("/api/admin/session", {
+        handleAuth: false,
+      });
+      if (session && session.authenticated === true) {
+        await enterWorkspace();
+      } else {
+        showLoginScreen();
+      }
+    } catch {
+      showOfflineScreen(
+        "Сервер ответил на /api/health, но сессия /api/admin/session недоступна.",
+      );
+    }
+  }
+
+  loadAccessFlags();
+  bindEvents();
+  bootstrap();
+})();
