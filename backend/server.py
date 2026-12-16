@@ -20,6 +20,7 @@ import mimetypes
 import os
 from pathlib import Path
 import re
+import secrets
 import sys
 import threading
 import time
@@ -134,6 +135,196 @@ class BadRequestError(Exception):
     """Некорректный HTTP/JSON запрос (HTTP 400)."""
 
 
+MAX_STUDIO_VIEWERS = 15
+STUDIO_HEARTBEAT_TTL = 20.0
+STUDIO_VIEWER_TTL = 25.0
+MAX_SDP_LEN = 65536
+
+
+def build_ice_servers() -> list[dict[str, Any]]:
+    """Возвращает STUN (и опциональный TURN из env) только при явном запуске/просмотре эфира."""
+    servers: list[dict[str, Any]] = [
+        {"urls": "stun:stun.l.google.com:19302"},
+        {"urls": "stun:stun.cloudflare.com:3478"},
+    ]
+    turn_url = (os.environ.get("NESTEROV_TURN_URL") or "").strip()
+    if turn_url:
+        entry: dict[str, Any] = {"urls": turn_url}
+        turn_user = (os.environ.get("NESTEROV_TURN_USER") or "").strip()
+        turn_cred = (os.environ.get("NESTEROV_TURN_CRED") or "").strip()
+        if turn_user:
+            entry["username"] = turn_user
+        if turn_cred:
+            entry["credential"] = turn_cred
+        servers.append(entry)
+    return servers
+
+
+def _validate_sdp(val: Any, expected_type: str) -> dict[str, str]:
+    if not isinstance(val, dict):
+        raise ValidationError("SDP должен быть JSON-объектом.")
+    sdp_type = str(val.get("type") or "").strip().lower()
+    sdp = val.get("sdp")
+    if sdp_type != expected_type:
+        raise ValidationError(f"Ожидался SDP типа «{expected_type}».")
+    if not isinstance(sdp, str) or len(sdp) < 10 or len(sdp) > MAX_SDP_LEN:
+        raise ValidationError("Некорректный размер SDP.")
+    return {"type": sdp_type, "sdp": sdp}
+
+
+class BroadcastSignaling:
+    """Лёгкий in-memory сигналинг WebRTC 1-to-N для прямого эфира из /admin (без хранения медиа на сервере)."""
+
+    def __init__(
+        self,
+        *,
+        max_viewers: int = MAX_STUDIO_VIEWERS,
+        heartbeat_ttl: float = STUDIO_HEARTBEAT_TTL,
+        viewer_ttl: float = STUDIO_VIEWER_TTL,
+    ) -> None:
+        self._lock = threading.Lock()
+        self.max_viewers = max_viewers
+        self.heartbeat_ttl = heartbeat_ttl
+        self.viewer_ttl = viewer_ttl
+        self._active = False
+        self._session_id = ""
+        self._last_heartbeat = 0.0
+        self._viewers: dict[str, dict[str, Any]] = {}
+
+    def _prune_locked(self, now: float) -> None:
+        if self._active and (now - self._last_heartbeat > self.heartbeat_ttl):
+            self._active = False
+            self._session_id = ""
+            self._viewers.clear()
+            return
+        stale = [vid for vid, v in self._viewers.items() if now - v["last_seen"] > self.viewer_ttl]
+        for vid in stale:
+            self._viewers.pop(vid, None)
+
+    def status_snapshot(self) -> tuple[bool, int, str]:
+        now = time.monotonic()
+        with self._lock:
+            self._prune_locked(now)
+            return self._active, len(self._viewers), self._session_id
+
+    def start(self) -> dict[str, Any]:
+        now = time.monotonic()
+        with self._lock:
+            self._active = True
+            self._session_id = secrets.token_urlsafe(12)
+            self._last_heartbeat = now
+            self._viewers.clear()
+            return {
+                "sessionId": self._session_id,
+                "maxViewers": self.max_viewers,
+                "iceServers": build_ice_servers(),
+            }
+
+    def stop(self) -> None:
+        with self._lock:
+            self._active = False
+            self._session_id = ""
+            self._viewers.clear()
+
+    def poll_host(self, session_id: str) -> dict[str, Any]:
+        now = time.monotonic()
+        with self._lock:
+            self._prune_locked(now)
+            if not self._active or not session_id or not hmac.compare_digest(session_id, self._session_id):
+                return {"active": False, "pendingViewers": [], "answers": {}, "viewerCount": 0, "viewerIds": []}
+            self._last_heartbeat = now
+            pending = [vid for vid, v in self._viewers.items() if v["offer"] is None]
+            answers = {}
+            for vid, v in self._viewers.items():
+                if v["answer"] is not None and not v["answer_delivered"]:
+                    answers[vid] = v["answer"]
+                    v["answer_delivered"] = True
+            return {
+                "active": True,
+                "sessionId": self._session_id,
+                "pendingViewers": pending,
+                "answers": answers,
+                "viewerCount": len(self._viewers),
+                "viewerIds": list(self._viewers.keys()),
+            }
+
+    def set_offer(self, session_id: str, viewer_id: str, offer: Any) -> None:
+        clean_offer = _validate_sdp(offer, "offer")
+        now = time.monotonic()
+        with self._lock:
+            self._prune_locked(now)
+            if not self._active or not session_id or not hmac.compare_digest(session_id, self._session_id):
+                raise ConflictError("Сессия эфира завершена.")
+            v = self._viewers.get(viewer_id)
+            if v is None:
+                raise NotFoundError("Зритель отключился.")
+            v["offer"] = clean_offer
+            v["answer"] = None
+            v["answer_delivered"] = False
+            self._last_heartbeat = now
+
+    def join_viewer(self) -> dict[str, Any]:
+        now = time.monotonic()
+        with self._lock:
+            self._prune_locked(now)
+            if not self._active:
+                raise ConflictError("Прямой эфир из студии сейчас не идёт.")
+            if len(self._viewers) >= self.max_viewers:
+                raise ConflictError(f"Достигнут лимит зрителей прямого подключения ({self.max_viewers}).")
+            vid = secrets.token_urlsafe(9)
+            vtok = secrets.token_urlsafe(18)
+            self._viewers[vid] = {
+                "id": vid,
+                "token": vtok,
+                "offer": None,
+                "answer": None,
+                "answer_delivered": False,
+                "last_seen": now,
+            }
+            return {
+                "viewerId": vid,
+                "viewerToken": vtok,
+                "sessionId": self._session_id,
+                "iceServers": build_ice_servers(),
+            }
+
+    def _get_viewer_locked(self, viewer_id: str, viewer_token: str) -> dict[str, Any]:
+        v = self._viewers.get(viewer_id)
+        if v is None or not viewer_token or not hmac.compare_digest(viewer_token, v["token"]):
+            raise NotFoundError("Сессия зрителя не найдена.")
+        return v
+
+    def poll_viewer(self, viewer_id: str, viewer_token: str) -> dict[str, Any]:
+        now = time.monotonic()
+        with self._lock:
+            self._prune_locked(now)
+            if not self._active:
+                return {"active": False, "offer": None}
+            v = self._viewers.get(viewer_id)
+            if v is None or not viewer_token or not hmac.compare_digest(viewer_token, v["token"]):
+                return {"active": False, "offer": None}
+            v["last_seen"] = now
+            return {"active": True, "sessionId": self._session_id, "offer": v["offer"]}
+
+    def set_answer(self, viewer_id: str, viewer_token: str, answer: Any) -> None:
+        clean_answer = _validate_sdp(answer, "answer")
+        now = time.monotonic()
+        with self._lock:
+            self._prune_locked(now)
+            if not self._active:
+                raise ConflictError("Прямой эфир завершён.")
+            v = self._get_viewer_locked(viewer_id, viewer_token)
+            v["answer"] = clean_answer
+            v["answer_delivered"] = False
+            v["last_seen"] = now
+
+    def leave_viewer(self, viewer_id: str, viewer_token: str) -> None:
+        with self._lock:
+            v = self._viewers.get(viewer_id)
+            if v is not None and viewer_token and hmac.compare_digest(viewer_token, v["token"]):
+                self._viewers.pop(viewer_id, None)
+
+
 class NesterovHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -170,6 +361,8 @@ class NesterovHTTPServer(ThreadingHTTPServer):
             if stt_rate_limiter is not None
             else SlidingWindowRateLimiter(max_requests=15, window_seconds=60.0)
         )
+        self.viewer_rate_limiter = SlidingWindowRateLimiter(max_requests=25, window_seconds=60.0)
+        self.signaling = BroadcastSignaling()
         self.quiet = quiet
         super().__init__(server_address, NesterovRequestHandler)
 
@@ -642,7 +835,70 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
             if method != "GET":
                 self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только GET.", [("Allow", "GET")])
                 return
-            self._send_json(HTTPStatus.OK, self.server.db.get_catalog())
+            catalog = self.server.db.get_catalog()
+            catalog["broadcast"] = self._enrich_broadcast(catalog["broadcast"])
+            self._send_json(HTTPStatus.OK, catalog)
+            return
+
+        # 2b2. GET /api/broadcast/status (лёгкий статус эфира для главной)
+        if raw_path in ("/api/broadcast/status", "/api/broadcast/status/"):
+            if method != "GET":
+                self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только GET.", [("Allow", "GET")])
+                return
+            bcast = self._enrich_broadcast(self.server.db.get_broadcast())
+            self._send_json(HTTPStatus.OK, {"ok": True, "broadcast": bcast})
+            return
+
+        # 2b3. WebRTC viewer signaling (публичный зритель с изолированным viewerToken)
+        if raw_path in ("/api/broadcast/viewers", "/api/broadcast/viewers/"):
+            if method != "POST":
+                self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только POST.", [("Allow", "POST")])
+                return
+            client_ip = self.client_address[0] if self.client_address else "unknown"
+            allowed, retry_after = self.server.viewer_rate_limiter.allow(client_ip)
+            if not allowed:
+                self._send_error_json(
+                    HTTPStatus.TOO_MANY_REQUESTS,
+                    f"Слишком много подключений к эфиру. Повторите через {retry_after} с.",
+                    [("Retry-After", str(retry_after))],
+                )
+                return
+            self._read_json_body(allow_empty=True)
+            joined = self.server.signaling.join_viewer()
+            self._send_json(HTTPStatus.CREATED, {"ok": True, **joined})
+            return
+
+        if raw_path == "/api/broadcast/viewers/poll":
+            if method != "POST":
+                self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только POST.", [("Allow", "POST")])
+                return
+            body = self._read_json_body()
+            res = self.server.signaling.poll_viewer(
+                str(body.get("viewerId") or ""), str(body.get("viewerToken") or "")
+            )
+            self._send_json(HTTPStatus.OK, {"ok": True, **res})
+            return
+
+        if raw_path == "/api/broadcast/viewers/answer":
+            if method != "POST":
+                self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только POST.", [("Allow", "POST")])
+                return
+            body = self._read_json_body()
+            self.server.signaling.set_answer(
+                str(body.get("viewerId") or ""), str(body.get("viewerToken") or ""), body.get("answer")
+            )
+            self._send_json(HTTPStatus.OK, {"ok": True})
+            return
+
+        if raw_path == "/api/broadcast/viewers/leave":
+            if method != "POST":
+                self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только POST.", [("Allow", "POST")])
+                return
+            body = self._read_json_body(allow_empty=True)
+            self.server.signaling.leave_viewer(
+                str(body.get("viewerId") or ""), str(body.get("viewerToken") or "")
+            )
+            self._send_json(HTTPStatus.OK, {"ok": True})
             return
 
         # 2c. POST /api/broadcast/questions (публичная подача вопроса к эфиру; список закрыт)
@@ -954,7 +1210,9 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
                 if method != "GET":
                     self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только GET.", [("Allow", "GET")])
                     return
-                self._send_json(HTTPStatus.OK, self.server.db.get_admin_content())
+                content = self.server.db.get_admin_content()
+                content["broadcast"] = self._enrich_broadcast(content["broadcast"])
+                self._send_json(HTTPStatus.OK, content)
                 return
 
             # 7. CMS: POST /api/admin/publications
@@ -1051,8 +1309,49 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
                     self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только PATCH.", [("Allow", "PATCH")])
                     return
                 body = self._read_json_body()
-                updated_bcast = self.server.db.update_broadcast(body, actor=actor)
+                updated_bcast = self._enrich_broadcast(self.server.db.update_broadcast(body, actor=actor))
                 self._send_json(HTTPStatus.OK, {"ok": True, "broadcast": updated_bcast})
+                return
+
+            # 7b. WebRTC studio signaling (только авторизованный сотрудник)
+            if raw_path == "/api/admin/broadcast/studio/start":
+                if method != "POST":
+                    self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только POST.", [("Allow", "POST")])
+                    return
+                self._read_json_body(allow_empty=True)
+                started = self.server.signaling.start()
+                self._send_json(HTTPStatus.OK, {"ok": True, **started})
+                return
+
+            if raw_path == "/api/admin/broadcast/studio/stop":
+                if method != "POST":
+                    self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только POST.", [("Allow", "POST")])
+                    return
+                self._read_json_body(allow_empty=True)
+                self.server.signaling.stop()
+                self._send_json(HTTPStatus.OK, {"ok": True})
+                return
+
+            if raw_path == "/api/admin/broadcast/studio/poll":
+                if method != "POST":
+                    self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только POST.", [("Allow", "POST")])
+                    return
+                body = self._read_json_body()
+                polled = self.server.signaling.poll_host(str(body.get("sessionId") or ""))
+                self._send_json(HTTPStatus.OK, {"ok": True, **polled})
+                return
+
+            if raw_path == "/api/admin/broadcast/studio/offer":
+                if method != "POST":
+                    self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только POST.", [("Allow", "POST")])
+                    return
+                body = self._read_json_body()
+                self.server.signaling.set_offer(
+                    str(body.get("sessionId") or ""),
+                    str(body.get("viewerId") or ""),
+                    body.get("offer"),
+                )
+                self._send_json(HTTPStatus.OK, {"ok": True})
                 return
 
             # 7. CMS: PATCH / DELETE /api/admin/broadcast/questions/<qid>
@@ -1081,6 +1380,19 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
                 return
 
         self._send_error_json(HTTPStatus.NOT_FOUND, "Эндпоинт не найден.")
+
+    def _enrich_broadcast(self, bcast: dict[str, Any]) -> dict[str, Any]:
+        studio_live, studio_viewers, session_id = self.server.signaling.status_snapshot()
+        out = dict(bcast)
+        out["studioLive"] = studio_live
+        out["studioViewers"] = studio_viewers
+        out["studioSessionId"] = session_id if studio_live else ""
+        if studio_live:
+            out["status"] = "live"
+        elif out.get("status") == "live" and not (out.get("streamUrl") or "").strip():
+            # Защита от «зависшего» статуса В эфире без активной студии и без внешней ссылки
+            out["status"] = "archive"
+        return out
 
     def do_GET(self) -> None:
         self._dispatch()

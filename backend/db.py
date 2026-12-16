@@ -3862,6 +3862,11 @@ class Database:
     # Прямые эфиры, видеоконференции и вопросы жителей
     # ------------------------------------------------------------------
 
+    def get_broadcast(self) -> dict[str, Any]:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM broadcast_config WHERE id = 1").fetchone()
+        return self._serialize_broadcast(row)
+
     @staticmethod
     def _validate_stream_url(val: Any) -> str:
         if val is None or val == "":

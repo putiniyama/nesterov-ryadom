@@ -1783,5 +1783,83 @@ class TestTicketArchiveAndMigration(BackendTestBase):
         self.assertEqual(st, 400)
 
 
+class TestStudioSignaling(BackendTestBase):
+    def test_studio_webrtc_signaling_and_isolation(self) -> None:
+        # Offline by default
+        st, _, status_body = self.request_json("GET", "/api/broadcast/status")
+        self.assertEqual(st, 200)
+        self.assertFalse(status_body["broadcast"]["studioLive"])
+        self.assertEqual(status_body["broadcast"]["status"], "archive")
+
+        # Viewer cannot join while offline
+        st, _, _ = self.request_json("POST", "/api/broadcast/viewers", payload={})
+        self.assertEqual(st, 409)
+
+        # Unauthenticated host start rejected
+        st, _, _ = self.request_json("POST", "/api/admin/broadcast/studio/start", payload={})
+        self.assertEqual(st, 401)
+
+        _, _, login = self.request_json("POST", "/api/admin/login", payload={"password": self.admin_password})
+        auth = {"X-Admin-Token": login["token"]}
+
+        st, _, started = self.request_json("POST", "/api/admin/broadcast/studio/start", payload={}, headers=auth)
+        self.assertEqual(st, 200)
+        sid = started["sessionId"]
+        self.assertTrue(started["iceServers"])
+
+        # Public status now automatically reports live + studioLive
+        st, _, status_live = self.request_json("GET", "/api/broadcast/status")
+        self.assertEqual(st, 200)
+        self.assertTrue(status_live["broadcast"]["studioLive"])
+        self.assertEqual(status_live["broadcast"]["status"], "live")
+
+        # Viewer joins
+        st, _, v1 = self.request_json("POST", "/api/broadcast/viewers", payload={})
+        self.assertEqual(st, 201)
+        vid, vtok = v1["viewerId"], v1["viewerToken"]
+
+        # Host sees pending viewer
+        st, _, hp = self.request_json("POST", "/api/admin/broadcast/studio/poll", payload={"sessionId": sid}, headers=auth)
+        self.assertEqual(st, 200)
+        self.assertEqual(hp["pendingViewers"], [vid])
+        self.assertEqual(hp["viewerCount"], 1)
+
+        # Host posts offer
+        offer = {"type": "offer", "sdp": "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\n"}
+        st, _, _ = self.request_json(
+            "POST", "/api/admin/broadcast/studio/offer", payload={"sessionId": sid, "viewerId": vid, "offer": offer}, headers=auth
+        )
+        self.assertEqual(st, 200)
+
+        # Wrong token cannot read offer or submit answer
+        st, _, bad_poll = self.request_json("POST", "/api/broadcast/viewers/poll", payload={"viewerId": vid, "viewerToken": "wrong"})
+        self.assertEqual(st, 200)
+        self.assertFalse(bad_poll["active"])
+        self.assertIsNone(bad_poll["offer"])
+        answer = {"type": "answer", "sdp": "v=0\r\no=- 2 2 IN IP4 127.0.0.1\r\ns=-\r\n"}
+        st, _, _ = self.request_json("POST", "/api/broadcast/viewers/answer", payload={"viewerId": vid, "viewerToken": "wrong", "answer": answer})
+        self.assertEqual(st, 404)
+
+        # Right token gets offer and sends answer
+        st, _, vp = self.request_json("POST", "/api/broadcast/viewers/poll", payload={"viewerId": vid, "viewerToken": vtok})
+        self.assertEqual(st, 200)
+        self.assertEqual(vp["offer"]["type"], "offer")
+        st, _, _ = self.request_json("POST", "/api/broadcast/viewers/answer", payload={"viewerId": vid, "viewerToken": vtok, "answer": answer})
+        self.assertEqual(st, 200)
+
+        # Host receives answer once
+        st, _, hp2 = self.request_json("POST", "/api/admin/broadcast/studio/poll", payload={"sessionId": sid}, headers=auth)
+        self.assertIn(vid, hp2["answers"])
+        st, _, hp3 = self.request_json("POST", "/api/admin/broadcast/studio/poll", payload={"sessionId": sid}, headers=auth)
+        self.assertEqual(hp3["answers"], {})
+
+        # Stop studio -> returns to archive
+        st, _, _ = self.request_json("POST", "/api/admin/broadcast/studio/stop", payload={}, headers=auth)
+        self.assertEqual(st, 200)
+        st, _, status_after = self.request_json("GET", "/api/broadcast/status")
+        self.assertFalse(status_after["broadcast"]["studioLive"])
+        self.assertEqual(status_after["broadcast"]["status"], "archive")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

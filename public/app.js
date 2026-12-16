@@ -274,6 +274,19 @@ let loc = 0,
     streamUrl: "https://ok.ru/nesterovonline/topic/158157030489559",
     platformLabel: "Одноклассники",
     questionsOpen: true,
+    studioLive: false,
+    studioViewers: 0,
+    studioSessionId: "",
+  },
+  broadcastPollTimer = null,
+  studioViewer = {
+    active: false,
+    viewerId: "",
+    viewerToken: "",
+    sessionId: "",
+    pc: null,
+    pollTimer: null,
+    connectTimer: null,
   },
   sttReady = false,
   sttEngine = "",
@@ -1811,22 +1824,246 @@ function mountBroadcastIframe(stageEl, embed, title) {
   stageEl.appendChild(iframe);
 }
 
+function disconnectStudioViewer(notify = true) {
+  window.clearInterval(studioViewer.pollTimer);
+  window.clearTimeout(studioViewer.connectTimer);
+  studioViewer.pollTimer = null;
+  studioViewer.connectTimer = null;
+  const { viewerId, viewerToken, active } = studioViewer;
+  studioViewer.active = false;
+  studioViewer.viewerId = "";
+  studioViewer.viewerToken = "";
+  studioViewer.sessionId = "";
+  if (studioViewer.pc) {
+    try { studioViewer.pc.close(); } catch {}
+    studioViewer.pc = null;
+  }
+  if (active && notify && viewerId && viewerToken) {
+    fetch("/api/broadcast/viewers/leave", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ viewerId, viewerToken }),
+      keepalive: true,
+    }).catch(() => {});
+  }
+}
+
+function waitViewerIceComplete(pc, timeoutMs = 2500) {
+  if (pc.iceGatheringState === "complete") return Promise.resolve();
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      pc.removeEventListener("icegatheringstatechange", onChange);
+      resolve();
+    };
+    const onChange = () => {
+      if (pc.iceGatheringState === "complete") finish();
+    };
+    pc.addEventListener("icegatheringstatechange", onChange);
+    setTimeout(finish, timeoutMs);
+  });
+}
+
+async function connectStudioViewer(stageEl, title, fallbackUrl) {
+  if (!stageEl) return;
+  disconnectStudioViewer(true);
+  const showState = (msg, canRetry = false) => {
+    stageEl.classList.remove("is-loaded");
+    const safeFb = safeLink(fallbackUrl);
+    const fbHtml =
+      safeFb && safeFb !== "#" && safeFb.startsWith("https://")
+        ? '<a class="p-live-stage-label" href="' +
+          escapeHtml(safeFb) +
+          '" target="_blank" rel="noopener noreferrer" style="text-decoration:underline">Открыть запасную ссылку ↗</a>'
+        : "";
+    stageEl.innerHTML =
+      '<div class="p-live-poster"><span class="p-live-stage-label">' +
+      escapeHtml(msg) +
+      "</span>" +
+      (canRetry
+        ? '<button type="button" class="p-live-play-btn" data-retry-studio="1">Повторить подключение</button>'
+        : "") +
+      fbHtml +
+      "</div>";
+    const retryBtn = stageEl.querySelector("[data-retry-studio]");
+    if (retryBtn) {
+      retryBtn.onclick = () => connectStudioViewer(stageEl, title, fallbackUrl);
+    }
+  };
+
+  if (typeof RTCPeerConnection === "undefined") {
+    showState("Браузер не поддерживает прямой просмотр WebRTC.");
+    return;
+  }
+  showState("Подключение к прямому эфиру…");
+  try {
+    const res = await fetch("/api/broadcast/viewers", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showState(data.error || "Эфир сейчас недоступен.", true);
+      return;
+    }
+    const pc = new RTCPeerConnection({
+      iceServers: Array.isArray(data.iceServers) ? data.iceServers : [],
+    });
+    studioViewer.active = true;
+    studioViewer.viewerId = data.viewerId;
+    studioViewer.viewerToken = data.viewerToken;
+    studioViewer.sessionId = data.sessionId || "";
+    studioViewer.pc = pc;
+    let offerHandled = false;
+    let gotTrack = false;
+
+    const remoteStream = new MediaStream();
+    pc.ontrack = (ev) => {
+      if (ev.streams && ev.streams[0]) {
+        ev.streams[0].getTracks().forEach((t) => remoteStream.addTrack(t));
+      } else if (ev.track) {
+        remoteStream.addTrack(ev.track);
+      }
+      if (!gotTrack) {
+        gotTrack = true;
+        window.clearTimeout(studioViewer.connectTimer);
+        const video = document.createElement("video");
+        video.className = "live-iframe";
+        video.autoplay = true;
+        video.playsInline = true;
+        video.controls = true;
+        video.setAttribute("aria-label", title || "Прямой эфир");
+        video.srcObject = remoteStream;
+        stageEl.innerHTML = "";
+        stageEl.classList.add("is-loaded");
+        stageEl.appendChild(video);
+        video.play().catch(() => {
+          video.muted = true;
+          video.play().catch(() => {});
+        });
+      }
+    };
+    pc.onconnectionstatechange = () => {
+      if (!studioViewer.active || studioViewer.pc !== pc) return;
+      if (pc.connectionState === "failed") {
+        disconnectStudioViewer(true);
+        showState(
+          "Не удалось установить прямое видеосоединение (ограничение сети/NAT). Попробуйте в другой сети или через внешнюю площадку.",
+          true,
+        );
+      }
+    };
+
+    studioViewer.connectTimer = window.setTimeout(() => {
+      if (studioViewer.active && !gotTrack) {
+        disconnectStudioViewer(true);
+        showState(
+          "Нет ответа от студии (возможно, ограничение сети/NAT без TURN-сервера).",
+          true,
+        );
+      }
+    }, 12000);
+
+    const poll = async () => {
+      if (!studioViewer.active) return;
+      try {
+        const pr = await fetch("/api/broadcast/viewers/poll", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            viewerId: studioViewer.viewerId,
+            viewerToken: studioViewer.viewerToken,
+          }),
+        });
+        const pd = await pr.json().catch(() => ({}));
+        if (!studioViewer.active) return;
+        if (!pd.active) {
+          disconnectStudioViewer(false);
+          showState("Прямой эфир завершён.");
+          pollBroadcastStatus();
+          return;
+        }
+        if (pd.offer && !offerHandled) {
+          offerHandled = true;
+          await pc.setRemoteDescription(new RTCSessionDescription(pd.offer));
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          await waitViewerIceComplete(pc, 2500);
+          if (!studioViewer.active) return;
+          await fetch("/api/broadcast/viewers/answer", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              viewerId: studioViewer.viewerId,
+              viewerToken: studioViewer.viewerToken,
+              answer: {
+                type: pc.localDescription.type,
+                sdp: pc.localDescription.sdp,
+              },
+            }),
+          });
+        }
+      } catch {}
+    };
+    studioViewer.pollTimer = window.setInterval(poll, 1200);
+    poll();
+  } catch {
+    showState("Ошибка связи с сервером трансляции.", true);
+  }
+}
+
+async function pollBroadcastStatus() {
+  if (!apiReady || document.hidden) return;
+  try {
+    const res = await fetch("/api/broadcast/status", { cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json().catch(() => null);
+    if (data && data.broadcast && typeof data.broadcast === "object") {
+      broadcastConfig = { ...broadcastConfig, ...data.broadcast };
+      renderHomepageBroadcast();
+    }
+  } catch {}
+}
+
+window.addEventListener("pagehide", () => {
+  if (studioViewer.active) disconnectStudioViewer(true);
+});
+
 function renderHomepageBroadcast() {
   const band = $("liveBand");
   const card = $("liveCard");
   if (!band || !card) return;
   const cfg = broadcastConfig;
-  const status = cfg && cfg.status ? cfg.status : "archive";
+  const isStudio = Boolean(cfg && cfg.studioLive);
+  const status = isStudio ? "live" : cfg && cfg.status ? cfg.status : "archive";
   const chiefBtn = $("chiefLiveBtn");
   if (chiefBtn) chiefBtn.classList.toggle("is-live", status === "live");
-  if (status === "hidden") {
+  // Показываем блок на главной ТОЛЬКО когда прямо сейчас идёт эфир
+  if (status !== "live") {
     band.hidden = true;
+    if (studioViewer.active) disconnectStudioViewer(false);
+    const prevStage = $("liveStage");
+    if (prevStage && prevStage.classList.contains("is-loaded")) {
+      prevStage.classList.remove("is-loaded");
+    }
     return;
   }
   band.hidden = false;
-  card.setAttribute("data-live-status", status);
-  if ($("liveStatusText")) $("liveStatusText").textContent = broadcastStatusLabel(status);
-  if ($("liveScheduledText")) $("liveScheduledText").textContent = cfg.scheduledAt || "";
+  card.setAttribute("data-live-status", "live");
+  if ($("liveStatusText")) {
+    $("liveStatusText").textContent =
+      isStudio && cfg.studioViewers > 0
+        ? "В эфире · " + cfg.studioViewers
+        : "В эфире";
+  }
+  if ($("liveScheduledText")) {
+    $("liveScheduledText").textContent = isStudio
+      ? "Прямая трансляция из студии администрации"
+      : cfg.scheduledAt || "";
+  }
   if ($("liveBandTitle")) $("liveBandTitle").textContent = cfg.title || "Прямой эфир";
   const spEl = $("liveSpeakerText");
   if (spEl) {
@@ -1841,33 +2078,30 @@ function renderHomepageBroadcast() {
 
   const streamUrl = safeLink(cfg.streamUrl);
   const hasUrl = streamUrl && streamUrl !== "#" && streamUrl.startsWith("https://");
-  const embed = hasUrl ? resolveBroadcastEmbed(streamUrl) : null;
-  const platform = cfg.platformLabel || (embed ? embed.platform : "");
-  const primaryLabel = embed
-    ? embed.isVks
-      ? "Подключиться в плеере"
-      : status === "live"
-        ? "Смотреть эфир здесь"
-        : "Включить плеер"
-    : status === "live"
-      ? "Подключиться к эфиру" + (platform ? " · " + platform : "")
-      : status === "scheduled"
-        ? "Открыть страницу эфира" + (platform ? " · " + platform : "")
-        : "Смотреть запись" + (platform ? " · " + platform : "");
+  const embed = !isStudio && hasUrl ? resolveBroadcastEmbed(streamUrl) : null;
+  const platform = isStudio ? "Студия портала" : cfg.platformLabel || (embed ? embed.platform : "");
+  const primaryLabel = isStudio
+    ? "Смотреть эфир здесь"
+    : embed
+      ? embed.isVks
+        ? "Подключиться в плеере"
+        : "Смотреть эфир здесь"
+      : "Подключиться к эфиру" + (platform ? " · " + platform : "");
 
   const actionsEl = $("liveActions");
   if (actionsEl) {
-    const primaryHtml = embed
-      ? '<button type="button" class="p-live-btn-primary" id="livePlayBtn">' +
-        escapeHtml(primaryLabel) +
-        "</button>"
-      : hasUrl
-        ? '<a class="p-live-btn-primary" href="' +
-          escapeHtml(streamUrl) +
-          '" target="_blank" rel="noopener noreferrer">' +
+    const primaryHtml =
+      isStudio || embed
+        ? '<button type="button" class="p-live-btn-primary" id="livePlayBtn">' +
           escapeHtml(primaryLabel) +
-          '<span class="sr-only"> (откроется в новой вкладке)</span></a>'
-        : "";
+          "</button>"
+        : hasUrl
+          ? '<a class="p-live-btn-primary" href="' +
+            escapeHtml(streamUrl) +
+            '" target="_blank" rel="noopener noreferrer">' +
+            escapeHtml(primaryLabel) +
+            '<span class="sr-only"> (откроется в новой вкладке)</span></a>'
+          : "";
     actionsEl.innerHTML =
       primaryHtml +
       '<button type="button" class="p-live-btn-secondary" data-go="live">' +
@@ -1877,20 +2111,17 @@ function renderHomepageBroadcast() {
 
   const stageEl = $("liveStage");
   if (stageEl && !stageEl.classList.contains("is-loaded")) {
-    const stageCaption =
-      (status === "live" ? "Прямой эфир" : status === "scheduled" ? "Анонс ВКС" : "Запись") +
-      (platform ? " · " + platform : "");
-    const triggerHtml = embed
-      ? '<button type="button" class="p-live-play-btn" id="liveStagePlayBtn"><span class="p-live-play-ic" aria-hidden="true">▶</span> ' +
-        escapeHtml(embed.isVks ? "Войти в конференцию" : "Загрузить плеер") +
-        "</button>"
-      : hasUrl
-        ? '<a class="p-live-play-btn" href="' +
-          escapeHtml(streamUrl) +
-          '" target="_blank" rel="noopener noreferrer"><span class="p-live-play-ic" aria-hidden="true">▶</span> ' +
-          escapeHtml(status === "live" ? "Подключиться" : status === "scheduled" ? "Открыть ссылку" : "Открыть запись") +
-          '<span class="sr-only"> (откроется в новой вкладке)</span></a>'
-        : '<button type="button" class="p-live-play-btn" data-go="live">Подробнее</button>';
+    const stageCaption = "Прямой эфир" + (platform ? " · " + platform : "");
+    const triggerHtml =
+      isStudio || embed
+        ? '<button type="button" class="p-live-play-btn" id="liveStagePlayBtn"><span class="p-live-play-ic" aria-hidden="true">▶</span> ' +
+          escapeHtml(isStudio ? "Подключиться к эфиру" : embed.isVks ? "Войти в конференцию" : "Загрузить плеер") +
+          "</button>"
+        : hasUrl
+          ? '<a class="p-live-play-btn" href="' +
+            escapeHtml(streamUrl) +
+            '" target="_blank" rel="noopener noreferrer"><span class="p-live-play-ic" aria-hidden="true">▶</span> Подключиться<span class="sr-only"> (откроется в новой вкладке)</span></a>'
+          : '<button type="button" class="p-live-play-btn" data-go="live">Подробнее</button>';
     stageEl.innerHTML =
       '<div class="p-live-poster">' +
       '<img class="p-live-avatar" src="assets/rodin.jpg" alt="" width="58" height="58">' +
@@ -1901,7 +2132,13 @@ function renderHomepageBroadcast() {
       "</div>";
   }
 
-  const onPlay = () => mountBroadcastIframe($("liveStage"), embed, cfg.title);
+  const onPlay = () => {
+    if (isStudio) {
+      connectStudioViewer($("liveStage"), cfg.title, hasUrl ? streamUrl : "");
+    } else if (embed) {
+      mountBroadcastIframe($("liveStage"), embed, cfg.title);
+    }
+  };
   if ($("livePlayBtn")) $("livePlayBtn").onclick = onPlay;
   if ($("liveStagePlayBtn")) $("liveStagePlayBtn").onclick = onPlay;
 }
@@ -4989,23 +5226,39 @@ function go(k, photoIndex) {
       return downloadPendingMedia("audio");
     case "live": {
       const cfg = broadcastConfig;
-      const status = cfg && cfg.status && cfg.status !== "hidden" ? cfg.status : "archive";
+      const isStudio = Boolean(cfg && cfg.studioLive);
+      const status = isStudio
+        ? "live"
+        : cfg && cfg.status && cfg.status !== "hidden"
+          ? cfg.status
+          : "archive";
       const streamUrl = safeLink(cfg.streamUrl);
       const hasUrl = streamUrl && streamUrl !== "#" && streamUrl.startsWith("https://");
-      const embed = hasUrl ? resolveBroadcastEmbed(streamUrl) : null;
-      const platform = cfg.platformLabel || (embed ? embed.platform : "");
+      const embed = !isStudio && hasUrl ? resolveBroadcastEmbed(streamUrl) : null;
+      const platform = isStudio ? "Студия портала" : cfg.platformLabel || (embed ? embed.platform : "");
       const archiveUrl = "https://ok.ru/nesterovonline/topic/158157030489559";
-      const isArchiveActive = streamUrl === archiveUrl;
+      const isArchiveActive = !isStudio && streamUrl === archiveUrl;
 
-      const stageHtml = embed
-        ? '<div class="live-dialog-stage" id="dialogLiveStage">' +
-          '<span class="p-live-stage-label">' +
-          escapeHtml((platform || "Плеер") + " · загружается по нажатию") +
-          "</span>" +
-          '<button type="button" class="p-live-play-btn" id="dialogLivePlayBtn"><span class="p-live-play-ic" aria-hidden="true">▶</span> ' +
-          escapeHtml(embed.isVks ? "Войти в конференцию" : "Включить плеер") +
-          "</button></div>"
-        : "";
+      const stageHtml =
+        isStudio || embed
+          ? '<div class="live-dialog-stage" id="dialogLiveStage">' +
+            '<span class="p-live-stage-label">' +
+            escapeHtml(
+              isStudio
+                ? "Прямая трансляция из студии · WebRTC"
+                : (platform || "Плеер") + " · загружается по нажатию",
+            ) +
+            "</span>" +
+            '<button type="button" class="p-live-play-btn" id="dialogLivePlayBtn"><span class="p-live-play-ic" aria-hidden="true">▶</span> ' +
+            escapeHtml(
+              isStudio
+                ? "Подключиться к эфиру"
+                : embed.isVks
+                  ? "Войти в конференцию"
+                  : "Включить плеер",
+            ) +
+            "</button></div>"
+          : "";
 
       const selectedPlace = currentPlaceName();
       const locOpts = allSettlementNames()
@@ -5075,9 +5328,14 @@ function go(k, photoIndex) {
           cards([report, people]),
       );
 
-      if (embed && $("dialogLivePlayBtn")) {
-        $("dialogLivePlayBtn").onclick = () =>
-          mountBroadcastIframe($("dialogLiveStage"), embed, cfg.title);
+      if ((isStudio || embed) && $("dialogLivePlayBtn")) {
+        $("dialogLivePlayBtn").onclick = () => {
+          if (isStudio) {
+            connectStudioViewer($("dialogLiveStage"), cfg.title, hasUrl ? streamUrl : "");
+          } else {
+            mountBroadcastIframe($("dialogLiveStage"), embed, cfg.title);
+          }
+        };
       }
       if ($("bqSubmitBtn")) {
         $("bqSubmitBtn").onclick = async () => {
@@ -5582,23 +5840,54 @@ function renderReportPoint() {
 
 function locateReport() {
   const btn = $("locateReport");
-  const onError = () => {
+  const showErr = (msg) => {
     if (!btn.isConnected) return;
     btn.disabled = false;
     $("pointRemove").disabled = false;
     renderReportPoint();
-    $("pointStatus").textContent += " Не удалось определить место. Проверьте разрешение браузера или укажите адрес в тексте.";
+    $("pointStatus").textContent =
+      ($("pointStatus").textContent ? $("pointStatus").textContent + " " : "") + msg;
   };
-  if (!navigator.geolocation) return onError();
+  if (!navigator.geolocation) {
+    return showErr(
+      location.protocol !== "https:" && location.hostname !== "localhost" && location.hostname !== "127.0.0.1"
+        ? "Геолокация работает только по защищённому соединению HTTPS."
+        : "Браузер не поддерживает геолокацию. Укажите адрес в тексте.",
+    );
+  }
   btn.disabled = $("pointRemove").disabled = true;
   $("pointStatus").textContent = "Определяем местоположение…";
-  navigator.geolocation.getCurrentPosition(({ coords }) => {
+  const onSuccess = ({ coords }) => {
     if (!btn.isConnected) return;
-    reportPoint = { lat: +coords.latitude.toFixed(6), lon: +coords.longitude.toFixed(6),
-      accuracy: Math.ceil(coords.accuracy) };
+    reportPoint = {
+      lat: +coords.latitude.toFixed(6),
+      lon: +coords.longitude.toFixed(6),
+      accuracy: Math.ceil(coords.accuracy),
+    };
     btn.disabled = $("pointRemove").disabled = false;
     renderReportPoint();
-  }, onError, { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 });
+  };
+  const onFinalError = (err) => {
+    if (err && err.code === 1) {
+      return showErr("Доступ к геолокации запрещён. Разрешите его в настройках сайта или укажите адрес в тексте.");
+    }
+    showErr("Не удалось определить место. Проверьте разрешение браузера или укажите адрес в тексте.");
+  };
+  navigator.geolocation.getCurrentPosition(
+    onSuccess,
+    (err) => {
+      if (err && (err.code === 2 || err.code === 3)) {
+        navigator.geolocation.getCurrentPosition(onSuccess, onFinalError, {
+          enableHighAccuracy: false,
+          timeout: 10000,
+          maximumAge: 60000,
+        });
+        return;
+      }
+      onFinalError(err);
+    },
+    { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 },
+  );
 }
 
 function pendingMediaSignature() {
@@ -5979,19 +6268,38 @@ function hydrateHotlinesFromDepartments() {
 
 async function hydrateFromApi() {
   if (location.protocol !== "http:" && location.protocol !== "https:") return;
+  let health = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const hRes = await fetch("/api/health", { cache: "no-store" });
+      if (hRes.ok && (hRes.headers.get("content-type") || "").includes("application/json")) {
+        const parsed = await hRes.json().catch(() => null);
+        if (parsed && parsed.ok) {
+          health = parsed;
+          break;
+        }
+      }
+    } catch {}
+    if (attempt === 0) await new Promise((r) => setTimeout(r, 1500));
+  }
+  if (!health) return;
+  apiReady = true;
+  sttReady = Boolean(health.stt && health.stt.available);
+  sttEngine =
+    health.stt && typeof health.stt.engine === "string"
+      ? health.stt.engine
+      : "";
+  // Если житель успел открыть форму обращения или окно эфира до ответа /api/health — обновим их без потери текста
+  if (d && d.open && $("draft") && !$("locateReport")) {
+    draft = $("draft").value;
+    report();
+  } else if (d && d.open && $("title") && $("title").textContent.includes("Эфиры") && !$("bqSubmitBtn")) {
+    go("live");
+  }
+  if (!broadcastPollTimer) {
+    broadcastPollTimer = window.setInterval(pollBroadcastStatus, 10000);
+  }
   try {
-    const hRes = await fetch("/api/health", { cache: "no-store" });
-    if (!hRes.ok) return;
-    const hCt = hRes.headers.get("content-type") || "";
-    if (!hCt.includes("application/json")) return;
-    const health = await hRes.json().catch(() => ({}));
-    if (!health || !health.ok) return;
-    apiReady = true;
-    sttReady = Boolean(health.stt && health.stt.available);
-    sttEngine =
-      health.stt && typeof health.stt.engine === "string"
-        ? health.stt.engine
-        : "";
     const cRes = await fetch("/api/catalog", { cache: "no-store" });
     if (!cRes.ok) return;
     const cat = await cRes.json().catch(() => ({}));
@@ -6094,7 +6402,7 @@ async function hydrateFromApi() {
       renderHomepageBroadcast();
     }
   } catch {
-    apiReady = false;
+    // Не сбрасываем apiReady: /api/health уже подтвердил доступность сервера
   }
 }
 

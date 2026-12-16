@@ -1859,6 +1859,83 @@ html.dark textarea::placeholder {
   margin: 4px 0 0;
 }
 
+.adm-studio-card {
+  margin-bottom: 18px;
+}
+
+.adm-studio-grid {
+  display: grid;
+  grid-template-columns: minmax(260px, 0.95fr) minmax(0, 1.25fr);
+  gap: 20px;
+  align-items: center;
+}
+
+.adm-studio-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #10262b;
+  border: 1px solid var(--line);
+}
+
+.adm-studio-video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.adm-studio-video.is-mirror {
+  transform: scaleX(-1);
+}
+
+.adm-studio-placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+
+.adm-studio-placeholder[hidden] {
+  display: none;
+}
+
+.adm-studio-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.adm-studio-head h3 {
+  margin: 0;
+}
+
+.adm-studio-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.adm-badge-studio-live {
+  background: #b42318;
+  color: #ffffff;
+  border-color: #b42318;
+}
+
+@media (max-width: 860px) {
+  .adm-studio-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .adm-guide-thumb {
   display: block;
   width: 100%;

@@ -201,6 +201,21 @@
   let pollInFlight = false;
   let ticketReqSeq = 0;
 
+  const studio = {
+    active: false,
+    sessionId: "",
+    maxViewers: 15,
+    iceServers: [],
+    stream: null,
+    screenTrack: null,
+    micMuted: false,
+    camMuted: false,
+    peers: new Map(),
+    pollTimer: null,
+    pollBusy: false,
+    viewerCount: 0,
+  };
+
   class AuthError extends Error {
     constructor(message) {
       super(message);
@@ -2689,6 +2704,365 @@
     }
   }
 
+  /* ---------- Студия прямого эфира (WebRTC 1-to-N из /admin) ---------- */
+
+  function waitIceComplete(pc, timeoutMs = 2500) {
+    if (pc.iceGatheringState === "complete") return Promise.resolve();
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        pc.removeEventListener("icegatheringstatechange", onChange);
+        resolve();
+      };
+      const onChange = () => {
+        if (pc.iceGatheringState === "complete") finish();
+      };
+      pc.addEventListener("icegatheringstatechange", onChange);
+      window.setTimeout(finish, timeoutMs);
+    });
+  }
+
+  function updateStudioUi() {
+    const badge = $("studioBadge");
+    const startBtn = $("studioStartBtn");
+    const stopBtn = $("studioStopBtn");
+    const tools = $("studioLiveTools");
+    const placeholder = $("studioPlaceholder");
+    const meta = $("studioMeta");
+    const muteBtn = $("studioMuteBtn");
+    const camBtn = $("studioCamBtn");
+    const screenBtn = $("studioScreenBtn");
+    const video = $("studioPreview");
+    if (!badge) return;
+
+    if (studio.active) {
+      badge.className = "adm-badge adm-badge-studio-live";
+      badge.textContent = "В ЭФИРЕ · зрителей: " + studio.viewerCount;
+      if (startBtn) startBtn.hidden = true;
+      if (stopBtn) stopBtn.hidden = false;
+      if (tools) tools.hidden = false;
+      if (placeholder) placeholder.hidden = true;
+      if (meta) {
+        meta.textContent =
+          "Трансляция открыта на главной странице. Подключено зрителей: " +
+          studio.viewerCount +
+          " из " +
+          studio.maxViewers +
+          ".";
+      }
+      if (muteBtn) {
+        muteBtn.textContent = studio.micMuted ? "Вкл. микрофон" : "Выкл. микрофон";
+        muteBtn.setAttribute("aria-pressed", String(studio.micMuted));
+      }
+      if (camBtn) {
+        camBtn.textContent = studio.camMuted ? "Вкл. камеру" : "Выкл. камеру";
+        camBtn.setAttribute("aria-pressed", String(studio.camMuted));
+      }
+      if (screenBtn) {
+        screenBtn.textContent = studio.screenTrack ? "Вернуть камеру" : "Показать экран";
+        screenBtn.setAttribute("aria-pressed", String(Boolean(studio.screenTrack)));
+      }
+      if (video) {
+        video.classList.toggle("is-mirror", !studio.screenTrack);
+      }
+    } else {
+      badge.className = "adm-badge adm-badge-hidden";
+      badge.textContent = "Не в эфире";
+      if (startBtn) {
+        startBtn.hidden = false;
+        startBtn.disabled = false;
+      }
+      if (stopBtn) stopBtn.hidden = true;
+      if (tools) tools.hidden = true;
+      if (placeholder) placeholder.hidden = false;
+      if (meta) {
+        meta.textContent =
+          "При нажатии «Начать эфир с камеры» блок сразу появится на главной. После завершения или закрытия вкладки он скроется.";
+      }
+    }
+  }
+
+  function closeStudioPeer(viewerId) {
+    const entry = studio.peers.get(viewerId);
+    if (!entry) return;
+    studio.peers.delete(viewerId);
+    try {
+      entry.pc.close();
+    } catch {}
+  }
+
+  async function createStudioOfferForViewer(viewerId) {
+    if (!studio.active || !studio.stream || studio.peers.has(viewerId)) return;
+    if (typeof RTCPeerConnection === "undefined") return;
+    const pc = new RTCPeerConnection({ iceServers: studio.iceServers });
+    const entry = { pc, senders: [], answerSet: false };
+    studio.peers.set(viewerId, entry);
+    studio.stream.getTracks().forEach((track) => {
+      const activeTrack =
+        track.kind === "video" && studio.screenTrack ? studio.screenTrack : track;
+      entry.senders.push(pc.addTrack(activeTrack, studio.stream));
+    });
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === "failed" || pc.connectionState === "closed") {
+        closeStudioPeer(viewerId);
+      }
+    };
+    try {
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      await waitIceComplete(pc, 2500);
+      if (!studio.active || !studio.peers.has(viewerId)) return;
+      await apiRequest("/api/admin/broadcast/studio/offer", {
+        method: "POST",
+        body: {
+          sessionId: studio.sessionId,
+          viewerId,
+          offer: {
+            type: pc.localDescription.type,
+            sdp: pc.localDescription.sdp,
+          },
+        },
+      });
+    } catch {
+      closeStudioPeer(viewerId);
+    }
+  }
+
+  async function pollStudioSignaling() {
+    if (!studio.active || studio.pollBusy || !state.authenticated) return;
+    studio.pollBusy = true;
+    try {
+      const res = await apiRequest("/api/admin/broadcast/studio/poll", {
+        method: "POST",
+        body: { sessionId: studio.sessionId },
+      });
+      if (!studio.active) return;
+      if (!res || !res.active) {
+        await stopStudioBroadcast({ notifyServer: false, reason: "Сессия эфира завершена сервером." });
+        return;
+      }
+      const activeIds = new Set(Array.isArray(res.viewerIds) ? res.viewerIds : []);
+      Array.from(studio.peers.keys()).forEach((vid) => {
+        if (!activeIds.has(vid)) closeStudioPeer(vid);
+      });
+      studio.viewerCount = Number(res.viewerCount || 0);
+      updateStudioUi();
+      const pending = Array.isArray(res.pendingViewers) ? res.pendingViewers : [];
+      pending.forEach((vid) => {
+        createStudioOfferForViewer(vid);
+      });
+      const answers = res.answers && typeof res.answers === "object" ? res.answers : {};
+      for (const [vid, ans] of Object.entries(answers)) {
+        const entry = studio.peers.get(vid);
+        if (!entry || entry.answerSet || !ans || !ans.sdp) continue;
+        entry.answerSet = true;
+        try {
+          await entry.pc.setRemoteDescription(new RTCSessionDescription(ans));
+        } catch {
+          closeStudioPeer(vid);
+        }
+      }
+    } catch (err) {
+      if (err instanceof AuthError) {
+        await stopStudioBroadcast({ notifyServer: false });
+      }
+    } finally {
+      studio.pollBusy = false;
+    }
+  }
+
+  async function startStudioBroadcast() {
+    const statusEl = $("studioStatus");
+    const startBtn = $("studioStartBtn");
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setStatusMessage(
+        statusEl,
+        "Браузер не поддерживает доступ к камере (нужен HTTPS или localhost).",
+        true,
+      );
+      return;
+    }
+    if (typeof RTCPeerConnection === "undefined") {
+      setStatusMessage(statusEl, "Браузер не поддерживает WebRTC.", true);
+      return;
+    }
+    if (startBtn) startBtn.disabled = true;
+    setStatusMessage(statusEl, "Запрос доступа к камере и микрофону…");
+
+    let stream = null;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: "user" },
+        audio: true,
+      });
+    } catch {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      } catch (err2) {
+        if (startBtn) startBtn.disabled = false;
+        setStatusMessage(
+          statusEl,
+          "Не удалось включить камеру. Проверьте разрешение в браузере (" +
+            (err2 && err2.name ? err2.name : "ошибка доступа") +
+            ").",
+          true,
+        );
+        return;
+      }
+    }
+
+    try {
+      // Сохраним актуальный заголовок и описание из формы (не меняя внешнюю ссылку и статус архива)
+      const titleVal = ($("bcTitle") && $("bcTitle").value.trim()) || "";
+      if (titleVal.length >= 3) {
+        await apiRequest("/api/admin/broadcast", {
+          method: "PATCH",
+          body: {
+            title: titleVal,
+            speaker: ($("bcSpeaker") && $("bcSpeaker").value.trim()) || "",
+            scheduledAt: ($("bcScheduledAt") && $("bcScheduledAt").value.trim()) || "",
+            summary: ($("bcSummary") && $("bcSummary").value.trim()) || "",
+            questionsOpen: $("bcQuestionsOpen") ? $("bcQuestionsOpen").checked : true,
+          },
+        }).catch(() => {});
+      }
+
+      const started = await apiRequest("/api/admin/broadcast/studio/start", {
+        method: "POST",
+        body: {},
+      });
+      studio.active = true;
+      studio.sessionId = started.sessionId || "";
+      studio.maxViewers = Number(started.maxViewers || 15);
+      studio.iceServers = Array.isArray(started.iceServers) ? started.iceServers : [];
+      studio.stream = stream;
+      studio.screenTrack = null;
+      studio.micMuted = false;
+      studio.camMuted = false;
+      studio.viewerCount = 0;
+
+      const video = $("studioPreview");
+      if (video) {
+        video.srcObject = stream;
+        video.play().catch(() => {});
+      }
+      updateStudioUi();
+      const hasAudio = stream.getAudioTracks().length > 0;
+      setStatusMessage(
+        statusEl,
+        hasAudio
+          ? "Эфир запущен! Блок трансляции появился на главной странице."
+          : "Эфир запущен (без микрофона). Блок трансляции появился на главной.",
+      );
+      window.clearInterval(studio.pollTimer);
+      studio.pollTimer = window.setInterval(pollStudioSignaling, 1200);
+      pollStudioSignaling();
+    } catch (err) {
+      stream.getTracks().forEach((t) => {
+        try { t.stop(); } catch {}
+      });
+      if (startBtn) startBtn.disabled = false;
+      if (!(err instanceof AuthError)) {
+        setStatusMessage(statusEl, err.message || "Не удалось запустить эфир.", true);
+      }
+    }
+  }
+
+  async function stopStudioBroadcast({ notifyServer = true, keepalive = false, reason = "" } = {}) {
+    const wasActive = studio.active;
+    studio.active = false;
+    studio.sessionId = "";
+    studio.viewerCount = 0;
+    window.clearInterval(studio.pollTimer);
+    studio.pollTimer = null;
+    Array.from(studio.peers.keys()).forEach(closeStudioPeer);
+    if (studio.screenTrack) {
+      try { studio.screenTrack.stop(); } catch {}
+      studio.screenTrack = null;
+    }
+    if (studio.stream) {
+      studio.stream.getTracks().forEach((t) => {
+        try { t.stop(); } catch {}
+      });
+      studio.stream = null;
+    }
+    const video = $("studioPreview");
+    if (video) video.srcObject = null;
+    updateStudioUi();
+    if (wasActive && notifyServer) {
+      try {
+        if (keepalive && state.token) {
+          fetch("/api/admin/broadcast/studio/stop", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Admin-Token": state.token,
+            },
+            body: "{}",
+            keepalive: true,
+            credentials: "same-origin",
+          }).catch(() => {});
+        } else {
+          await apiRequest("/api/admin/broadcast/studio/stop", {
+            method: "POST",
+            body: {},
+            handleAuth: false,
+          });
+        }
+      } catch {}
+    }
+    if (wasActive && $("studioStatus") && !keepalive) {
+      setStatusMessage(
+        $("studioStatus"),
+        reason || "Эфир завершён. Блок на главной странице скрыт.",
+      );
+    }
+  }
+
+  async function toggleStudioScreen() {
+    if (!studio.active || !studio.stream) return;
+    const statusEl = $("studioStatus");
+    if (studio.screenTrack) {
+      const camTrack = studio.stream.getVideoTracks()[0];
+      try { studio.screenTrack.stop(); } catch {}
+      studio.screenTrack = null;
+      if (camTrack) {
+        studio.peers.forEach((entry) => {
+          const vs = entry.senders.find((s) => s.track && s.track.kind === "video");
+          if (vs) vs.replaceTrack(camTrack).catch(() => {});
+        });
+        const video = $("studioPreview");
+        if (video) video.srcObject = studio.stream;
+      }
+      updateStudioUi();
+      return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+      setStatusMessage(statusEl, "Показ экрана не поддерживается в этом браузере.", true);
+      return;
+    }
+    try {
+      const disp = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      const sTrack = disp.getVideoTracks()[0];
+      if (!sTrack) return;
+      studio.screenTrack = sTrack;
+      sTrack.onended = () => {
+        if (studio.screenTrack === sTrack) toggleStudioScreen();
+      };
+      studio.peers.forEach((entry) => {
+        const vs = entry.senders.find((s) => s.track && s.track.kind === "video");
+        if (vs) vs.replaceTrack(sTrack).catch(() => {});
+      });
+      const video = $("studioPreview");
+      if (video) video.srcObject = new MediaStream([sTrack]);
+      updateStudioUi();
+    } catch {
+      // Пользователь отменил выбор экрана
+    }
+  }
+
   /* ---------- Отрисовка CMS («Эфиры и ВКС») ---------- */
 
   function describeStreamUrl(raw) {
@@ -2724,7 +3098,11 @@
   function renderBroadcast() {
     const cfg = state.broadcast;
     if (cfg && $("bcStatus")) {
-      $("bcStatus").value = cfg.status || "archive";
+      const storedStatus =
+        cfg.studioLive && cfg.status === "live" && !(cfg.streamUrl || "").trim()
+          ? "archive"
+          : cfg.status || "archive";
+      $("bcStatus").value = storedStatus;
       $("bcTitle").value = cfg.title || "";
       $("bcSpeaker").value = cfg.speaker || "";
       $("bcScheduledAt").value = cfg.scheduledAt || "";
@@ -3316,6 +3694,7 @@
       } catch {}
       btn.disabled = false;
       window.clearTimeout(searchTimer);
+      await stopStudioBroadcast({ notifyServer: true });
       state.tickets = [];
       state.allTickets = [];
       state.publications = [];
@@ -3733,6 +4112,40 @@
     }
 
     // CMS: Прямые эфиры и видеоконференции
+    if ($("studioStartBtn")) {
+      $("studioStartBtn").addEventListener("click", startStudioBroadcast);
+    }
+    if ($("studioStopBtn")) {
+      $("studioStopBtn").addEventListener("click", () =>
+        stopStudioBroadcast({ notifyServer: true }),
+      );
+    }
+    if ($("studioMuteBtn")) {
+      $("studioMuteBtn").addEventListener("click", () => {
+        if (!studio.stream) return;
+        studio.micMuted = !studio.micMuted;
+        studio.stream.getAudioTracks().forEach((t) => {
+          t.enabled = !studio.micMuted;
+        });
+        updateStudioUi();
+      });
+    }
+    if ($("studioCamBtn")) {
+      $("studioCamBtn").addEventListener("click", () => {
+        if (!studio.stream) return;
+        studio.camMuted = !studio.camMuted;
+        studio.stream.getVideoTracks().forEach((t) => {
+          t.enabled = !studio.camMuted;
+        });
+        updateStudioUi();
+      });
+    }
+    if ($("studioScreenBtn")) {
+      $("studioScreenBtn").addEventListener("click", toggleStudioScreen);
+    }
+    window.addEventListener("pagehide", () => {
+      if (studio.active) stopStudioBroadcast({ notifyServer: true, keepalive: true });
+    });
     if ($("bcStreamUrl")) {
       $("bcStreamUrl").addEventListener("input", (e) => {
         if ($("bcUrlHint")) $("bcUrlHint").textContent = describeStreamUrl(e.target.value);

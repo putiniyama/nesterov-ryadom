@@ -992,8 +992,9 @@
               <div>
                 <h2>Прямые эфиры и видеоконференции</h2>
                 <p class="adm-sec-sub">
-                  Управление блоком трансляции на главной странице и входящими
-                  вопросами жителей к эфиру.
+                  Блок трансляции появляется на главной странице только пока
+                  идёт эфир. Запустите эфир прямо из студии ниже или укажите
+                  внешнюю ссылку.
                 </p>
               </div>
               <div class="adm-btn-row">
@@ -1006,6 +1007,94 @@
                 </button>
               </div>
             </div>
+
+            <section
+              class="adm-card adm-studio-card"
+              id="studioCard"
+              aria-labelledby="studioTitle"
+            >
+              <div class="adm-studio-grid">
+                <div class="adm-studio-stage">
+                  <video
+                    id="studioPreview"
+                    class="adm-studio-video is-mirror"
+                    muted
+                    playsinline
+                    autoplay
+                  ></video>
+                  <div class="adm-studio-placeholder" id="studioPlaceholder">
+                    <span>Камера выключена</span>
+                  </div>
+                </div>
+                <div class="adm-studio-controls">
+                  <div class="adm-studio-head">
+                    <h3 id="studioTitle">Студия прямого эфира</h3>
+                    <span class="adm-badge adm-badge-hidden" id="studioBadge"
+                      >Не в эфире</span
+                    >
+                  </div>
+                  <p class="adm-field-hint" id="studioMeta">
+                    При нажатии «Начать эфир с камеры» блок сразу появится на
+                    главной. После завершения или закрытия вкладки он скроется.
+                  </p>
+                  <div class="adm-btn-row">
+                    <button
+                      type="button"
+                      class="adm-btn-primary"
+                      id="studioStartBtn"
+                    >
+                      Начать эфир с камеры
+                    </button>
+                    <button
+                      type="button"
+                      class="adm-btn-danger"
+                      id="studioStopBtn"
+                      hidden
+                    >
+                      Завершить эфир
+                    </button>
+                  </div>
+                  <div class="adm-btn-row" id="studioLiveTools" hidden>
+                    <button
+                      type="button"
+                      class="adm-btn-secondary"
+                      id="studioMuteBtn"
+                      aria-pressed="false"
+                    >
+                      Выкл. микрофон
+                    </button>
+                    <button
+                      type="button"
+                      class="adm-btn-secondary"
+                      id="studioCamBtn"
+                      aria-pressed="false"
+                    >
+                      Выкл. камеру
+                    </button>
+                    <button
+                      type="button"
+                      class="adm-btn-secondary"
+                      id="studioScreenBtn"
+                      aria-pressed="false"
+                    >
+                      Показать экран
+                    </button>
+                  </div>
+                  <p class="adm-field-hint">
+                    Прямое WebRTC-подключение (до 15 зрителей, без хранения
+                    видео на сервере). Для большей аудитории или мобильных сетей
+                    без TURN используйте внешнюю ссылку ниже (VK Видео, Rutube,
+                    Телемост).
+                  </p>
+                  <p
+                    id="studioStatus"
+                    class="adm-status"
+                    role="status"
+                    aria-live="polite"
+                  ></p>
+                </div>
+              </div>
+            </section>
 
             <div class="adm-cms-grid">
               <div class="adm-cms-list-col">
@@ -1031,10 +1120,10 @@
                   <div class="adm-field">
                     <label for="bcStatus">Статус на главной</label>
                     <select id="bcStatus" name="status">
-                      <option value="live">В эфире (LIVE)</option>
-                      <option value="scheduled">Запланирован</option>
-                      <option value="archive">Архив (запись эфира)</option>
-                      <option value="hidden">Скрыть блок с главной</option>
+                      <option value="archive">Архив (на главной скрыт)</option>
+                      <option value="scheduled">Запланирован (только в «Эфирах»)</option>
+                      <option value="live">В эфире по внешней ссылке (на главной)</option>
+                      <option value="hidden">Скрыть везде</option>
                     </select>
                   </div>
 
