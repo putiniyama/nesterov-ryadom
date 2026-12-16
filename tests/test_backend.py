@@ -1677,5 +1677,111 @@ class TestBroadcastAndQuestions(BackendTestBase):
         self.assertEqual(status, 200)
 
 
+class TestTicketArchiveAndMigration(BackendTestBase):
+    def test_archive_status_filter_and_legacy_migration(self) -> None:
+        # 1) Create a legacy SQLite DB with old CHECK(status) + attachment + history + linked_to_id
+        with tempfile.TemporaryDirectory() as td:
+            legacy_path = Path(td) / "legacy.db"
+            Database(legacy_path)
+            raw = sqlite3.connect(str(legacy_path), isolation_level=None)
+            try:
+                raw.execute("PRAGMA foreign_keys = OFF")
+                raw.execute("PRAGMA legacy_alter_table = ON")
+                raw.execute("BEGIN")
+                raw.execute("ALTER TABLE tickets RENAME TO tmp_t")
+                raw.execute(
+                    """
+                    CREATE TABLE tickets (
+                        id TEXT PRIMARY KEY,
+                        track_token TEXT NOT NULL,
+                        idempotency_key TEXT UNIQUE,
+                        text TEXT NOT NULL,
+                        locality TEXT NOT NULL DEFAULT 'Весь округ',
+                        status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'in_progress', 'linked', 'resolved')),
+                        topic TEXT NOT NULL,
+                        department_id INTEGER REFERENCES departments(id) ON DELETE SET NULL,
+                        routing_reason TEXT NOT NULL DEFAULT '',
+                        linked_to_id TEXT REFERENCES tickets(id) ON DELETE SET NULL,
+                        staff_note TEXT NOT NULL DEFAULT '',
+                        public_reply TEXT NOT NULL DEFAULT '',
+                        auth_stub TEXT NOT NULL DEFAULT '',
+                        latitude REAL,
+                        longitude REAL,
+                        is_demo INTEGER NOT NULL DEFAULT 1,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    )
+                    """
+                )
+                raw.execute("INSERT INTO tickets SELECT * FROM tmp_t")
+                raw.execute("DROP TABLE tmp_t")
+                raw.execute("UPDATE tickets SET linked_to_id = 'УЧ-2026-0001' WHERE id = 'УЧ-2026-0002'")
+                raw.execute(
+                    """
+                    INSERT INTO ticket_attachments (
+                        ticket_id, kind, filename, mime_type, size_bytes,
+                        original_size_bytes, exif_stripped, data_b64, created_at
+                    )
+                    VALUES ('УЧ-2026-0001', 'photo', 'x.jpg', 'image/jpeg', 4, 4, 1, '/9j/2Q==', '2026-12-16T00:00:00Z')
+                    """
+                )
+                raw.execute("COMMIT")
+                raw.execute("PRAGMA legacy_alter_table = OFF")
+                raw.execute("PRAGMA foreign_keys = ON")
+            finally:
+                raw.close()
+
+            # Re-open via Database -> triggers safe rebuild migration
+            migrated = Database(legacy_path)
+            chk = sqlite3.connect(str(legacy_path))
+            try:
+                chk.execute("PRAGMA foreign_keys = ON")
+                self.assertEqual(chk.execute("PRAGMA foreign_key_check").fetchall(), [])
+                ddls = "\n".join(
+                    r[0] or "" for r in chk.execute("SELECT sql FROM sqlite_master WHERE type='table'").fetchall()
+                )
+                self.assertNotIn("old_tickets", ddls)
+                self.assertIn("'archived'", ddls)
+                self.assertEqual(chk.execute("SELECT COUNT(*) FROM tickets").fetchone()[0], 2)
+                self.assertEqual(chk.execute("SELECT COUNT(*) FROM ticket_attachments").fetchone()[0], 1)
+                self.assertEqual(
+                    chk.execute("SELECT linked_to_id FROM tickets WHERE id='УЧ-2026-0002'").fetchone()[0],
+                    "УЧ-2026-0001",
+                )
+                self.assertGreaterEqual(chk.execute("SELECT COUNT(*) FROM ticket_history").fetchone()[0], 2)
+            finally:
+                chk.close()
+            migrated.update_ticket("УЧ-2026-0002", {"status": "archived"}, actor="staff")
+
+        # 2) HTTP API: archive, status=active excludes archived, status=archived includes it, attachment blocked
+        _, _, rep = self.request_json("POST", "/api/reports", payload={"text": "Тестовая заявка для переноса в архив"})
+        tid, tok = rep["id"], rep["trackToken"]
+        _, _, login = self.request_json("POST", "/api/admin/login", payload={"password": self.admin_password})
+        auth = {"X-Admin-Token": login["token"]}
+
+        st, _, upd = self.request_json(
+            "PATCH", f"/api/admin/tickets/{quote(tid, safe='')}", payload={"status": "archived"}, headers=auth
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual(upd["ticket"]["status"], "archived")
+
+        _, _, active_list = self.request_json("GET", "/api/admin/tickets?status=active", headers=auth)
+        self.assertNotIn(tid, {t["id"] for t in active_list["tickets"]})
+        self.assertEqual(active_list["counts"]["archived"], 1)
+        self.assertEqual(active_list["counts"]["active"], active_list["counts"]["total"] - 1)
+
+        _, _, arch_list = self.request_json("GET", "/api/admin/tickets?status=archived", headers=auth)
+        self.assertEqual([t["id"] for t in arch_list["tickets"]], [tid])
+
+        # Uploading attachment to archived ticket is rejected
+        st, _, _ = self.request_raw(
+            "POST",
+            f"/api/reports/{quote(tid, safe='')}/attachments?token={quote(tok, safe='')}",
+            body=b"\xff\xd8\xff\xd9",
+            headers={"Content-Type": "image/jpeg", "X-Attachment-Kind": "photo", "X-Attachment-Filename": "a.jpg"},
+        )
+        self.assertEqual(st, 400)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

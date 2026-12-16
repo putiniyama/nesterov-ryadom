@@ -366,6 +366,15 @@
                 <span class="adm-counter-lbl">Решены</span>
                 <strong class="adm-counter-val" id="cntResolved">0</strong>
               </button>
+              <button
+                type="button"
+                class="adm-counter-card is-archived"
+                data-count-status="archived"
+                aria-pressed="false"
+              >
+                <span class="adm-counter-lbl">В архиве</span>
+                <strong class="adm-counter-val" id="cntArchived">0</strong>
+              </button>
             </div>
 
             <!-- Фильтры CRM -->
@@ -378,11 +387,13 @@
               <div class="adm-filter-field">
                 <label for="filterStatus">Статус</label>
                 <select id="filterStatus" name="status">
-                  <option value="">Все статусы</option>
+                  <option value="active" selected>Без архива</option>
+                  <option value="">Все (с архивом)</option>
                   <option value="new">Новая</option>
                   <option value="in_progress">В работе</option>
                   <option value="linked">Связана с дублем</option>
                   <option value="resolved">Решена</option>
+                  <option value="archived">В архиве</option>
                 </select>
               </div>
 
@@ -509,6 +520,7 @@
                           <option value="in_progress">В работе</option>
                           <option value="linked">Связана с дублем</option>
                           <option value="resolved">Решена</option>
+                          <option value="archived">В архиве</option>
                         </select>
                       </div>
 
@@ -570,6 +582,13 @@
                         id="saveTicketBtn"
                       >
                         Сохранить изменения
+                      </button>
+                      <button
+                        type="button"
+                        class="adm-btn-secondary"
+                        id="toggleArchiveTicketBtn"
+                      >
+                        В архив
                       </button>
                     </div>
                     <p

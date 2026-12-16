@@ -9,6 +9,7 @@
     in_progress: "В работе",
     linked: "Связана с дублем",
     resolved: "Решена",
+    archived: "В архиве",
   };
 
   const STANDARD_TOPICS = [
@@ -77,13 +78,13 @@
     activeTab: "tickets",
     tickets: [],
     allTickets: [],
-    counts: { new: 0, in_progress: 0, linked: 0, resolved: 0, total: 0 },
+    counts: { new: 0, in_progress: 0, linked: 0, resolved: 0, archived: 0, active: 0, total: 0 },
     selectedTicketId: null,
     selectedTicketSnapshot: null,
     ticketDirty: false,
     lastRenderedTicketSig: "",
     lastRenderedAttSig: "",
-    filters: { status: "", department_id: "", q: "", sort: "newest" },
+    filters: { status: "active", department_id: "", q: "", sort: "newest" },
     autoRefresh: true,
     initializedPoll: false,
     knownTicketIds: new Set(),
@@ -341,7 +342,8 @@
       code === "new" ||
       code === "in_progress" ||
       code === "linked" ||
-      code === "resolved"
+      code === "resolved" ||
+      code === "archived"
     ) {
       return "adm-badge-" + code;
     }
@@ -803,11 +805,14 @@
       in_progress: 0,
       linked: 0,
       resolved: 0,
+      archived: 0,
+      active: 0,
       total: list.length,
     };
     list.forEach((t) => {
       if (t.status in counts) counts[t.status] += 1;
     });
+    counts.active = list.length - counts.archived;
     return counts;
   }
 
@@ -929,7 +934,13 @@
       });
     }
     list.forEach((t) => state.knownTicketIds.add(t.idStr));
-    if (!state.initializedPoll && !hadFilters) {
+    if (
+      !state.initializedPoll &&
+      (!hadFilters ||
+        (state.filters.status === "active" &&
+          !state.filters.department_id &&
+          !state.filters.q))
+    ) {
       state.initializedPoll = true;
     }
 
@@ -950,12 +961,16 @@
     const rawCounts = data.counts && typeof data.counts === "object"
       ? data.counts
       : computeFallbackCounts(list);
+    const archivedCount = Number(rawCounts.archived ?? 0);
+    const totalCount = Number(rawCounts.total ?? list.length);
     state.counts = {
       new: Number(rawCounts.new ?? 0),
       in_progress: Number(rawCounts.in_progress ?? 0),
       linked: Number(rawCounts.linked ?? 0),
       resolved: Number(rawCounts.resolved ?? 0),
-      total: Number(rawCounts.total ?? list.length),
+      archived: archivedCount,
+      active: Number(rawCounts.active ?? Math.max(0, totalCount - archivedCount)),
+      total: totalCount,
     };
 
     const formEl = $("ticketEditForm");
@@ -1046,6 +1061,7 @@
     state.ticketDirty = false;
     state.lastRenderedTicketSig = "";
     state.lastRenderedAttSig = "";
+    if ($("filterStatus")) $("filterStatus").value = state.filters.status || "active";
     showScreen("workspace");
     updateAutoRefreshBtn();
     setGlobalStatus("");
@@ -1054,7 +1070,7 @@
     resetGuideForm(false);
 
     try {
-      await Promise.all([loadContent(), loadTickets()]);
+      await Promise.all([loadContent(), loadTickets(), loadAllTicketsForLinking()]);
     } catch (err) {
       if (err instanceof AuthError) return;
       setGlobalStatus(err.message || "Не удалось загрузить данные кабинета.", "error");
@@ -1115,7 +1131,8 @@
     $("cntInProgress").textContent = String(state.counts.in_progress);
     $("cntLinked").textContent = String(state.counts.linked);
     $("cntResolved").textContent = String(state.counts.resolved);
-    $("tabTicketsCount").textContent = String(state.counts.total);
+    if ($("cntArchived")) $("cntArchived").textContent = String(state.counts.archived);
+    $("tabTicketsCount").textContent = String(state.counts.active);
 
     document.querySelectorAll("[data-count-status]").forEach((btn) => {
       const targetStatus = btn.dataset.countStatus || "";
@@ -1663,6 +1680,13 @@
       statusSel.appendChild(opt);
     }
     statusSel.value = ticket.status;
+    const archBtn = $("toggleArchiveTicketBtn");
+    if (archBtn) {
+      archBtn.textContent =
+        ticket.status === "archived" ? "Вернуть из архива" : "В архив";
+      archBtn.dataset.nextStatus =
+        ticket.status === "archived" ? "new" : "archived";
+    }
 
     // Тема
     const topicSel = $("editTicketTopic");
@@ -1898,6 +1922,60 @@
       );
     } finally {
       submitBtn.disabled = false;
+    }
+  }
+
+  async function handleToggleArchiveTicket() {
+    const ticketId = state.selectedTicketId;
+    const btn = $("toggleArchiveTicketBtn");
+    if (!ticketId || !btn) return;
+    const nextStatus = btn.dataset.nextStatus === "new" ? "new" : "archived";
+    const statusEl = $("ticketSaveStatus");
+    btn.disabled = true;
+    setStatusMessage(
+      statusEl,
+      nextStatus === "archived" ? "Перенос в архив…" : "Возврат из архива…",
+    );
+    try {
+      const resp = await apiRequest(
+        "/api/admin/tickets/" + encodeURIComponent(ticketId),
+        { method: "PATCH", body: { status: nextStatus } },
+      );
+      const updatedRaw =
+        resp && resp.ticket && typeof resp.ticket === "object"
+          ? resp.ticket
+          : resp && resp.id !== undefined
+            ? resp
+            : null;
+      if (updatedRaw) {
+        const normalized = normalizeTicket(updatedRaw);
+        upsertAllTicket(normalized);
+        if (state.selectedTicketId === ticketId) {
+          state.selectedTicketSnapshot = normalized;
+          state.selectedTicketId = normalized.idStr;
+          state.ticketDirty = false;
+        }
+      }
+      const hasFilters = Boolean(
+        state.filters.status ||
+          state.filters.department_id ||
+          state.filters.q,
+      );
+      const refreshTasks = [loadTickets({ silent: true }), loadContent({ silent: true })];
+      if (hasFilters) refreshTasks.push(loadAllTicketsForLinking());
+      await Promise.all(refreshTasks);
+      if (hasFilters && !state.ticketDirty) renderTicketDetail();
+      setStatusMessage(
+        statusEl,
+        nextStatus === "archived"
+          ? "Заявка #" + ticketId + " перемещена в архив."
+          : "Заявка #" + ticketId + " возвращена из архива.",
+      );
+    } catch (err) {
+      if (err instanceof AuthError) return;
+      setStatusMessage(statusEl, err.message || "Не удалось обновить статус.", true);
+    } finally {
+      btn.disabled = false;
     }
   }
 
@@ -3254,6 +3332,7 @@
       state.ticketPage = 1;
       state.auditPage = 1;
       state.lastFilterSig = "";
+      state.filters = { status: "active", department_id: "", q: "", sort: "newest" };
       state.ticketDirty = false;
       state.lastRenderedTicketSig = "";
       state.lastRenderedAttSig = "";
@@ -3354,8 +3433,8 @@
 
     $("resetFiltersBtn").addEventListener("click", () => {
       window.clearTimeout(searchTimer);
-      state.filters = { status: "", department_id: "", q: "", sort: "newest" };
-      $("filterStatus").value = "";
+      state.filters = { status: "active", department_id: "", q: "", sort: "newest" };
+      $("filterStatus").value = "active";
       $("filterDept").value = "";
       $("filterSort").value = "newest";
       $("filterQuery").value = "";
@@ -3563,6 +3642,9 @@
       state.ticketDirty = true;
     });
     $("ticketEditForm").addEventListener("submit", handleSaveTicket);
+    if ($("toggleArchiveTicketBtn")) {
+      $("toggleArchiveTicketBtn").addEventListener("click", handleToggleArchiveTicket);
+    }
 
     // CMS: Новости и извещения
     $("newPubBtn").addEventListener("click", () => {

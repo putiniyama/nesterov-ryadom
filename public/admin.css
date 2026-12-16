@@ -702,7 +702,7 @@ select:not([multiple]):not([size]):disabled {
 /* CRM: счётчики статусов */
 .adm-counters {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 10px;
   margin-bottom: 16px;
 }
@@ -741,6 +741,10 @@ select:not([multiple]):not([size]):disabled {
 
 .adm-counter-card.is-resolved {
   border-left-color: var(--accent);
+}
+
+.adm-counter-card.is-archived {
+  border-left-color: #6f7478;
 }
 
 .adm-counter-card[aria-pressed="true"] {
@@ -927,6 +931,12 @@ select:not([multiple]):not([size]):disabled {
   background: #e9f4ee;
   color: #1b4a3a;
   border-color: #9ec5b5;
+}
+
+.adm-badge-archived {
+  background: #f0f1f2;
+  color: #43484c;
+  border-color: #c2c6ca;
 }
 
 .adm-badge-hidden {

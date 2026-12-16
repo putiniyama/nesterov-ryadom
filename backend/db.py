@@ -27,9 +27,9 @@ from .routing import predict
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DB_RELATIVE = Path("data") / "nesterov.db"
 
-VALID_TICKET_STATUSES = ("new", "in_progress", "linked", "resolved")
+VALID_TICKET_STATUSES = ("new", "in_progress", "linked", "resolved", "archived")
 OPEN_TICKET_STATUSES = ("new", "in_progress")
-STATUS_SORT_ORDER = {"new": 0, "in_progress": 1, "linked": 2, "resolved": 3}
+STATUS_SORT_ORDER = {"new": 0, "in_progress": 1, "linked": 2, "resolved": 3, "archived": 4}
 VALID_TICKET_SORTS = ("newest", "oldest", "status", "department", "locality", "attachments")
 
 VALID_AUTH_STUBS = ("", "gosuslugi_stub", "max_stub")
@@ -1037,6 +1037,27 @@ def route_report(text: str, *, use_model: bool = True) -> dict[str, Any]:
 # Слой работы с SQLite
 # ---------------------------------------------------------------------------
 
+TICKETS_SQL = """CREATE TABLE IF NOT EXISTS tickets (
+    id TEXT PRIMARY KEY,
+    track_token TEXT NOT NULL,
+    idempotency_key TEXT UNIQUE,
+    text TEXT NOT NULL,
+    locality TEXT NOT NULL DEFAULT 'Весь округ',
+    status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'in_progress', 'linked', 'resolved', 'archived')),
+    topic TEXT NOT NULL,
+    department_id INTEGER REFERENCES departments(id) ON DELETE SET NULL,
+    routing_reason TEXT NOT NULL DEFAULT '',
+    linked_to_id TEXT REFERENCES tickets(id) ON DELETE SET NULL,
+    staff_note TEXT NOT NULL DEFAULT '',
+    public_reply TEXT NOT NULL DEFAULT '',
+    auth_stub TEXT NOT NULL DEFAULT '',
+    latitude REAL,
+    longitude REAL,
+    is_demo INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+)"""
+
 ATTACHMENTS_SQL = """CREATE TABLE IF NOT EXISTS ticket_attachments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ticket_id TEXT NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
@@ -1130,24 +1151,7 @@ CREATE TABLE IF NOT EXISTS broadcast_questions (
     created_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS tickets (
-    id TEXT PRIMARY KEY,
-    track_token TEXT NOT NULL,
-    idempotency_key TEXT UNIQUE,
-    text TEXT NOT NULL,
-    locality TEXT NOT NULL DEFAULT 'Весь округ',
-    status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'in_progress', 'linked', 'resolved')),
-    topic TEXT NOT NULL,
-    department_id INTEGER REFERENCES departments(id) ON DELETE SET NULL,
-    routing_reason TEXT NOT NULL DEFAULT '',
-    linked_to_id TEXT REFERENCES tickets(id) ON DELETE SET NULL,
-    staff_note TEXT NOT NULL DEFAULT '',
-    public_reply TEXT NOT NULL DEFAULT '',
-    auth_stub TEXT NOT NULL DEFAULT '',
-    is_demo INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
+""" + TICKETS_SQL + """;
 
 """ + ATTACHMENTS_SQL + """;
 
@@ -1227,44 +1231,88 @@ class Database:
         finally:
             conn.close()
 
-    def init_db(self) -> None:
-        with self._lock, self.connect() as conn:
-            conn.executescript(SCHEMA_SQL)
+    def _migrate_tickets_check_if_needed(self) -> None:
+        """Безопасно расширяет CHECK(status) таблицы tickets на 'archived' без потери FK-связей и записей."""
+        if str(self.db_path) == ":memory:" or not self.db_path.exists():
+            return
+        conn = sqlite3.connect(str(self.db_path), timeout=10.0, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        try:
+            row = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='tickets'"
+            ).fetchone()
+            if row is None or "'archived'" in (row["sql"] or ""):
+                return
+            conn.execute("PRAGMA busy_timeout = 5000")
+            conn.execute("PRAGMA foreign_keys = OFF")
+            conn.execute("PRAGMA legacy_alter_table = ON")
             conn.execute("BEGIN IMMEDIATE")
-            # Мягкая миграция существующей БД без потери записей
-            cols = {row["name"] for row in conn.execute("PRAGMA table_info(tickets)").fetchall()}
-            if "auth_stub" not in cols:
-                conn.execute("ALTER TABLE tickets ADD COLUMN auth_stub TEXT NOT NULL DEFAULT ''")
-            for coord in ("latitude", "longitude"):
-                if coord not in cols:
-                    conn.execute(f"ALTER TABLE tickets ADD COLUMN {coord} REAL")
-            att_cols = {row["name"] for row in conn.execute("PRAGMA table_info(ticket_attachments)").fetchall()}
-            if "idempotency_key" not in att_cols:
-                conn.execute("ALTER TABLE ticket_attachments ADD COLUMN idempotency_key TEXT")
-            if "transcript" not in att_cols:
-                conn.execute("ALTER TABLE ticket_attachments ADD COLUMN transcript TEXT NOT NULL DEFAULT ''")
-            # SQLite требует пересоздания таблицы для расширения CHECK(kind).
-            schema = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='ticket_attachments'").fetchone()[0]
-            if "'video'" not in schema:
-                conn.execute("ALTER TABLE ticket_attachments RENAME TO old_attachments")
-                conn.execute(ATTACHMENTS_SQL)
-                names = ", ".join(r["name"] for r in conn.execute("PRAGMA table_info(ticket_attachments)"))
-                conn.execute(f"INSERT INTO ticket_attachments ({names}) SELECT {names} FROM old_attachments")
-                conn.execute("DROP TABLE old_attachments")
-                conn.execute("CREATE INDEX idx_ticket_attachments_ticket_id ON ticket_attachments(ticket_id, id)")
-            conn.execute(
-                """
-                CREATE UNIQUE INDEX IF NOT EXISTS idx_ticket_attachments_idem
-                ON ticket_attachments(ticket_id, idempotency_key)
-                WHERE idempotency_key IS NOT NULL
-                """
-            )
-            dept_count = conn.execute("SELECT COUNT(*) FROM departments").fetchone()[0]
-            if dept_count == 0:
-                self._seed_initial_data(conn)
-            self._ensure_import_16_publications(conn)
-            self._ensure_seed_guides(conn)
-            self._ensure_seed_broadcast(conn)
+            try:
+                conn.execute("ALTER TABLE tickets RENAME TO old_tickets")
+                conn.execute(TICKETS_SQL)
+                old_cols = {
+                    r["name"] for r in conn.execute("PRAGMA table_info(old_tickets)").fetchall()
+                }
+                new_cols = [
+                    r["name"] for r in conn.execute("PRAGMA table_info(tickets)").fetchall()
+                ]
+                common = ", ".join(c for c in new_cols if c in old_cols)
+                conn.execute(f"INSERT INTO tickets ({common}) SELECT {common} FROM old_tickets")
+                conn.execute("DROP TABLE old_tickets")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_tickets_status ON tickets(status)")
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+            finally:
+                conn.execute("PRAGMA legacy_alter_table = OFF")
+                conn.execute("PRAGMA foreign_keys = ON")
+            fk_issues = conn.execute("PRAGMA foreign_key_check").fetchall()
+            if fk_issues:
+                raise RuntimeError(f"Нарушение внешних ключей после миграции tickets: {fk_issues[:5]}")
+        finally:
+            conn.close()
+
+    def init_db(self) -> None:
+        with self._lock:
+            self._migrate_tickets_check_if_needed()
+            with self.connect() as conn:
+                conn.executescript(SCHEMA_SQL)
+                conn.execute("BEGIN IMMEDIATE")
+                # Мягкая миграция существующей БД без потери записей
+                cols = {row["name"] for row in conn.execute("PRAGMA table_info(tickets)").fetchall()}
+                if "auth_stub" not in cols:
+                    conn.execute("ALTER TABLE tickets ADD COLUMN auth_stub TEXT NOT NULL DEFAULT ''")
+                for coord in ("latitude", "longitude"):
+                    if coord not in cols:
+                        conn.execute(f"ALTER TABLE tickets ADD COLUMN {coord} REAL")
+                att_cols = {row["name"] for row in conn.execute("PRAGMA table_info(ticket_attachments)").fetchall()}
+                if "idempotency_key" not in att_cols:
+                    conn.execute("ALTER TABLE ticket_attachments ADD COLUMN idempotency_key TEXT")
+                if "transcript" not in att_cols:
+                    conn.execute("ALTER TABLE ticket_attachments ADD COLUMN transcript TEXT NOT NULL DEFAULT ''")
+                # SQLite требует пересоздания таблицы для расширения CHECK(kind).
+                schema = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='ticket_attachments'").fetchone()[0]
+                if "'video'" not in schema:
+                    conn.execute("ALTER TABLE ticket_attachments RENAME TO old_attachments")
+                    conn.execute(ATTACHMENTS_SQL)
+                    names = ", ".join(r["name"] for r in conn.execute("PRAGMA table_info(ticket_attachments)"))
+                    conn.execute(f"INSERT INTO ticket_attachments ({names}) SELECT {names} FROM old_attachments")
+                    conn.execute("DROP TABLE old_attachments")
+                    conn.execute("CREATE INDEX idx_ticket_attachments_ticket_id ON ticket_attachments(ticket_id, id)")
+                conn.execute(
+                    """
+                    CREATE UNIQUE INDEX IF NOT EXISTS idx_ticket_attachments_idem
+                    ON ticket_attachments(ticket_id, idempotency_key)
+                    WHERE idempotency_key IS NOT NULL
+                    """
+                )
+                dept_count = conn.execute("SELECT COUNT(*) FROM departments").fetchone()[0]
+                if dept_count == 0:
+                    self._seed_initial_data(conn)
+                self._ensure_import_16_publications(conn)
+                self._ensure_seed_guides(conn)
+                self._ensure_seed_broadcast(conn)
 
     def _ensure_seed_broadcast(self, conn: sqlite3.Connection) -> None:
         """Гарантирует наличие единственной записи настроек эфира/ВКС без перезаписи правок."""
@@ -2097,7 +2145,7 @@ class Database:
             expected = str(ticket["track_token"])
             if not provided or not hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8")):
                 raise PermissionError("Неверный код доступа к заявке.")
-            if ticket["status"] in ("resolved", "linked"):
+            if ticket["status"] in ("resolved", "linked", "archived"):
                 raise ValidationError("Нельзя добавлять вложения к закрытой или связанной заявке.")
             if idempotency_key is not None:
                 if not isinstance(idempotency_key, str):
@@ -2200,7 +2248,7 @@ class Database:
             expected = str(ticket["track_token"])
             if not provided or not hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8")):
                 raise PermissionError("Неверный код доступа к заявке.")
-            if ticket["status"] in ("resolved", "linked"):
+            if ticket["status"] in ("resolved", "linked", "archived"):
                 raise ValidationError("Нельзя добавлять вложения к закрытой или связанной заявке.")
             if clean_idem is not None:
                 existing = conn.execute(
@@ -2616,9 +2664,9 @@ class Database:
         q: str | None = None,
         sort: str | None = None,
     ) -> dict[str, Any]:
-        if status and status not in VALID_TICKET_STATUSES:
+        if status and status != "active" and status not in VALID_TICKET_STATUSES:
             raise ValidationError(
-                f"Недопустимый статус «{status}». Допустимые: {', '.join(VALID_TICKET_STATUSES)}."
+                f"Недопустимый статус «{status}». Допустимые: active, {', '.join(VALID_TICKET_STATUSES)}."
             )
         clean_sort = (sort or "newest").strip().lower() or "newest"
         if clean_sort not in VALID_TICKET_SORTS:
@@ -2669,11 +2717,15 @@ class Database:
             if row["status"] in counts:
                 counts[row["status"]] += 1
         counts["total"] = len(all_rows)
+        counts["active"] = len(all_rows) - counts.get("archived", 0)
 
         norm_q = normalize_text(q) if q else ""
         filtered: list[dict[str, Any]] = []
         for row in all_rows:
-            if status and row["status"] != status:
+            if status == "active":
+                if row["status"] == "archived":
+                    continue
+            elif status and row["status"] != status:
                 continue
             if department_id is not None and row["department_id"] != department_id:
                 continue

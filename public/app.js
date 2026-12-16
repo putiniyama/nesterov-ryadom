@@ -5565,6 +5565,7 @@ const ticketStatusLabels = {
   in_progress: "В работе",
   linked: "Связана с дублем",
   resolved: "Решена",
+  archived: "В архиве",
 };
 
 function renderReportPoint() {
