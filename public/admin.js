@@ -473,6 +473,8 @@
         delta > 0.5 ? Math.round(delta * 100) / 100 + "px" : "";
     }
     dlg.scrollTop = 0;
+    const bodyEl = dlg.querySelector(".body");
+    if (bodyEl) bodyEl.scrollTop = 0;
     $("title").focus({ preventScroll: true });
   }
 

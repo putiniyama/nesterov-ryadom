@@ -259,6 +259,16 @@ dialog#panel {
   overscroll-behavior: contain;
 }
 
+dialog#panel[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+dialog#panel > .net {
+  flex: none;
+}
+
 dialog#panel::backdrop {
   background: rgba(11, 22, 44, 0.56);
 }
@@ -268,8 +278,7 @@ html:has(dialog[open]) {
 }
 
 .dh {
-  position: sticky;
-  top: 0;
+  flex: none;
   z-index: 2;
   background: #ffffff;
   display: flex;
@@ -292,7 +301,71 @@ html:has(dialog[open]) {
 }
 
 .body {
-  padding: 18px 22px calc(24px + env(safe-area-inset-bottom));
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 18px 18px calc(24px + env(safe-area-inset-bottom)) 22px;
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  .body {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(35, 64, 58, 0.3) transparent;
+  }
+}
+
+.body::-webkit-scrollbar {
+  width: 12px;
+}
+
+.body::-webkit-scrollbar-track {
+  background: transparent;
+  margin-block: 8px;
+}
+
+.body::-webkit-scrollbar-thumb {
+  background: rgba(35, 64, 58, 0.28);
+  border-radius: 999px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+  min-height: 40px;
+}
+
+.body::-webkit-scrollbar-thumb:hover {
+  background: rgba(35, 64, 58, 0.48);
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+
+.body::-webkit-scrollbar-thumb:active {
+  background: rgba(35, 64, 58, 0.68);
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+
+.body::-webkit-scrollbar-button {
+  display: none;
+}
+
+html.contrast .body::-webkit-scrollbar-thumb {
+  background: #000000;
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+
+html.dark .body::-webkit-scrollbar-thumb {
+  background: rgba(255, 224, 102, 0.72);
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+
+html.dark .body::-webkit-scrollbar-thumb:hover {
+  background: #ffe066;
+  border: 3px solid transparent;
+  background-clip: content-box;
 }
 
 .body p {
