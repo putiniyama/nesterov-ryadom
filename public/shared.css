@@ -1078,7 +1078,8 @@ html.contrast .auth-profile-card,
 html.contrast .media-section,
 html.contrast .media-item,
 html.contrast .media-actions button,
-html.contrast .media-actions a {
+html.contrast .media-actions a,
+html.contrast .draft-route-hint {
   background: #ffffff !important;
   color: #000000 !important;
   border: 2px solid #000000 !important;
@@ -1092,7 +1093,8 @@ html.dark .auth-profile-card,
 html.dark .media-section,
 html.dark .media-item,
 html.dark .media-actions button,
-html.dark .media-actions a {
+html.dark .media-actions a,
+html.dark .draft-route-hint {
   background: #121212 !important;
   color: #ffffff !important;
   border: 2px solid #ffffff !important;
@@ -1103,4 +1105,52 @@ html.dark .voice-row button.is-recording {
   background: #ffe066 !important;
   color: #000000 !important;
   border-color: #ffe066 !important;
+}
+
+.draft-route-hint {
+  margin: -6px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: 8px;
+  background: var(--soft);
+  color: var(--ink);
+  font-size: 0.88rem;
+  line-height: 1.38;
+  overflow-wrap: anywhere;
+}
+
+.draft-route-hint:empty {
+  display: none;
+}
+
+.draft-route-hint small {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 0.84rem;
+}
+
+html.dark .draft-route-hint small {
+  color: #e6e6e6 !important;
+}
+
+html.contrast .draft-route-hint small {
+  color: #111111 !important;
+}
+
+.att-link-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 48px;
+  padding: 4px 2px;
+  color: var(--accent);
+  font-weight: 560;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  overflow-wrap: anywhere;
+}
+
+html.dark .att-link-btn {
+  color: #ffe066 !important;
 }

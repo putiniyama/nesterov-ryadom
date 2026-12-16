@@ -67,6 +67,7 @@
   const state = {
     token: "",
     authenticated: false,
+    defaultAdminPass: true,
     activeTab: "tickets",
     tickets: [],
     allTickets: [],
@@ -74,6 +75,8 @@
     selectedTicketId: null,
     selectedTicketSnapshot: null,
     ticketDirty: false,
+    lastRenderedTicketSig: "",
+    lastRenderedAttSig: "",
     filters: { status: "", department_id: "", q: "", sort: "newest" },
     autoRefresh: true,
     initializedPoll: false,
@@ -89,6 +92,7 @@
   let searchTimer = null;
   let pollTimer = null;
   let pollInFlight = false;
+  let ticketReqSeq = 0;
 
   class AuthError extends Error {
     constructor(message) {
@@ -110,9 +114,38 @@
 
   function safeUrl(value) {
     const raw = String(value ?? "").trim();
-    if (!raw) return "";
+    if (!raw || raw.startsWith("//")) return "";
     if (/^(https?:\/\/|\/)/i.test(raw)) return raw;
     return "";
+  }
+
+  function csvEscapeCell(value) {
+    let str = String(value ?? "");
+    if (/^[=+\-@\t\r]/.test(str)) {
+      str = "'" + str;
+    }
+    if (/[;"\r\n]/.test(str)) {
+      return '"' + str.replaceAll('"', '""') + '"';
+    }
+    return str;
+  }
+
+  function downloadCsv(filename, headers, rows) {
+    const lines = [headers.map(csvEscapeCell).join(";")];
+    rows.forEach((row) => {
+      lines.push(row.map(csvEscapeCell).join(";"));
+    });
+    const content = "\uFEFF" + lines.join("\r\n") + "\r\n";
+    const blob = new Blob([content], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.rel = "noopener";
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   function fmtTel(num) {
@@ -256,6 +289,8 @@
         : raw.linked_to_id !== undefined
           ? raw.linked_to_id
           : null;
+    const dupCandidate =
+      raw.duplicateCandidateId ?? raw.duplicate_candidate_id ?? null;
     return {
       id: raw.id,
       idStr: String(raw.id ?? ""),
@@ -267,6 +302,7 @@
       departmentName: String(raw.departmentName ?? raw.department_name ?? ""),
       routingReason: String(raw.routingReason ?? raw.routing_reason ?? ""),
       linkedToId: linked === "" ? null : linked,
+      duplicateCandidateId: dupCandidate === "" ? null : dupCandidate,
       staffNote: String(raw.staffNote ?? raw.staff_note ?? ""),
       publicReply: String(raw.publicReply ?? raw.public_reply ?? ""),
       authStub: String(raw.authStub ?? raw.auth_stub ?? ""),
@@ -505,7 +541,11 @@
   function showLoginScreen(message = "", isError = false) {
     state.authenticated = false;
     state.token = "";
+    ticketReqSeq += 1;
     stopTicketPolling();
+    const isDefaultPass = state.defaultAdminPass !== false;
+    if ($("fillDemoPwBtn")) $("fillDemoPwBtn").hidden = !isDefaultPass;
+    if ($("demoPwHint")) $("demoPwHint").hidden = !isDefaultPass;
     showScreen("login");
     setStatusMessage($("loginStatus"), message, isError);
     if ($("loginPassword")) {
@@ -620,7 +660,11 @@
       };
     }
 
-    return { ok: true, data };
+    return {
+      ok: true,
+      data,
+      defaultAdminPass: data.defaultAdminPass !== false,
+    };
   }
 
   /* ---------- Загрузка данных ---------- */
@@ -639,12 +683,13 @@
     return counts;
   }
 
-  function mergeIntoAllTickets(tickets) {
-    if (
-      !state.filters.status &&
-      !state.filters.department_id &&
-      !state.filters.q
-    ) {
+  function mergeIntoAllTickets(
+    tickets,
+    hadFilters = Boolean(
+      state.filters.status || state.filters.department_id || state.filters.q,
+    ),
+  ) {
+    if (!hadFilters) {
       state.allTickets = tickets.slice();
       return;
     }
@@ -653,9 +698,62 @@
     state.allTickets = Array.from(byId.values());
   }
 
+  function upsertAllTicket(ticket) {
+    if (!ticket) return;
+    const idx = state.allTickets.findIndex((t) => t.idStr === ticket.idStr);
+    if (idx >= 0) {
+      state.allTickets[idx] = ticket;
+    } else {
+      state.allTickets.unshift(ticket);
+    }
+  }
+
+  function buildTicketSig(ticket) {
+    if (!ticket) return "";
+    const atts = Array.isArray(ticket.attachments) ? ticket.attachments : [];
+    const attIds = atts
+      .map((a) => String(a && a.id !== undefined ? a.id : ""))
+      .join(",");
+    const histLen = Array.isArray(ticket.history) ? ticket.history.length : 0;
+    return [
+      ticket.idStr,
+      ticket.updatedAt,
+      ticket.status,
+      ticket.topic,
+      ticket.departmentId ?? "",
+      ticket.linkedToId ?? "",
+      ticket.duplicateCandidateId ?? "",
+      ticket.publicReply,
+      ticket.staffNote,
+      attIds,
+      histLen,
+    ].join("\u001f");
+  }
+
+  function buildAttSig(ticket) {
+    if (!ticket) return "";
+    const atts = Array.isArray(ticket.attachments) ? ticket.attachments : [];
+    return (
+      ticket.idStr +
+      ":" +
+      atts.map((a) => String(a && a.id !== undefined ? a.id : "")).join(",")
+    );
+  }
+
+  function getSelectedTicket() {
+    return (
+      state.tickets.find((t) => t.idStr === state.selectedTicketId) ||
+      (state.selectedTicketSnapshot &&
+      state.selectedTicketSnapshot.idStr === state.selectedTicketId
+        ? state.selectedTicketSnapshot
+        : null)
+    );
+  }
+
   async function loadAllTicketsForLinking() {
     try {
       const data = await apiRequest("/api/admin/tickets?status=&department_id=&q=");
+      if (!state.authenticated) return;
       const list = Array.isArray(data.tickets)
         ? data.tickets.map(normalizeTicket)
         : [];
@@ -666,6 +764,10 @@
   }
 
   async function loadTickets({ silent = false, fromPoll = false } = {}) {
+    const seq = ++ticketReqSeq;
+    const hadFilters = Boolean(
+      state.filters.status || state.filters.department_id || state.filters.q,
+    );
     const params = new URLSearchParams({
       status: state.filters.status,
       department_id: state.filters.department_id,
@@ -676,6 +778,8 @@
       $("ticketListMeta").textContent = "Загрузка заявок…";
     }
     const data = await apiRequest("/api/admin/tickets?" + params.toString());
+    if (seq !== ticketReqSeq || !state.authenticated) return;
+
     const list = Array.isArray(data.tickets)
       ? data.tickets.map(normalizeTicket)
       : [];
@@ -683,15 +787,19 @@
     const newlyArrived = [];
     if (state.initializedPoll) {
       list.forEach((t) => {
-        if (!state.knownTicketIds.has(t.idStr)) newlyArrived.push(t.idStr);
+        if (t.status === "new" && !state.knownTicketIds.has(t.idStr)) {
+          newlyArrived.push(t.idStr);
+        }
       });
     }
     list.forEach((t) => state.knownTicketIds.add(t.idStr));
-    if (!state.initializedPoll) state.initializedPoll = true;
+    if (!state.initializedPoll && !hadFilters) {
+      state.initializedPoll = true;
+    }
 
     state.tickets = list;
     state.lastRefreshedAt = formatNowTime();
-    mergeIntoAllTickets(list);
+    mergeIntoAllTickets(list, hadFilters);
 
     const rawCounts = data.counts && typeof data.counts === "object"
       ? data.counts
@@ -725,8 +833,9 @@
     }
 
     renderTicketCounters();
-    renderTicketList();
-    if (!editingNow) {
+    renderTicketList({ fromPoll });
+    const nextSig = buildTicketSig(getSelectedTicket());
+    if (!editingNow && (!fromPoll || nextSig !== state.lastRenderedTicketSig)) {
       renderTicketDetail();
     }
 
@@ -746,6 +855,7 @@
       $("auditMeta").textContent = "Загрузка журнала…";
     }
     const data = await apiRequest("/api/admin/content");
+    if (!state.authenticated) return;
     state.publications = Array.isArray(data.publications)
       ? data.publications.map(normalizePublication)
       : [];
@@ -768,7 +878,9 @@
     renderDepartments();
     renderAuditLog();
     renderTicketList();
-    renderTicketDetail();
+    if (!state.ticketDirty) {
+      renderTicketDetail();
+    }
   }
 
   async function enterWorkspace() {
@@ -776,6 +888,8 @@
     state.initializedPoll = false;
     state.knownTicketIds = new Set();
     state.ticketDirty = false;
+    state.lastRenderedTicketSig = "";
+    state.lastRenderedAttSig = "";
     showScreen("workspace");
     updateAutoRefreshBtn();
     setGlobalStatus("");
@@ -783,10 +897,13 @@
 
     try {
       await Promise.all([loadContent(), loadTickets()]);
-      startTicketPolling();
     } catch (err) {
       if (err instanceof AuthError) return;
       setGlobalStatus(err.message || "Не удалось загрузить данные кабинета.", "error");
+    } finally {
+      if (state.authenticated) {
+        startTicketPolling();
+      }
     }
   }
 
@@ -851,8 +968,19 @@
     });
   }
 
-  function renderTicketList() {
+  function renderTicketList({ fromPoll = false } = {}) {
     const listEl = $("ticketList");
+    let focusedTicketId = null;
+    if (
+      fromPoll &&
+      document.activeElement &&
+      listEl.contains(document.activeElement)
+    ) {
+      const focusedBtn = document.activeElement.closest("[data-ticket-id]");
+      if (focusedBtn) {
+        focusedTicketId = focusedBtn.dataset.ticketId || null;
+      }
+    }
     const count = state.tickets.length;
     const suffix = state.lastRefreshedAt
       ? " · обновлено " + state.lastRefreshedAt
@@ -930,6 +1058,15 @@
         );
       })
       .join("");
+
+    if (focusedTicketId !== null) {
+      const nextBtn = listEl.querySelector(
+        '[data-ticket-id="' + CSS.escape(focusedTicketId) + '"]',
+      );
+      if (nextBtn) {
+        nextBtn.focus({ preventScroll: true });
+      }
+    }
   }
 
   function updateDeptHint() {
@@ -946,16 +1083,15 @@
     const emptyEl = $("ticketEmptyState");
     const editorEl = $("ticketEditorWrap");
 
-    const ticket =
-      state.tickets.find((t) => t.idStr === state.selectedTicketId) ||
-      (state.selectedTicketSnapshot &&
-      state.selectedTicketSnapshot.idStr === state.selectedTicketId
-        ? state.selectedTicketSnapshot
-        : null);
+    const ticket = getSelectedTicket();
 
     if (!ticket) {
       emptyEl.hidden = false;
       editorEl.hidden = true;
+      state.lastRenderedTicketSig = "";
+      state.lastRenderedAttSig = "";
+      if ($("detailAttachments")) $("detailAttachments").innerHTML = "";
+      if ($("detailAttachmentsBox")) $("detailAttachmentsBox").hidden = true;
       return;
     }
 
@@ -991,60 +1127,105 @@
       $("detailRoutingReason").textContent = "";
     }
 
+    // Подсказка возможного дубля
+    const dupBox = $("detailDupBox");
+    const dupText = $("detailDupText");
+    const dupBtn = $("linkDupQuickBtn");
+    const showDup = Boolean(
+      ticket.duplicateCandidateId &&
+        String(ticket.duplicateCandidateId) !== ticket.idStr &&
+        !ticket.linkedToId &&
+        (ticket.status === "new" || ticket.status === "in_progress"),
+    );
+    if (dupBox && dupText && dupBtn) {
+      if (showDup) {
+        const dupId = String(ticket.duplicateCandidateId);
+        dupBox.hidden = false;
+        dupText.textContent =
+          "Найдена похожая заявка #" + dupId + ". Можно связать как дубль.";
+        dupBtn.dataset.ticketId = ticket.idStr;
+        dupBtn.dataset.dupId = dupId;
+        dupBtn.disabled = false;
+      } else {
+        dupBox.hidden = true;
+        dupText.textContent = "";
+        delete dupBtn.dataset.ticketId;
+        delete dupBtn.dataset.dupId;
+      }
+    }
+
     // Прикреплённые файлы
     const attBox = $("detailAttachmentsBox");
     const attGrid = $("detailAttachments");
     const atts = Array.isArray(ticket.attachments) ? ticket.attachments : [];
+    const attSig = buildAttSig(ticket);
+    let attachmentsDeferred = false;
     if (attBox && attGrid) {
-      if (atts.length === 0) {
-        attBox.hidden = true;
-        attGrid.innerHTML = "";
-      } else {
-        attBox.hidden = false;
-        attGrid.innerHTML = atts
-          .map((a) => {
-            const url = safeUrl(a.url);
-            if (!url.startsWith("/api/admin/attachments/")) return "";
-            const kindLabel =
-              a.kind === "audio"
-                ? "Голосовое"
-                : a.kind === "video_frame"
-                  ? "Кадр из видео"
-                  : "Фото";
-            const sizeInfo =
-              a.originalSizeBytes && a.originalSizeBytes > a.sizeBytes
-                ? fmtFileSize(a.originalSizeBytes) + " → " + fmtFileSize(a.sizeBytes)
-                : fmtFileSize(a.sizeBytes);
-            const extras = [kindLabel, sizeInfo];
-            if (a.exifStripped) extras.push("EXIF удалён");
-            if (a.kind === "audio" && a.durationSec !== null && a.durationSec !== undefined) {
-              extras.push(fmtDuration(a.durationSec));
-            }
-            const mediaHtml =
-              a.kind === "audio"
-                ? '<audio controls preload="metadata" src="' +
-                  escapeHtml(url) +
-                  '"></audio><small class="adm-field-hint">Без авторасшифровки речи.</small>'
-                : '<img src="' +
-                  escapeHtml(url) +
-                  '" alt="' +
-                  escapeHtml(kindLabel + ": " + (a.filename || "")) +
-                  '" loading="lazy" />';
-            return (
-              '<div class="adm-att-card">' +
-              mediaHtml +
-              '<div class="adm-att-meta"><strong>' +
-              escapeHtml(a.filename || kindLabel) +
-              "</strong><small>" +
-              escapeHtml(extras.join(" · ")) +
-              '</small><a class="adm-inline-link" href="' +
-              escapeHtml(url) +
-              '" download="' +
-              escapeHtml(a.filename || "file") +
-              '">Скачать файл</a></div></div>'
-            );
-          })
-          .join("");
+      if (attSig !== state.lastRenderedAttSig) {
+        const hasPlayingAudio = Array.from(attGrid.querySelectorAll("audio")).some(
+          (a) => !a.paused && !a.ended,
+        );
+        const focusInsideAtts = Boolean(
+          document.activeElement && attGrid.contains(document.activeElement),
+        );
+        if (hasPlayingAudio || focusInsideAtts) {
+          attachmentsDeferred = true;
+        } else if (atts.length === 0) {
+          attBox.hidden = true;
+          attGrid.innerHTML = "";
+          state.lastRenderedAttSig = attSig;
+        } else {
+          attBox.hidden = false;
+          attGrid.innerHTML = atts
+            .map((a) => {
+              const url = safeUrl(a.url);
+              if (!url.startsWith("/api/admin/attachments/")) return "";
+              const kindLabel =
+                a.kind === "audio"
+                  ? "Голосовое"
+                  : a.kind === "video_frame"
+                    ? "Кадр из видео"
+                    : "Фото";
+              const sizeInfo =
+                a.originalSizeBytes && a.originalSizeBytes > a.sizeBytes
+                  ? fmtFileSize(a.originalSizeBytes) + " → " + fmtFileSize(a.sizeBytes)
+                  : fmtFileSize(a.sizeBytes);
+              const extras = [kindLabel, sizeInfo];
+              if (a.exifStripped) extras.push("EXIF удалён в браузере");
+              if (a.kind === "audio" && a.durationSec !== null && a.durationSec !== undefined) {
+                extras.push(fmtDuration(a.durationSec));
+              }
+              const cardClass =
+                a.kind === "audio" ? "adm-att-card is-audio" : "adm-att-card";
+              const mediaHtml =
+                a.kind === "audio"
+                  ? '<audio controls preload="metadata" src="' +
+                    escapeHtml(url) +
+                    '"></audio><small class="adm-field-hint">Без авторасшифровки речи.</small>'
+                  : '<img src="' +
+                    escapeHtml(url) +
+                    '" alt="' +
+                    escapeHtml(kindLabel + ": " + (a.filename || "")) +
+                    '" loading="lazy" />';
+              return (
+                '<div class="' +
+                cardClass +
+                '">' +
+                mediaHtml +
+                '<div class="adm-att-meta"><strong>' +
+                escapeHtml(a.filename || kindLabel) +
+                "</strong><small>" +
+                escapeHtml(extras.join(" · ")) +
+                '</small><a class="adm-inline-link" href="' +
+                escapeHtml(url) +
+                '" download="' +
+                escapeHtml(a.filename || "file") +
+                '">Скачать файл</a></div></div>'
+              );
+            })
+            .join("");
+          state.lastRenderedAttSig = attSig;
+        }
       }
     }
 
@@ -1180,6 +1361,10 @@
         )
         .join("");
     }
+
+    if (!attachmentsDeferred) {
+      state.lastRenderedTicketSig = buildTicketSig(ticket);
+    }
   }
 
   function resolveTypedId(strVal, list) {
@@ -1224,11 +1409,16 @@
             : null;
       if (updatedRaw) {
         const normalized = normalizeTicket(updatedRaw);
-        state.selectedTicketSnapshot = normalized;
-        state.selectedTicketId = normalized.idStr;
+        upsertAllTicket(normalized);
+        if (state.selectedTicketId === ticketId) {
+          state.selectedTicketSnapshot = normalized;
+          state.selectedTicketId = normalized.idStr;
+        }
       }
 
-      state.ticketDirty = false;
+      if (state.selectedTicketId === ticketId) {
+        state.ticketDirty = false;
+      }
       const refreshTasks = [loadTickets({ silent: true }), loadContent({ silent: true })];
       if (
         state.filters.status ||
@@ -1253,6 +1443,158 @@
     } finally {
       submitBtn.disabled = false;
     }
+  }
+
+  async function handleLinkDuplicateQuick() {
+    const btn = $("linkDupQuickBtn");
+    const ticketId = (btn && btn.dataset.ticketId) || state.selectedTicketId;
+    const dupId = btn && btn.dataset.dupId ? String(btn.dataset.dupId) : "";
+    if (!ticketId || !dupId || dupId === ticketId) return;
+
+    const statusEl = $("ticketSaveStatus");
+    if (btn) btn.disabled = true;
+    setStatusMessage(statusEl, "Связывание с заявкой #" + dupId + "…");
+
+    try {
+      const resp = await apiRequest(
+        "/api/admin/tickets/" + encodeURIComponent(ticketId),
+        {
+          method: "PATCH",
+          body: { status: "linked", linkedToId: dupId },
+        },
+      );
+      const updatedRaw =
+        resp && resp.ticket && typeof resp.ticket === "object"
+          ? resp.ticket
+          : resp && resp.id !== undefined
+            ? resp
+            : null;
+      if (updatedRaw) {
+        const normalized = normalizeTicket(updatedRaw);
+        upsertAllTicket(normalized);
+        if (state.selectedTicketId === ticketId) {
+          state.selectedTicketSnapshot = normalized;
+          state.selectedTicketId = normalized.idStr;
+        }
+      }
+      if (state.selectedTicketId === ticketId) {
+        state.ticketDirty = false;
+      }
+
+      const refreshTasks = [
+        loadTickets({ silent: true }),
+        loadContent({ silent: true }),
+      ];
+      if (
+        state.filters.status ||
+        state.filters.department_id ||
+        state.filters.q
+      ) {
+        refreshTasks.push(loadAllTicketsForLinking());
+      }
+      await Promise.all(refreshTasks);
+
+      setStatusMessage(
+        statusEl,
+        "Заявка #" + ticketId + " связана как дубль с #" + dupId + ".",
+      );
+    } catch (err) {
+      if (err instanceof AuthError) return;
+      setStatusMessage(
+        statusEl,
+        err.message || "Не удалось связать заявку как дубль.",
+        true,
+      );
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  function exportTicketsCsv() {
+    if (state.tickets.length === 0) {
+      setGlobalStatus("Нет заявок для экспорта по текущему фильтру.");
+      return;
+    }
+    const headers = [
+      "ID",
+      "Статус",
+      "Тема",
+      "Отдел",
+      "Посёлок",
+      "Вход",
+      "Вложений",
+      "Связана с",
+      "Текст",
+      "Публичный ответ",
+      "Внутренняя заметка (внутренний экспорт)",
+      "Создана",
+      "Обновлена",
+    ];
+    const rows = state.tickets.map((t) => {
+      const dept = findDepartmentById(t.departmentId);
+      const deptLabel = t.departmentName || (dept ? dept.name : "");
+      const topicLabel = TOPIC_SLUG_LABELS[t.topic] || t.topic || "";
+      const authLabel = t.authStub
+        ? t.authStubLabel ||
+          (t.authStub === "gosuslugi_stub"
+            ? "Госуслуги (заглушка)"
+            : t.authStub === "max_stub"
+              ? "MAX (заглушка)"
+              : t.authStub)
+        : "Без входа";
+      return [
+        t.idStr,
+        statusLabel(t.status),
+        topicLabel,
+        deptLabel,
+        t.locality || "",
+        authLabel,
+        String(Array.isArray(t.attachments) ? t.attachments.length : 0),
+        t.linkedToId !== null && t.linkedToId !== "" ? String(t.linkedToId) : "",
+        t.text || "",
+        t.publicReply || "",
+        t.staffNote || "",
+        t.createdAt ? formatDateTime(t.createdAt) : "",
+        t.updatedAt ? formatDateTime(t.updatedAt) : "",
+      ];
+    });
+    downloadCsv("nesterov-tickets-internal-" + getTodayIso() + ".csv", headers, rows);
+    setGlobalStatus(
+      "Экспортировано заявок: " + rows.length + " (внутренний экспорт, без кодов отслеживания).",
+      "ok",
+    );
+  }
+
+  function exportAuditCsv() {
+    if (state.auditLog.length === 0) {
+      setStatusMessage($("auditStatus"), "Журнал аудита пуст — экспортировать нечего.");
+      return;
+    }
+    const headers = [
+      "Время",
+      "Исполнитель",
+      "Сущность",
+      "ID сущности",
+      "Действие",
+      "Подробности",
+    ];
+    const rows = state.auditLog.map((item) => {
+      const entityLabel =
+        ENTITY_LABELS[item.entityType.toLowerCase()] || item.entityType || "";
+      return [
+        item.createdAt ? formatDateTime(item.createdAt) : "",
+        item.actor || "staff",
+        entityLabel,
+        item.entityId || "",
+        item.action || "",
+        item.details || "",
+      ];
+    });
+    downloadCsv("nesterov-audit-internal-" + getTodayIso() + ".csv", headers, rows);
+    setStatusMessage(
+      $("auditStatus"),
+      "Экспортировано записей журнала: " + rows.length + " (внутренний экспорт).",
+    );
   }
 
   /* ---------- Отрисовка CMS («Новости и извещения») ---------- */
@@ -1900,6 +2242,7 @@
     });
 
     $("fillDemoPwBtn").addEventListener("click", () => {
+      if (state.defaultAdminPass === false) return;
       $("loginPassword").value = "nesterov2026";
       setStatusMessage(
         $("loginStatus"),
@@ -1942,7 +2285,9 @@
         setStatusMessage(
           statusEl,
           err.message ||
-            "Неверный пароль. Для локальной проверки используйте nesterov2026.",
+            (state.defaultAdminPass === false
+              ? "Неверный пароль."
+              : "Неверный пароль. Для локальной проверки используйте nesterov2026."),
           true,
         );
         $("loginPassword").focus();
@@ -1961,6 +2306,7 @@
         });
       } catch {}
       btn.disabled = false;
+      window.clearTimeout(searchTimer);
       state.tickets = [];
       state.allTickets = [];
       state.publications = [];
@@ -1969,6 +2315,20 @@
       state.auditLog = [];
       state.selectedTicketId = null;
       state.selectedTicketSnapshot = null;
+      state.ticketDirty = false;
+      state.lastRenderedTicketSig = "";
+      state.lastRenderedAttSig = "";
+      state.filters = { status: "", department_id: "", q: "", sort: "newest" };
+      if ($("filterStatus")) $("filterStatus").value = "";
+      if ($("filterDept")) $("filterDept").value = "";
+      if ($("filterSort")) $("filterSort").value = "newest";
+      if ($("filterQuery")) $("filterQuery").value = "";
+      const attGrid = $("detailAttachments");
+      if (attGrid) {
+        attGrid.querySelectorAll("audio").forEach((a) => a.pause());
+        attGrid.innerHTML = "";
+      }
+      if ($("detailAttachmentsBox")) $("detailAttachmentsBox").hidden = true;
       showLoginScreen("Вы вышли из кабинета сотрудника.");
     });
 
@@ -2098,6 +2458,8 @@
       }
     });
 
+    $("exportTicketsCsvBtn").addEventListener("click", exportTicketsCsv);
+
     // CRM: выбор заявки и сохранение
     $("ticketList").addEventListener("click", (e) => {
       const btn = e.target.closest("[data-ticket-id]");
@@ -2105,6 +2467,19 @@
       const idStr = btn.dataset.ticketId;
       const found = state.tickets.find((t) => t.idStr === idStr);
       if (!found) return;
+      if (state.selectedTicketId !== found.idStr) {
+        const attGrid = $("detailAttachments");
+        if (attGrid) {
+          attGrid.querySelectorAll("audio").forEach((a) => a.pause());
+          if (
+            document.activeElement &&
+            attGrid.contains(document.activeElement) &&
+            typeof document.activeElement.blur === "function"
+          ) {
+            document.activeElement.blur();
+          }
+        }
+      }
       state.selectedTicketId = found.idStr;
       state.selectedTicketSnapshot = found;
       state.ticketDirty = false;
@@ -2119,6 +2494,8 @@
         });
       }
     });
+
+    $("linkDupQuickBtn").addEventListener("click", handleLinkDuplicateQuick);
 
     $("editTicketDept").addEventListener("change", updateDeptHint);
     $("ticketEditForm").addEventListener("input", () => {
@@ -2218,6 +2595,8 @@
       }
     });
 
+    $("exportAuditCsvBtn").addEventListener("click", exportAuditCsv);
+
     // Статус сети браузера
     const syncNetworkBanner = () => {
       const banner = $("netBanner");
@@ -2245,6 +2624,7 @@
       showOfflineScreen(health.reason);
       return;
     }
+    state.defaultAdminPass = health.defaultAdminPass !== false;
 
     try {
       const session = await apiRequest("/api/admin/session", {

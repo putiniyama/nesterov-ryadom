@@ -8,7 +8,9 @@
 from __future__ import annotations
 
 import base64
+from collections import deque
 import http.client
+import io
 import json
 import os
 from pathlib import Path
@@ -16,7 +18,9 @@ import sqlite3
 import sys
 import tempfile
 import threading
+import time
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
@@ -26,7 +30,12 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from backend.db import Database, route_report
-from backend.server import create_server
+from backend.server import (
+    DEFAULT_ADMIN_PASS,
+    NesterovRequestHandler,
+    SlidingWindowRateLimiter,
+    create_server,
+)
 
 
 class BackendTestBase(unittest.TestCase):
@@ -114,6 +123,8 @@ class BackendTestBase(unittest.TestCase):
         self.assertIn(f"nest_admin={token}", set_cookie)
         self.assertIn("HttpOnly", set_cookie)
         self.assertIn("SameSite=Strict", set_cookie)
+        self.assertIn("Path=/api/admin", set_cookie)
+        self.assertNotIn("Secure", set_cookie)
         return token, f"nest_admin={token}"
 
 
@@ -220,7 +231,13 @@ class TestStaticAndCatalogEndpoints(BackendTestBase):
         self.assertEqual(status, 200)
         self.assertEqual(
             health,
-            {"ok": True, "mode": "sqlite", "db": "ready", "version": "1.0"},
+            {
+                "ok": True,
+                "mode": "sqlite",
+                "db": "ready",
+                "version": "1.0",
+                "defaultAdminPass": False,
+            },
         )
 
         status, _, cat = self.request_json("GET", "/api/catalog")
@@ -310,13 +327,14 @@ class TestReportsLifecycleAndSecurity(BackendTestBase):
         self.assertIn("error", err)
 
         big_payload = json.dumps({"text": "а" * 70000}, ensure_ascii=False).encode("utf-8")
-        status, _, _ = self.request_raw(
+        status, headers, _ = self.request_raw(
             "POST",
             "/api/reports",
             body=big_payload,
             headers={"Content-Type": "application/json"},
         )
         self.assertEqual(status, 413)
+        self.assertEqual(headers.get("Connection", "").lower(), "close")
 
         # Создаём заявку в Краснолесье по освещению → должен найтись дубль УЧ-2026-0001
         idem = "idem-krasnolesye-001"
@@ -426,6 +444,7 @@ class TestRateLimit(BackendTestBase):
         )
         self.assertEqual(status, 429)
         self.assertIn("Retry-After", headers)
+        self.assertEqual(headers.get("Connection", "").lower(), "close")
         self.assertIn("error", err)
 
 
@@ -480,6 +499,7 @@ class TestAdminAuthCRMAndCMS(BackendTestBase):
         self.assertEqual(status, 200)
         self.assertTrue(out["ok"])
         self.assertIn("Max-Age=0", headers.get("Set-Cookie", ""))
+        self.assertIn("Path=/api/admin", headers.get("Set-Cookie", ""))
 
         status, _, sess_after = self.request_json(
             "GET", "/api/admin/session", headers={"X-Admin-Token": token}
@@ -518,6 +538,12 @@ class TestAdminAuthCRMAndCMS(BackendTestBase):
         self.assertEqual(listing["counts"]["in_progress"], 1)
         self.assertEqual(len(listing["tickets"]), 3)
         self.assertTrue(all("history" in t and "departmentName" in t for t in listing["tickets"]))
+
+        # Взаимные duplicateCandidateId для УЧ-2026-0001 и УЧ-2026-0003 до связывания
+        by_id = {t["id"]: t for t in listing["tickets"]}
+        self.assertEqual(by_id["УЧ-2026-0001"]["duplicateCandidateId"], new_id)
+        self.assertEqual(by_id[new_id]["duplicateCandidateId"], "УЧ-2026-0001")
+        self.assertIsNone(by_id["УЧ-2026-0002"]["duplicateCandidateId"])
 
         # Фильтры status, department_id и кириллический поиск q
         status, _, by_status = self.request_json(
@@ -559,6 +585,7 @@ class TestAdminAuthCRMAndCMS(BackendTestBase):
         ticket = updated_resp["ticket"]
         self.assertEqual(ticket["status"], "linked")
         self.assertEqual(ticket["linkedToId"], "УЧ-2026-0001")
+        self.assertIsNone(ticket["duplicateCandidateId"])
         self.assertEqual(ticket["staffNote"], secret_staff_note)
         self.assertEqual(ticket["publicReply"], public_reply)
         self.assertGreaterEqual(len(ticket["history"]), 3)
@@ -590,6 +617,13 @@ class TestAdminAuthCRMAndCMS(BackendTestBase):
         self.assertEqual(public_view["linkedToId"], "УЧ-2026-0001")
         self.assertEqual(public_view["publicReply"], public_reply)
         self.assertNotIn(secret_staff_note, json.dumps(public_view, ensure_ascii=False))
+
+        # После связывания дубля у УЧ-2026-0001 duplicateCandidateId сбрасывается
+        status, _, listing_after = self.request_json("GET", "/api/admin/tickets", headers=auth)
+        self.assertEqual(status, 200)
+        by_id_after = {t["id"]: t for t in listing_after["tickets"]}
+        self.assertIsNone(by_id_after["УЧ-2026-0001"]["duplicateCandidateId"])
+        self.assertIsNone(by_id_after[new_id]["duplicateCandidateId"])
 
     def test_cms_mutations_reflect_in_catalog_and_audit_log(self) -> None:
         _, cookie_header = self.login_admin()
@@ -819,10 +853,11 @@ class TestAttachmentsSortingAndAuthStub(BackendTestBase):
             conn.endheaders()
             resp = conn.getresponse()
             self.assertEqual(resp.status, 413)
+            self.assertEqual((resp.getheader("Connection") or "").lower(), "close")
         finally:
             conn.close()
 
-        # 1) Валидное фото JPEG
+        # 1) Валидное фото JPEG с idempotencyKey
         status, _, up1 = self.request_json(
             "POST",
             f"/api/reports/{tid_enc}/attachments?token={quote(tok)}",
@@ -833,6 +868,7 @@ class TestAttachmentsSortingAndAuthStub(BackendTestBase):
                 "dataBase64": jpeg_b64,
                 "originalSizeBytes": 50000,
                 "exifStripped": True,
+                "idempotencyKey": "att-photo-1",
             },
         )
         self.assertEqual(status, 201)
@@ -840,6 +876,21 @@ class TestAttachmentsSortingAndAuthStub(BackendTestBase):
         self.assertNotIn("..", up1["attachment"]["filename"])
         self.assertTrue(up1["attachment"]["filename"].endswith(".jpg"))
         self.assertTrue(up1["attachment"]["exifStripped"])
+
+        # Повтор с тем же idempotencyKey → 200 без дубля (даже без повторного валидного base64)
+        status, _, up1_replay = self.request_json(
+            "POST",
+            f"/api/reports/{tid_enc}/attachments?token={quote(tok)}",
+            payload={
+                "kind": "photo",
+                "filename": "other.jpg",
+                "mimeType": "image/jpeg",
+                "dataBase64": "!!!not-decoded!!!",
+                "idempotencyKey": "att-photo-1",
+            },
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(up1_replay["attachment"]["id"], att_id)
 
         # 2) Валидное голосовое WAV
         status, _, up2 = self.request_json(
@@ -872,6 +923,16 @@ class TestAttachmentsSortingAndAuthStub(BackendTestBase):
         )
         self.assertEqual(status, 400)
 
+        # Повтор по заголовку Idempotency-Key уже существующего ключа при лимите 3/3 → 200
+        status, _, up1_hdr_replay = self.request_json(
+            "POST",
+            f"/api/reports/{tid_enc}/attachments?token={quote(tok)}",
+            payload={"kind": "photo", "filename": "a.jpg", "mimeType": "image/jpeg", "dataBase64": jpeg_b64},
+            headers={"Idempotency-Key": "att-photo-1"},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(up1_hdr_replay["attachment"]["id"], att_id)
+
         # Доступ к вложению без токена админа → 401
         status, _, _ = self.request_raw("GET", f"/api/admin/attachments/{att_id}")
         self.assertEqual(status, 401)
@@ -883,15 +944,28 @@ class TestAttachmentsSortingAndAuthStub(BackendTestBase):
         self.assertEqual(raw, self._tiny_jpeg())
         self.assertEqual(hdrs.get("X-Content-Type-Options"), "nosniff")
 
-        # Range-запрос для аудио → 206 Partial Content
+        # Range-запрос для аудио → 206 Partial Content (включая регистронезависимый BYTES=)
         status, hdrs, part = self.request_raw(
             "GET",
             f"/api/admin/attachments/{wav_id}",
-            headers={**auth, "Range": "bytes=0-11"},
+            headers={**auth, "Range": "BYTES=0-11"},
         )
         self.assertEqual(status, 206)
         self.assertEqual(part[:4], b"RIFF")
         self.assertEqual(len(part), 12)
+
+        # Неудовлетворимые Range-запросы → 416 Range Not Satisfiable без тела
+        wav_len = len(self._tiny_wav())
+        for bad_range in (f"bytes={wav_len}-", "bytes=999-1000", "bytes=10-5", "bytes=-0"):
+            status, hdrs, body_416 = self.request_raw(
+                "GET",
+                f"/api/admin/attachments/{wav_id}",
+                headers={**auth, "Range": bad_range},
+            )
+            self.assertEqual(status, 416, bad_range)
+            self.assertEqual(hdrs.get("Content-Range"), f"bytes */{wav_len}", bad_range)
+            self.assertEqual(hdrs.get("Content-Length"), "0", bad_range)
+            self.assertEqual(body_416, b"", bad_range)
 
         # Публичный доступ заявителя по токену
         status, _, _ = self.request_raw("GET", f"/api/reports/{tid_enc}/attachments/{att_id}?token=bad")
@@ -922,7 +996,7 @@ class TestAttachmentsSortingAndAuthStub(BackendTestBase):
         status, _, _ = self.request_json("GET", "/api/admin/tickets?sort=invalid_sort", headers=auth)
         self.assertEqual(status, 400)
 
-        # Мягкая миграция старой БД без колонки auth_stub
+        # Мягкая миграция старой БД без колонок auth_stub и ticket_attachments.idempotency_key
         legacy_path = self.tmp_path / "legacy.db"
         with sqlite3.connect(legacy_path) as conn:
             conn.execute(
@@ -936,10 +1010,339 @@ class TestAttachmentsSortingAndAuthStub(BackendTestBase):
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE ticket_attachments (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ticket_id TEXT NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+                    kind TEXT NOT NULL CHECK (kind IN ('photo', 'video_frame', 'audio')),
+                    filename TEXT NOT NULL, mime_type TEXT NOT NULL, size_bytes INTEGER NOT NULL,
+                    original_size_bytes INTEGER, exif_stripped INTEGER NOT NULL DEFAULT 0,
+                    duration_sec INTEGER, data_b64 TEXT NOT NULL, created_at TEXT NOT NULL
+                )
+                """
+            )
         migrated = Database(legacy_path)
         with migrated.connect() as conn:
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(tickets)").fetchall()}
+            att_cols = {r["name"] for r in conn.execute("PRAGMA table_info(ticket_attachments)").fetchall()}
+            idx_names = {r["name"] for r in conn.execute("PRAGMA index_list(ticket_attachments)").fetchall()}
         self.assertIn("auth_stub", cols)
+        self.assertIn("idempotency_key", att_cols)
+        self.assertIn("idx_ticket_attachments_idem", idx_names)
+
+
+class TestSecurityHardening(BackendTestBase):
+    def test_csrf_cookie_attributes_and_source_url_validation(self) -> None:
+        # Secure cookie при X-Forwarded-Proto: https
+        status, headers, data = self.request_json(
+            "POST",
+            "/api/admin/login",
+            payload={"password": self.admin_password},
+            headers={"X-Forwarded-Proto": "https, http"},
+        )
+        self.assertEqual(status, 200)
+        token = data["token"]
+        cookie_hdr = f"nest_admin={token}"
+        set_cookie = headers.get("Set-Cookie", "")
+        self.assertIn("Path=/api/admin", set_cookie)
+        self.assertIn("; Secure", set_cookie)
+
+        # Origin mismatch с Cookie → 403
+        status, _, _ = self.request_json(
+            "POST",
+            "/api/admin/publications",
+            payload={"category": "Тест", "title": "Проверка", "summary": "Текст"},
+            headers={"Cookie": cookie_hdr, "Origin": "https://evil.example"},
+        )
+        self.assertEqual(status, 403)
+
+        # Origin: null с Cookie → 403
+        status, _, _ = self.request_json(
+            "POST",
+            "/api/admin/publications",
+            payload={"category": "Тест", "title": "Проверка", "summary": "Текст"},
+            headers={"Cookie": cookie_hdr, "Origin": "null"},
+        )
+        self.assertEqual(status, 403)
+
+        # Sec-Fetch-Site != same-origin с Cookie → 403
+        status, _, _ = self.request_json(
+            "POST",
+            "/api/admin/publications",
+            payload={"category": "Тест", "title": "Проверка", "summary": "Текст"},
+            headers={"Cookie": cookie_hdr, "Sec-Fetch-Site": "cross-site"},
+        )
+        self.assertEqual(status, 403)
+
+        # Непустое тело с не-JSON Content-Type и Cookie → 415
+        status, resp_hdrs, _ = self.request_raw(
+            "POST",
+            "/api/admin/publications",
+            body=b"category=test",
+            headers={"Cookie": cookie_hdr, "Content-Type": "text/plain"},
+        )
+        self.assertEqual(status, 415)
+        self.assertEqual(resp_hdrs.get("Connection", "").lower(), "close")
+
+        # Валидные same-origin заголовки с Cookie → 201
+        status, _, created = self.request_json(
+            "POST",
+            "/api/admin/publications",
+            payload={"category": "Тест", "title": "Совпадающий Origin", "summary": "Текст проверки"},
+            headers={
+                "Cookie": cookie_hdr,
+                "Origin": f"http://{self.host}:{self.port}",
+                "Sec-Fetch-Site": "same-origin",
+            },
+        )
+        self.assertEqual(status, 201)
+
+        # Заголовок X-Admin-Token освобождает от cookie-CSRF проверки
+        status, _, _ = self.request_json(
+            "DELETE",
+            f"/api/admin/publications/{created['publication']['id']}",
+            headers={"X-Admin-Token": token, "Origin": "https://other.example"},
+        )
+        self.assertEqual(status, 200)
+
+        # sourceUrl с запрещёнными символами → 400
+        for bad_url in (
+            'https://admnesterov.ru/"onclick=1',
+            "https://admnesterov.ru/'test",
+            "https://admnesterov.ru/<script>",
+            "https://admnesterov.ru/a b",
+            "https://admnesterov.ru/a\x00b",
+            "https://admnesterov.ru/a\r\nb",
+            "https://admnesterov.ru/a\tb",
+        ):
+            status, _, err = self.request_json(
+                "PATCH",
+                "/api/admin/documents/1526",
+                payload={"sourceUrl": bad_url},
+                headers={"X-Admin-Token": token},
+            )
+            self.assertEqual(status, 400, f"Expected 400 for {bad_url!r}: {err}")
+
+        # Logout с X-Forwarded-Proto: https сохраняет Path=/api/admin и Secure
+        status, out_hdrs, _ = self.request_json(
+            "POST",
+            "/api/admin/logout",
+            headers={"Cookie": cookie_hdr, "X-Forwarded-Proto": "https"},
+        )
+        self.assertEqual(status, 200)
+        clear_cookie = out_hdrs.get("Set-Cookie", "")
+        self.assertIn("Path=/api/admin", clear_cookie)
+        self.assertIn("Max-Age=0", clear_cookie)
+        self.assertIn("; Secure", clear_cookie)
+
+    def test_attachment_magic_bytes_infinity_and_closed_ticket(self) -> None:
+        token, _ = self.login_admin()
+        status, _, created = self.request_json(
+            "POST",
+            "/api/reports",
+            payload={"text": "Тестовое обращение для проверки вложений", "locality": "Нестеров"},
+        )
+        self.assertEqual(status, 201)
+        tid = created["id"]
+        tok = created["trackToken"]
+        tid_enc = quote(tid, safe="")
+        url = f"/api/reports/{tid_enc}/attachments?token={quote(tok)}"
+
+        # Фейковые MP3 (UTF-16LE BOM / слишком короткий / зарезервированный слой / плохой ID3) → 400
+        for fake_mp3 in (
+            b"\xff\xfe",
+            b"\xff\xfe\x3c\x00",
+            b"\xff\xfe\xf0\x00",
+            b"\xff\xe0\x00\x00",
+            b"\xff\xea\x90\x00",
+            b"ID3\x03\x00\x00\x80\x00\x00\x00",
+            b"ID3\x03\x00",
+        ):
+            status, _, _ = self.request_json(
+                "POST",
+                url,
+                payload={
+                    "kind": "audio",
+                    "filename": "fake.mp3",
+                    "mimeType": "audio/mpeg",
+                    "dataBase64": base64.b64encode(fake_mp3).decode("ascii"),
+                },
+            )
+            self.assertEqual(status, 400, f"Fake MP3 accepted: {fake_mp3!r}")
+
+        # Фейковый MP4 (ftypheic) → 400
+        status, _, _ = self.request_json(
+            "POST",
+            url,
+            payload={
+                "kind": "audio",
+                "filename": "fake.m4a",
+                "mimeType": "audio/mp4",
+                "dataBase64": base64.b64encode(b"\x00\x00\x00\x18ftypheic").decode("ascii"),
+            },
+        )
+        self.assertEqual(status, 400)
+
+        # Infinity в durationSec и originalSizeBytes не приводит к 500
+        valid_mp3_id3 = base64.b64encode(b"ID3\x03\x00\x00\x00\x00\x00\x00\xff\xfb\x90\x00").decode("ascii")
+        status, _, res = self.request_json(
+            "POST",
+            url,
+            payload={
+                "kind": "audio",
+                "filename": "voice.mp3",
+                "mimeType": "audio/mpeg",
+                "dataBase64": valid_mp3_id3,
+                "durationSec": "Infinity",
+                "originalSizeBytes": "Infinity",
+            },
+        )
+        self.assertEqual(status, 201)
+        self.assertIsNone(res["attachment"]["durationSec"])
+        self.assertIsNone(res["attachment"]["originalSizeBytes"])
+
+        # Валидный M4A с JSON-литералом Infinity / 1e400 в сыром теле
+        valid_m4a = base64.b64encode(b"\x00\x00\x00\x18ftypM4A ").decode("ascii")
+        raw_json = (
+            '{"kind":"audio","filename":"v.m4a","mimeType":"audio/mp4",'
+            f'"dataBase64":"{valid_m4a}","durationSec":Infinity,"originalSizeBytes":1e400}}'
+        ).encode("utf-8")
+        status, _, raw_body = self.request_raw(
+            "POST",
+            url,
+            body=raw_json,
+            headers={"Content-Type": "application/json"},
+        )
+        self.assertEqual(status, 201)
+        parsed = json.loads(raw_body.decode("utf-8"))
+        self.assertIsNone(parsed["attachment"]["durationSec"])
+        self.assertIsNone(parsed["attachment"]["originalSizeBytes"])
+
+        # Переводим заявку в resolved → загрузка вложения отклоняется с 400 (до b64decode)
+        status, _, _ = self.request_json(
+            "PATCH",
+            f"/api/admin/tickets/{tid_enc}",
+            payload={"status": "resolved"},
+            headers={"X-Admin-Token": token},
+        )
+        self.assertEqual(status, 200)
+
+        status, _, err = self.request_json(
+            "POST",
+            url,
+            payload={
+                "kind": "audio",
+                "filename": "late.mp3",
+                "mimeType": "audio/mpeg",
+                "dataBase64": "!!!not-base64!!!",
+            },
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("закрытой", err["error"].lower())
+
+    def test_login_rate_limit_default_admin_pass_and_helpers(self) -> None:
+        # По умолчанию на сервере раздельные лимитеры: 15 (reports), 60 (attachments), 15 (login)
+        self.assertEqual(self.server.attachment_rate_limiter.max_requests, 60)
+        self.assertEqual(self.server.login_rate_limiter.max_requests, 15)
+
+        # Лимит на /api/admin/login → 429 + Connection: close + Retry-After
+        with tempfile.TemporaryDirectory() as tmp:
+            srv = create_server(
+                host="127.0.0.1",
+                port=0,
+                db_path=Path(tmp) / "login_rl.db",
+                public_dir=PROJECT_ROOT / "public",
+                admin_password=DEFAULT_ADMIN_PASS,
+                rate_limit_max=1,
+                login_rate_limiter=SlidingWindowRateLimiter(max_requests=3, window_seconds=60.0),
+                quiet=True,
+            )
+            t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+            t.start()
+            try:
+                h, p = srv.server_address
+                # defaultAdminPass == True при стандартном пароле, сам пароль не отдаётся
+                with urlopen(f"http://{h}:{p}/api/health", timeout=5.0) as resp:
+                    raw = resp.read().decode("utf-8")
+                    self.assertNotIn(DEFAULT_ADMIN_PASS, raw)
+                    self.assertIs(json.loads(raw)["defaultAdminPass"], True)
+
+                for _ in range(3):
+                    req = Request(
+                        f"http://{h}:{p}/api/admin/login",
+                        data=b'{"password":"bad"}',
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with self.assertRaises(HTTPError) as ctx:
+                        urlopen(req, timeout=5.0)
+                    self.assertEqual(ctx.exception.code, 401)
+                    ctx.exception.read()
+
+                req = Request(
+                    f"http://{h}:{p}/api/admin/login",
+                    data=b'{"password":"bad"}',
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with self.assertRaises(HTTPError) as ctx:
+                    urlopen(req, timeout=5.0)
+                self.assertEqual(ctx.exception.code, 429)
+                self.assertIn("Retry-After", ctx.exception.headers)
+                self.assertEqual((ctx.exception.headers.get("Connection") or "").lower(), "close")
+                ctx.exception.read()
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                t.join(timeout=3.0)
+
+        # Очистка устаревших бакетов SlidingWindowRateLimiter
+        rl = SlidingWindowRateLimiter(max_requests=5, window_seconds=1.0)
+        stale_ts = time.monotonic() - 10.0
+        for i in range(260):
+            rl._hits[f"10.0.0.{i}"] = deque([stale_ts])
+        ok, _ = rl.allow("10.0.1.1")
+        self.assertTrue(ok)
+        self.assertEqual(list(rl._hits.keys()), ["10.0.1.1"])
+
+        # Маскирование token= в log_message (включая %-кодировку в URL)
+        handler = NesterovRequestHandler.__new__(NesterovRequestHandler)
+        handler.server = self.server
+        handler.client_address = ("127.0.0.1", 12345)
+        old_quiet = self.server.quiet
+        self.server.quiet = False
+        buf = io.StringIO()
+        try:
+            with patch.object(sys, "stderr", buf):
+                handler.log_message(
+                    '"%s" %s %s',
+                    "GET /api/reports/%D0%A3%D0%A7-2026-0001?token=superSecret123&x=1 HTTP/1.1",
+                    "200",
+                    "-",
+                )
+        finally:
+            self.server.quiet = old_quiet
+        logged = buf.getvalue()
+        self.assertNotIn("superSecret123", logged)
+        self.assertIn("token=***&x=1", logged)
+        self.assertIn("%D0%A3%D0%A7", logged)
+
+        # Сортировка по locality с буквой «ё» (Ёлкино между Д и Ж, не после Я)
+        for loc in ("Янтарный", "Ёлкино", "Дворики", "Жуково"):
+            status, _, _ = self.request_json(
+                "POST",
+                "/api/reports",
+                payload={"text": f"Проверка сортировки для {loc}", "locality": loc},
+            )
+            self.assertEqual(status, 201)
+        token, _ = self.login_admin()
+        status, _, sorted_loc = self.request_json(
+            "GET", "/api/admin/tickets?sort=locality", headers={"X-Admin-Token": token}
+        )
+        self.assertEqual(status, 200)
+        locs = [t["locality"] for t in sorted_loc["tickets"] if t["locality"] in ("Янтарный", "Ёлкино", "Дворики", "Жуково")]
+        self.assertEqual(locs, ["Дворики", "Ёлкино", "Жуково", "Янтарный"])
 
 
 if __name__ == "__main__":

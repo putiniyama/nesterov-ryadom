@@ -69,6 +69,9 @@ def run_e2e(page, engine, base_url):
     page.click('[data-place-chip="2"]')  # Краснолесье
     page.locator('[data-go="report"]:visible').first.click()
     page.fill("#draft", "У остановки в Краснолесье не горит уличный фонарь")
+    page.wait_for_function(
+        "() => (document.getElementById('draftRouteHint')?.innerText || '').includes('Уличное освещение')"
+    )
     page.set_input_files(
         "#photoFile",
         dict(name="fonar.png", mimeType="image/png", buffer=_tiny_png_bytes()),
@@ -121,6 +124,10 @@ def run_e2e(page, engine, base_url):
     assert page.locator("#detailAttachments img").count() == 1, engine
     assert page.locator("#detailAttachments audio").count() == 1, engine
     assert "Госуслуги (демо-заглушка)" in page.inner_text("#detailMeta"), engine
+    # Verify 1-click duplicate candidate box and CSV export button
+    page.wait_for_selector("#detailDupBox:not([hidden])")
+    assert "УЧ-2026-0001" in page.inner_text("#detailDupText"), engine
+    assert page.locator("#exportTicketsCsvBtn:visible").count() == 1, engine
     page.select_option("#editTicketStatus", "in_progress")
     reply_text = "Учебный ответ: бригада проверит фонарь 16 декабря."
     page.fill("#editTicketPublicReply", reply_text)
@@ -132,7 +139,7 @@ def run_e2e(page, engine, base_url):
     # 3. CMS: add a new publication and verify it appears live on the resident homepage
     page.click("#tab-publications")
     page.click("#newPubBtn")
-    cms_title = "Тестовое объявление из CMS на 15 декабря"
+    cms_title = 'Тестовое объявление <img src=x onerror=window.__xss=1> из CMS'
     page.fill("#pubDate", "15 декабря 2026")
     page.fill("#pubCategory", "Важное")
     page.fill("#pubTitle", cms_title)
@@ -141,7 +148,7 @@ def run_e2e(page, engine, base_url):
     page.fill("#pubValidUntil", "2027-01-20")
     page.click("#pubSubmitBtn")
     page.wait_for_function(
-        "() => (document.getElementById('pubList')?.innerText || '').includes('Тестовое объявление из CMS')"
+        "() => (document.getElementById('pubList')?.innerText || '').includes('Тестовое объявление')"
     )
 
     # Check mobile 320px overflow on /admin
@@ -157,8 +164,12 @@ def run_e2e(page, engine, base_url):
     page.wait_for_function("apiReady === true")
     page.wait_for_function(
         "(t) => document.querySelector('#news')?.innerText.includes(t)",
-        arg=cms_title,
+        arg="Тестовое объявление",
     )
+    # Open full news modal to verify CMS title is safely escaped (no Stored XSS)
+    page.locator('[data-go="news"]:visible').first.click()
+    assert page.evaluate("window.__xss === undefined"), (engine, "Stored XSS via CMS news modal!")
+    page.keyboard.press("Escape")
 
     page.locator('[data-go="report"]:visible').first.click()
     page.click('dialog details.source-check summary:has-text("Проверить статус")')

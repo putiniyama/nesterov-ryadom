@@ -25,9 +25,10 @@ const paths = {
 };
 
 function svg(k) {
+  const dPath = Object.hasOwn(paths, k) ? paths[k] : "";
   return (
     '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="' +
-    paths[k] +
+    dPath +
     '"/></svg>'
   );
 }
@@ -177,14 +178,18 @@ let loc = 0,
   lastTicket = null,
   lastSubmitSig = "",
   lastSubmitKey = "",
+  isSubmittingReport = false,
   demoAuth = null,
   sessionTickets = [],
   pendingMedia = { photo: null, video_frame: null, audio: null },
   voiceRecorder = null,
   voiceStream = null,
-  voiceChunks = [],
   voiceTimerId = null,
-  voiceSeconds = 0;
+  voiceSeconds = 0,
+  voiceRequestId = 0,
+  voiceStarting = false,
+  lastDialogTrigger = null,
+  draftHintTimer = null;
 
 const AUTH_PROVIDERS = {
   gosuslugi_stub: {
@@ -210,13 +215,23 @@ const AUTH_PROVIDERS = {
 function loadDemoSession() {
   try {
     const rawAuth = sessionStorage.getItem("nestDemoAuth");
-    if (rawAuth && AUTH_PROVIDERS[rawAuth]) {
+    if (rawAuth && Object.hasOwn(AUTH_PROVIDERS, rawAuth)) {
       demoAuth = AUTH_PROVIDERS[rawAuth];
     }
     const rawTickets = sessionStorage.getItem("nestSessionTickets");
     if (rawTickets) {
       const parsed = JSON.parse(rawTickets);
-      if (Array.isArray(parsed)) sessionTickets = parsed.slice(0, 20);
+      if (Array.isArray(parsed)) {
+        sessionTickets = parsed
+          .filter(
+            (t) =>
+              t &&
+              typeof t === "object" &&
+              typeof t.id === "string" &&
+              typeof t.trackToken === "string",
+          )
+          .slice(0, 20);
+      }
     }
   } catch {}
 }
@@ -235,7 +250,7 @@ function saveDemoSession() {
 function syncAuthUi() {
   const lbl = $("authTopLabel");
   const btns = document.querySelectorAll('.p-auth-btn');
-  if (lbl) lbl.textContent = demoAuth ? demoAuth.shortLabel : "Войти";
+  if (lbl) lbl.textContent = demoAuth ? demoAuth.shortLabel : "Войти (демо)";
   btns.forEach((btn) => {
     btn.classList.toggle("is-signed-in", Boolean(demoAuth));
     btn.setAttribute(
@@ -258,9 +273,9 @@ function rememberSessionTicket(item) {
 
 function openAuthDialog(previewKey = "") {
   const warning =
-    '<div class="auth-banner"><strong>Демо-заглушка</strong>Реальной интеграции с Госуслугами (ЕСИА) и мессенджером MAX в прототипе нет. Пароли, СНИЛС, телефоны и коды из СМС не запрашиваются и никуда не передаются.</div>';
+    '<div class="auth-banner"><strong>Демо-заглушка</strong>Реальной интеграции с Госуслугами (ЕСИА) и мессенджером MAX в прототипе нет. «Госуслуги» и «MAX» — условные подписи демо-заглушки без аффилиации, метка не проверяется сервером. Пароли, СНИЛС, телефоны и коды из СМС не запрашиваются и никуда не передаются.</div>';
 
-  if (previewKey && AUTH_PROVIDERS[previewKey]) {
+  if (previewKey && Object.hasOwn(AUTH_PROVIDERS, previewKey)) {
     const p = AUTH_PROVIDERS[previewKey];
     const confirmGo =
       previewKey === "gosuslugi_stub" ? "authConfirmGu" : "authConfirmMax";
@@ -310,7 +325,11 @@ function openAuthDialog(previewKey = "") {
           )
           .join("") +
         "</div>"
-      : '<p class="sub">В этой вкладке учебные заявки в CRM ещё не отправлялись.</p>';
+      : '<p class="sub">' +
+        (apiReady
+          ? "В этой вкладке учебные заявки в CRM ещё не отправлялись."
+          : "В статическом режиме локальная CRM не подключена — заявки на сервер не отправляются.") +
+        "</p>";
     show(
       "Личный кабинет (демо-заглушка)",
       warning +
@@ -352,7 +371,9 @@ function openAuthDialog(previewKey = "") {
   show(
     "Вход в личный кабинет (заглушка)",
     warning +
-      "<p>Для поиска документов, телефонов и подготовки черновика вход не требуется. Выберите один из способов-заглушек, чтобы посмотреть сценарий личного кабинета и пометку способа входа в CRM:</p>" +
+      "<p>Для поиска документов, телефонов и подготовки черновика вход не требуется. Выберите один из способов-заглушек, чтобы посмотреть сценарий личного кабинета" +
+      (apiReady ? " и пометку способа входа в CRM" : "") +
+      ":</p>" +
       '<div class="auth-stub-grid">' +
       '<button type="button" class="auth-stub-btn" data-go="authPreviewGu">' +
       '<span class="auth-mono auth-mono-gu">ГУ</span>' +
@@ -402,29 +423,79 @@ function blobToDataUrl(blob) {
   });
 }
 
+const audioMimeAliases = {
+  "audio/x-m4a": "audio/mp4",
+  "audio/m4a": "audio/mp4",
+  "audio/mp3": "audio/mpeg",
+  "audio/wave": "audio/wav",
+  "audio/x-wav": "audio/wav",
+};
+
+const audioExtMime = {
+  ".webm": "audio/webm",
+  ".ogg": "audio/ogg",
+  ".m4a": "audio/mp4",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+};
+
+const allowedAudioMimes = new Set([
+  "audio/webm",
+  "audio/ogg",
+  "audio/mp4",
+  "audio/mpeg",
+  "audio/wav",
+]);
+
+function resolveAudioMime(fileType, filename = "") {
+  const raw = String(fileType || "")
+    .split(";")[0]
+    .trim()
+    .toLowerCase();
+  if (raw) {
+    return Object.hasOwn(audioMimeAliases, raw) ? audioMimeAliases[raw] : raw;
+  }
+  const match = String(filename || "")
+    .toLowerCase()
+    .match(/(\.[a-z0-9]+)$/);
+  return match && Object.hasOwn(audioExtMime, match[1])
+    ? audioExtMime[match[1]]
+    : "";
+}
+
 function encodeSourceToJpeg(source, srcW, srcH, maxSide = 1280, maxBytes = 380 * 1024) {
-  let side = maxSide;
+  if (!(srcW > 0 && srcH > 0)) {
+    throw new Error("Некорректные размеры изображения.");
+  }
+  const sides = [maxSide, 880, 640];
   let dataUrl = "";
   let sizeBytes = 0;
-  for (let pass = 0; pass < 2; pass += 1) {
+  let outW = 0;
+  let outH = 0;
+  for (const side of sides) {
     const scale = Math.min(1, side / Math.max(srcW, srcH));
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(srcW * scale));
     canvas.height = Math.max(1, Math.round(srcH * scale));
+    outW = canvas.width;
+    outH = canvas.height;
     const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Canvas 2D недоступен.");
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
     for (const q of [0.82, 0.68, 0.54, 0.42]) {
       dataUrl = canvas.toDataURL("image/jpeg", q);
+      if (!dataUrl.startsWith("data:image/jpeg;")) {
+        throw new Error("Браузер не поддержал кодирование JPEG.");
+      }
       sizeBytes = dataUrlByteSize(dataUrl);
       if (sizeBytes <= maxBytes) {
-        return { dataUrl, sizeBytes, width: canvas.width, height: canvas.height };
+        return { dataUrl, sizeBytes, width: outW, height: outH };
       }
     }
-    side = 880;
   }
-  return { dataUrl, sizeBytes };
+  return { dataUrl, sizeBytes, width: outW, height: outH };
 }
 
 function encodeImageFileToJpeg(file) {
@@ -450,20 +521,31 @@ function encodeImageFileToJpeg(file) {
 }
 
 function stopVoiceRecording(discard = false) {
-  if (voiceTimerId !== null) {
-    clearInterval(voiceTimerId);
-    voiceTimerId = null;
+  if (discard) {
+    voiceRequestId += 1;
+    voiceStarting = false;
   }
-  if (voiceRecorder && voiceRecorder.state !== "inactive") {
-    if (discard) voiceRecorder._discard = true;
-    try {
-      voiceRecorder.stop();
-    } catch {}
-  }
+  const rec = voiceRecorder;
+  const timer = voiceTimerId;
+  const stream = voiceStream;
   voiceRecorder = null;
-  if (voiceStream) {
-    voiceStream.getTracks().forEach((tr) => tr.stop());
-    voiceStream = null;
+  voiceTimerId = null;
+  voiceStream = null;
+  if (timer !== null) {
+    clearInterval(timer);
+  }
+  if (rec && rec.state !== "inactive") {
+    if (discard) rec._discard = true;
+    try {
+      rec.stop();
+    } catch {
+      if (stream) stream.getTracks().forEach((tr) => tr.stop());
+    }
+    if (discard && stream) {
+      stream.getTracks().forEach((tr) => tr.stop());
+    }
+  } else if (stream) {
+    stream.getTracks().forEach((tr) => tr.stop());
   }
   updateVoiceUi(false);
 }
@@ -491,6 +573,7 @@ async function toggleVoiceRecording() {
     stopVoiceRecording(false);
     return;
   }
+  if (voiceStarting) return;
   if (
     !navigator.mediaDevices ||
     !navigator.mediaDevices.getUserMedia ||
@@ -502,9 +585,16 @@ async function toggleVoiceRecording() {
     }
     return;
   }
+  const reqId = ++voiceRequestId;
+  voiceStarting = true;
+  let stream = null;
   try {
     if (status) status.textContent = "Запрашиваем доступ к микрофону…";
-    voiceStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (reqId !== voiceRequestId || !$("voiceBtn")) {
+      stream.getTracks().forEach((tr) => tr.stop());
+      return;
+    }
     const candidates = [
       "audio/webm;codecs=opus",
       "audio/webm",
@@ -518,31 +608,71 @@ async function toggleVoiceRecording() {
         break;
       }
     }
-    const opts = mime ? { mimeType: mime, audioBitsPerSecond: 32000 } : {};
-    voiceChunks = [];
+    const optAttempts = mime
+      ? [{ mimeType: mime, audioBitsPerSecond: 32000 }, { mimeType: mime }, {}]
+      : [{}];
+    let rec = null;
+    let lastErr = null;
+    for (const opts of optAttempts) {
+      try {
+        rec = new MediaRecorder(stream, opts);
+        break;
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    if (!rec) throw lastErr || new Error("MediaRecorder недоступен.");
+
+    const localStream = stream;
+    const chunks = [];
+    let localSeconds = 0;
+    let timerId = null;
     voiceSeconds = 0;
-    const rec = new MediaRecorder(voiceStream, opts);
+    voiceStream = localStream;
     voiceRecorder = rec;
+    voiceStarting = false;
+
+    const cleanupLocal = () => {
+      const activeTimer = timerId;
+      timerId = null;
+      if (activeTimer !== null) {
+        clearInterval(activeTimer);
+        if (voiceTimerId === activeTimer) voiceTimerId = null;
+      }
+      localStream.getTracks().forEach((tr) => tr.stop());
+      if (voiceStream === localStream) voiceStream = null;
+      if (voiceRecorder === rec) voiceRecorder = null;
+      if (reqId === voiceRequestId) updateVoiceUi(false);
+    };
+
     rec.ondataavailable = (ev) => {
-      if (ev.data && ev.data.size > 0) voiceChunks.push(ev.data);
+      if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+    };
+    rec.onerror = () => {
+      rec._discard = true;
+      cleanupLocal();
+      if (reqId === voiceRequestId && $("voiceStatus")) {
+        $("voiceStatus").textContent =
+          "Ошибка записи с микрофона. Попробуйте ещё раз или выберите аудиофайл ниже.";
+      }
     };
     rec.onstop = async () => {
-      const discarded = Boolean(rec._discard);
-      const chunks = voiceChunks.slice();
-      voiceChunks = [];
-      const dur = Math.max(1, voiceSeconds);
-      if (voiceStream) {
-        voiceStream.getTracks().forEach((tr) => tr.stop());
-        voiceStream = null;
+      const discarded = Boolean(rec._discard) || reqId !== voiceRequestId;
+      const captured = chunks.slice();
+      chunks.length = 0;
+      const dur = Math.max(1, localSeconds);
+      cleanupLocal();
+      if (discarded) return;
+      if (!captured.length) {
+        if ($("voiceStatus")) {
+          $("voiceStatus").textContent =
+            "Запись слишком короткая, попробуйте ещё раз.";
+        }
+        return;
       }
-      if (voiceTimerId !== null) {
-        clearInterval(voiceTimerId);
-        voiceTimerId = null;
-      }
-      updateVoiceUi(false);
-      if (discarded || !chunks.length) return;
-      const outMime = (rec.mimeType || mime || "audio/webm").split(";")[0];
-      const blob = new Blob(chunks, { type: outMime });
+      const outMime =
+        resolveAudioMime(rec.mimeType || mime || "audio/webm") || "audio/webm";
+      const blob = new Blob(captured, { type: outMime });
       if (blob.size > 750 * 1024) {
         if ($("voiceStatus")) {
           $("voiceStatus").textContent =
@@ -558,37 +688,58 @@ async function toggleVoiceRecording() {
           : outMime === "audio/ogg"
             ? "ogg"
             : "webm";
-      const dataUrl = await blobToDataUrl(blob);
-      pendingMedia.audio = {
-        kind: "audio",
-        filename: "golosovoe." + extName,
-        mimeType: outMime,
-        dataUrl,
-        sizeBytes: blob.size,
-        originalSizeBytes: blob.size,
-        exifStripped: false,
-        durationSec: dur,
-      };
-      if ($("voiceStatus")) {
-        $("voiceStatus").textContent =
-          "Голосовое записано (" + fmtSec(dur) + ", " + fmtBytes(blob.size) + ").";
+      try {
+        const dataUrl = await blobToDataUrl(blob);
+        if (reqId !== voiceRequestId) return;
+        pendingMedia.audio = {
+          kind: "audio",
+          filename: "golosovoe." + extName,
+          mimeType: outMime,
+          dataUrl,
+          sizeBytes: blob.size,
+          originalSizeBytes: blob.size,
+          exifStripped: false,
+          durationSec: dur,
+        };
+        if ($("voiceStatus")) {
+          $("voiceStatus").textContent =
+            "Голосовое записано (" +
+            fmtSec(dur) +
+            ", " +
+            fmtBytes(blob.size) +
+            ").";
+        }
+        renderMediaQueue();
+      } catch {
+        if ($("voiceStatus")) {
+          $("voiceStatus").textContent =
+            "Не удалось сохранить запись. Попробуйте ещё раз или выберите аудиофайл ниже.";
+        }
       }
-      renderMediaQueue();
     };
     rec.start(500);
     updateVoiceUi(true);
-    if (status) status.textContent = "Идёт запись (лимит 60 сек)…";
-    voiceTimerId = setInterval(() => {
-      voiceSeconds += 1;
-      updateVoiceUi(true);
-      if (voiceSeconds >= 60) stopVoiceRecording(false);
-    }, 1000);
-  } catch {
-    stopVoiceRecording(true);
-    if (status) {
-      status.textContent =
-        "Нет доступа к микрофону. Вы можете продолжить текстом или выбрать аудиофайл ниже.";
+    if ($("voiceStatus")) {
+      $("voiceStatus").textContent = "Идёт запись (лимит 60 сек)…";
     }
+    timerId = setInterval(() => {
+      localSeconds += 1;
+      voiceSeconds = localSeconds;
+      updateVoiceUi(true);
+      if (localSeconds >= 60) stopVoiceRecording(false);
+    }, 1000);
+    voiceTimerId = timerId;
+  } catch {
+    if (stream) stream.getTracks().forEach((tr) => tr.stop());
+    if (reqId === voiceRequestId) {
+      stopVoiceRecording(true);
+      if ($("voiceStatus")) {
+        $("voiceStatus").textContent =
+          "Нет доступа к микрофону. Вы можете продолжить текстом или выбрать аудиофайл ниже.";
+      }
+    }
+  } finally {
+    if (reqId === voiceRequestId) voiceStarting = false;
   }
 }
 
@@ -621,7 +772,7 @@ function renderMediaQueue() {
             ? fmtBytes(m.originalSizeBytes) + " → " + fmtBytes(m.sizeBytes)
             : fmtBytes(m.sizeBytes);
         const parts = [label, sizeText];
-        if (m.exifStripped) parts.push("JPEG · EXIF удалён");
+        if (m.exifStripped) parts.push("JPEG · EXIF удалён в браузере");
         if (k === "audio" && m.durationSec) parts.push(fmtSec(m.durationSec));
         const preview =
           k === "audio"
@@ -708,11 +859,66 @@ function tokenize(s) {
 }
 
 function escapeHtml(s) {
-  return String(s || "")
+  return String(s ?? "")
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function safeLink(u) {
+  const raw = String(u ?? "").trim();
+  if (!raw) return "#";
+  if (/[\s"'<>`\\\u0000-\u001f\u007f]/.test(raw)) return "#";
+  if (/javascript:/i.test(raw)) return "#";
+  if (raw === "admin.html" || raw === "variants.html") return raw;
+  if (
+    raw.startsWith("files/") &&
+    raw.length > 6 &&
+    !raw.includes("//") &&
+    !raw.includes("..")
+  ) {
+    return raw;
+  }
+  if (/^tel:\+?[0-9()\-.,;]+$/i.test(raw)) return raw;
+  if (/^https?:\/\/[^/]/i.test(raw)) {
+    try {
+      const parsed = new URL(raw);
+      if (
+        (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+        parsed.hostname
+      ) {
+        return raw;
+      }
+    } catch {
+      return "#";
+    }
+  }
+  return "#";
+}
+
+function safeAssetSrc(u) {
+  const raw = String(u ?? "").trim();
+  if (
+    raw.startsWith("assets/") &&
+    raw.length > 7 &&
+    !raw.includes("//") &&
+    !raw.includes("..") &&
+    !/[\s"'<>`\\\u0000-\u001f\u007f]/.test(raw)
+  ) {
+    return raw;
+  }
+  return safeLink(raw);
+}
+
+function pluralRu(n, one, few, many) {
+  const abs = Math.abs(Number(n) || 0);
+  const mod10 = abs % 10;
+  const mod100 = abs % 100;
+  if (mod10 === 1 && mod100 !== 11) return one;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few;
+  return many;
 }
 
 function hasAnyStem(words, stems) {
@@ -752,9 +958,9 @@ const base = "https://admnesterov.ru/",
 function ext(link, label) {
   return (
     '<a href="' +
-    link +
+    escapeHtml(safeLink(link)) +
     '" rel="noopener noreferrer" target="_blank"><span>' +
-    label +
+    escapeHtml(label) +
     '<span class="sr-only"> (откроется в новой вкладке)</span></span>' +
     svg("out") +
     "</a>"
@@ -762,15 +968,16 @@ function ext(link, label) {
 }
 
 function row(k, t, s = "", c = "right") {
+  const iconKey = Object.hasOwn(paths, c) ? c : "right";
   return (
     '<button type="button" class="row" data-go="' +
-    k +
+    escapeHtml(k) +
     '"><span><b>' +
-    t +
+    escapeHtml(t) +
     "</b>" +
-    (s ? "<small>" + s + "</small>" : "") +
+    (s ? "<small>" + escapeHtml(s) + "</small>" : "") +
     "</span>" +
-    svg(c) +
+    svg(iconKey) +
     "</button>"
   );
 }
@@ -879,25 +1086,40 @@ const departments = [
 ];
 
 function fmtTel(num) {
-  return "+7 (40144) " + num[0] + "-" + num.slice(1, 3) + "-" + num.slice(3);
+  const s = String(num ?? "");
+  return "+7 (40144) " + (s[0] || "") + "-" + s.slice(1, 3) + "-" + s.slice(3);
 }
 
-function contact([name, num, , meta]) {
+function deptTelHref(num) {
+  const s = String(num ?? "").trim();
+  if (!/^[\d\s()-]+$/.test(s)) return "#";
+  const digits = s.replace(/\D/g, "");
+  if (!digits) return "#";
+  if (digits.length === 11 && (digits.startsWith("7") || digits.startsWith("8"))) {
+    return safeLink("tel:+7" + digits.slice(1));
+  }
+  return safeLink("tel:+740144" + digits);
+}
+
+function contact(dept) {
+  if (!dept) return "";
+  const [name, num, , meta] = dept;
   const tel = fmtTel(num);
+  const href = deptTelHref(num);
   return (
     '<section class="dept"><h3>' +
-    name +
+    escapeHtml(name) +
     "</h3>" +
-    (meta ? '<p class="dept-meta">' + meta + "</p>" : "") +
-    '<a href="tel:+740144' +
-    num +
+    (meta ? '<p class="dept-meta">' + escapeHtml(meta) + "</p>" : "") +
+    '<a href="' +
+    escapeHtml(href) +
     '" aria-label="Позвонить. ' +
-    name +
+    escapeHtml(name) +
     ", " +
-    tel +
+    escapeHtml(tel) +
     '">' +
     svg("phone") +
-    tel +
+    escapeHtml(tel) +
     "</a></section>"
   );
 }
@@ -1099,7 +1321,7 @@ function matchDocs(q, { partial = false } = {}) {
   if (!parsed.rawNorm) return partial ? docs.map((_, i) => i) : [];
   const res = [];
   docs.forEach((doc, i) => {
-    const strictHit = docRules[i](parsed);
+    const strictHit = docRules[i] ? docRules[i](parsed) : false;
     const partialHit =
       partial &&
       parsed.rawNorm.length >= 2 &&
@@ -1145,11 +1367,11 @@ function demoQueriesBlock() {
       .map(
         ([qText, hint]) =>
           '<button type="button" class="row" data-qfill="' +
-          qText +
+          escapeHtml(qText) +
           '"><span><b>' +
-          qText +
+          escapeHtml(qText) +
           "</b><small>" +
-          hint +
+          escapeHtml(hint) +
           "</small></span>" +
           svg("search") +
           "</button>",
@@ -1179,24 +1401,26 @@ const docEvidence = {
 
 function searchDocCard(i) {
   const [num, title, date, txt, link] = docs[i];
-  const [, size, pages, pubDate] = documentsByNumber[num];
-  const ev = docEvidence[num];
-  const shortLink = link.replace(/^https?:\/\//, "");
+  const [, size, pages, pubDate] = Object.hasOwn(documentsByNumber, num)
+    ? documentsByNumber[num]
+    : ["", "", "", ""];
+  const ev = Object.hasOwn(docEvidence, num) ? docEvidence[num] : null;
+  const shortLink = String(link ?? "").replace(/^https?:\/\//, "");
   return (
     '<article class="search-doc">' +
     row("doc" + i, title, "Постановление № " + num + " · от " + date) +
     '<p class="search-doc-txt">' +
-    txt +
+    escapeHtml(txt) +
     "</p>" +
     '<div class="search-doc-src">' +
     ext(link, "Источник: " + shortLink) +
     '<span class="search-doc-meta">PDF · ' +
-    size +
+    escapeHtml(size) +
     " · " +
-    pages +
-    (ev ? " · сверено по " + ev.pages : "") +
+    escapeHtml(pages) +
+    (ev ? " · сверено по " + escapeHtml(ev.pages) : "") +
     " · опубл. " +
-    pubDate +
+    escapeHtml(pubDate) +
     "</span></div></article>"
   );
 }
@@ -1321,13 +1545,14 @@ function matchDept(q, { partial = false } = {}) {
   if (!norm) return partial ? departments : [];
   const digits = norm.replace(/\D/g, "");
   return departments.filter(([name, num, keys], idx) => {
+    const numStr = String(num ?? "");
     if (
       digits.length >= (partial ? 2 : 4) &&
-      (num.includes(digits) || ("740144" + num).includes(digits))
+      (numStr.includes(digits) || ("740144" + numStr).includes(digits))
     ) {
       return true;
     }
-    if (deptRules[idx](parsed)) return true;
+    if (deptRules[idx] && deptRules[idx](parsed)) return true;
     if (partial) {
       const nameNorm = normalizeText(name);
       if (nameNorm.includes(norm)) return true;
@@ -1591,33 +1816,33 @@ function initVariantBIndex() {
     if (item.go) {
       ctl =
         '<button class="idx-act" data-go="' +
-        item.go +
+        escapeHtml(item.go) +
         '">' +
-        item.action +
+        escapeHtml(item.action) +
         svg("right") +
         "</button>";
     } else if (item.href) {
       ctl =
         '<a class="idx-act" href="' +
-        item.href +
+        escapeHtml(safeLink(item.href)) +
         '">' +
-        item.action +
+        escapeHtml(item.action) +
         svg("phone") +
         "</a>";
     } else if (item.ext) {
       ctl =
         '<a class="idx-act" href="' +
-        item.ext +
+        escapeHtml(safeLink(item.ext)) +
         '" target="_blank" rel="noopener noreferrer">' +
-        item.action +
+        escapeHtml(item.action) +
         svg("out") +
         "</a>";
     }
     return (
       '<li class="idx-row"><div class="idx-main"><span class="idx-title">' +
-      item.title +
+      escapeHtml(item.title) +
       '</span><span class="idx-meta">' +
-      item.meta +
+      escapeHtml(item.meta) +
       "</span></div>" +
       ctl +
       "</li>"
@@ -1748,23 +1973,58 @@ function directory(initialQuery = "") {
   }
 }
 
+function updateDraftRouteHint() {
+  const hint = $("draftRouteHint");
+  if (!hint) return;
+  const text = (draft || "").trim();
+  if (text.length < 5) {
+    hint.innerHTML = "";
+    return;
+  }
+  const auto = classifyForStaff(text);
+  const topic = staffTopics.find((t) => t[0] === auto.topicId) || staffTopics[5];
+  const dept = departments[topic[2]] || departments[0];
+  const deptName = dept ? dept[0] : "";
+  const deptTel = dept ? fmtTel(dept[1]) : "";
+  const reasonText =
+    auto.topicId === "other"
+      ? "Точного совпадения нет — потребуется проверка в приёмной."
+      : auto.reason;
+  hint.innerHTML =
+    "<span>Предварительно: <b>" +
+    escapeHtml(topic[1]) +
+    "</b>" +
+    (deptName ? " · " + escapeHtml(deptName) : "") +
+    (deptTel ? " (" + escapeHtml(deptTel) + ")" : "") +
+    "</span><small>" +
+    escapeHtml(reasonText) +
+    "</small>";
+}
+
 function reportForm(prefillQuery = "") {
   const incoming = String(prefillQuery || "")
     .replace(/\s+/g, " ")
     .trim();
+  const noSendFull = apiReady
+    ? "Сайт не отправляет обращение в официальную приёмную — текст хранится только до обновления страницы (ниже можно отдельно отправить учебную заявку в локальную CRM)."
+    : "Сайт не отправляет обращение — текст хранится только до обновления страницы.";
+  const noSendShort = apiReady
+    ? "Сайт не отправляет обращение в официальную приёмную."
+    : "Сайт не отправляет обращение.";
   let transferNotice = "";
   if (incoming) {
     if (!draft.trim()) {
       draft = incoming;
-      transferNotice =
-        "Запрос перенесён в черновик. Сайт не отправляет обращение — текст хранится только до обновления страницы.";
+      transferNotice = "Запрос перенесён в черновик. " + noSendFull;
     } else if (normalizeText(draft).includes(normalizeText(incoming))) {
       transferNotice =
-        "Этот запрос уже есть в черновике, ранее введённый текст сохранён. Сайт не отправляет обращение.";
+        "Этот запрос уже есть в черновике, ранее введённый текст сохранён. " +
+        noSendShort;
     } else {
       draft = draft.replace(/\s+$/, "") + "\n\n" + incoming;
       transferNotice =
-        "Запрос добавлен в конец черновика, ранее введённый текст сохранён. Сайт не отправляет обращение.";
+        "Запрос добавлен в конец черновика, ранее введённый текст сохранён. " +
+        noSendShort;
     }
   }
   const authBarHtml =
@@ -1787,13 +2047,16 @@ function reportForm(prefillQuery = "") {
       "</p>" +
       authBarHtml +
       '<label for="draft">Что произошло и где?</label><textarea rows="4" id="draft" placeholder="Укажите населённый пункт и ориентир"></textarea>' +
+      '<div id="draftRouteHint" class="draft-route-hint" aria-live="polite"></div>' +
       '<div id="draftActions"><button data-go="sample"><u>Добавить пример</u></button><button data-go="clear"><u>Очистить текст</u></button></div>' +
       '<button class="primary" data-go="copy">Скопировать текст</button><div id="notice" role="status"></div>' +
       (apiReady
         ? '<section class="search-block search-appeal">' +
           '<h3 class="search-label">Учебная подача в локальную CRM (SQLite)</h3>' +
           '<p class="note">Заявка и подготовленные ниже фото/кадр/голосовое (до 3 файлов) сохранятся в локальной БД прототипа (без реальных ПДн и без отправки в официальную приёмную) и сразу появятся в кабинете сотрудника.</p>' +
-          '<button type="button" class="primary" data-go="submitDemoReport">Отправить учебную заявку в CRM</button>' +
+          '<button type="button" class="primary" data-go="submitDemoReport"' +
+          (isSubmittingReport ? " disabled" : "") +
+          ">Отправить учебную заявку в CRM</button>" +
           '<div id="crmResult" role="status"></div>' +
           '<details class="source-check"><summary>Проверить статус учебной заявки по номеру и коду</summary>' +
           '<div style="padding:8px 14px 14px">' +
@@ -1816,7 +2079,11 @@ function reportForm(prefillQuery = "") {
       "</div>" +
       '<div class="media-section">' +
       "<h4>Голосовое сообщение (необязательно, до 60 сек)</h4>" +
-      '<p class="note" id="voicehint">Автоматической расшифровки речи нет — сотрудник прослушает запись в кабинете CRM. Если микрофона нет, прикрепите готовый аудиофайл до 750 КБ.</p>' +
+      '<p class="note" id="voicehint">' +
+      (apiReady
+        ? "Автоматической расшифровки речи нет — сотрудник прослушает запись в кабинете CRM. Если микрофона нет, прикрепите готовый аудиофайл до 750 КБ."
+        : "Автоматической расшифровки речи нет — в статическом режиме запись можно только скачать на устройство.") +
+      "</p>" +
       '<div class="voice-row"><button type="button" class="secondary" id="voiceBtn" data-go="toggleVoice">' +
       svg("mic") +
       '<span>Записать голосовое</span></button><span id="voiceTimer" class="sub"></span></div>' +
@@ -1842,15 +2109,35 @@ function reportForm(prefillQuery = "") {
   $("draft").oninput = (e) => {
     draft = e.target.value;
     $("notice").textContent = "";
+    if (draftHintTimer !== null) clearTimeout(draftHintTimer);
+    draftHintTimer = setTimeout(() => {
+      draftHintTimer = null;
+      updateDraftRouteHint();
+    }, 150);
   };
+  if (draft.trim().length >= 5) updateDraftRouteHint();
   renderMediaQueue();
   $("photoFile").onchange = async (e) => {
     const file = e.target.files[0];
     const st = $("photoStatus");
     if (st) st.textContent = "";
     if (!file) return;
-    if (!file.type.startsWith("image/") || file.size > 20 * 1024 * 1024) {
-      if (st) st.textContent = "Выберите изображение до 20 МБ.";
+    const rawType = String(file.type || "")
+      .split(";")[0]
+      .trim()
+      .toLowerCase();
+    const isSvg = rawType === "image/svg+xml" || /\.svgz?$/i.test(file.name || "");
+    if (file.size === 0) {
+      if (st) st.textContent = "Файл пустой. Выберите другое изображение.";
+      e.target.value = "";
+      return;
+    }
+    if (isSvg || !rawType.startsWith("image/") || file.size > 20 * 1024 * 1024) {
+      if (st) {
+        st.textContent = isSvg
+          ? "Формат SVG не поддерживается. Выберите растровое фото до 20 МБ."
+          : "Выберите изображение до 20 МБ.";
+      }
       e.target.value = "";
       return;
     }
@@ -1875,7 +2162,11 @@ function reportForm(prefillQuery = "") {
       };
       if (st) {
         st.textContent =
-          "Готово: " + fmtBytes(file.size) + " → " + fmtBytes(encoded.sizeBytes) + " (JPEG, EXIF удалён).";
+          "Готово: " +
+          fmtBytes(file.size) +
+          " → " +
+          fmtBytes(encoded.sizeBytes) +
+          " (JPEG, EXIF удалён в браузере).";
       }
       renderMediaQueue();
     } catch {
@@ -1888,16 +2179,21 @@ function reportForm(prefillQuery = "") {
     const st = $("voiceStatus");
     if (st) st.textContent = "";
     if (!file) return;
-    const allowedAudio = ["audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg", "audio/wav", "audio/x-wav"];
-    const rawMime = (file.type || "").split(";")[0].toLowerCase();
-    const normMime = rawMime === "audio/x-wav" ? "audio/wav" : rawMime;
-    if (!allowedAudio.includes(rawMime) || file.size > 750 * 1024) {
+    if (file.size === 0) {
+      if (st) st.textContent = "Файл пустой. Выберите другой аудиофайл.";
+      e.target.value = "";
+      return;
+    }
+    const normMime = resolveAudioMime(file.type, file.name);
+    if (!allowedAudioMimes.has(normMime) || file.size > 750 * 1024) {
       if (st) st.textContent = "Выберите аудиофайл (WebM, OGG, M4A, MP3 или WAV) до 750 КБ.";
       e.target.value = "";
       return;
     }
     try {
-      const dataUrl = await blobToDataUrl(file);
+      const normalizedBlob =
+        file.type === normMime ? file : file.slice(0, file.size, normMime);
+      const dataUrl = await blobToDataUrl(normalizedBlob);
       pendingMedia.audio = {
         kind: "audio",
         filename: (file.name || "audio").slice(0, 60),
@@ -1924,7 +2220,7 @@ function reportForm(prefillQuery = "") {
       e.target.value = "";
       return;
     }
-    clearFile();
+    clearVideoUrl();
     url = URL.createObjectURL(file);
     $("preview").innerHTML =
       '<video controls playsinline preload="auto" aria-label="Предпросмотр видео"></video><button class="primary" data-go="save">Сохранить кадр в JPG</button><button data-go="del">Убрать видео</button>';
@@ -1954,6 +2250,13 @@ function frame() {
     link.href = encoded.dataUrl;
     link.download = "nesterov-kadr.jpg";
     link.click();
+    if (encoded.sizeBytes > 750 * 1024) {
+      $("resultFile").textContent =
+        "Кадр сохранён в загрузки (nesterov-kadr.jpg, " +
+        fmtBytes(encoded.sizeBytes) +
+        "), но даже после сжатия он больше 750 КБ и не добавлен в очередь файлов заявки.";
+      return;
+    }
     pendingMedia.video_frame = {
       kind: "video_frame",
       filename: "nesterov-kadr.jpg",
@@ -2011,24 +2314,71 @@ function list(q) {
   return cards(matchDocs(q, { partial: true }).map((i) => catalog[i]));
 }
 
-function clearFile() {
+function clearVideoUrl() {
   if (url) URL.revokeObjectURL(url);
   url = "";
-  if (voiceRecorder) stopVoiceRecording(true);
 }
 
 if (d) {
   d.onclose = () => {
     if (!d.open) {
-      clearFile();
+      clearVideoUrl();
+      stopVoiceRecording(true);
+      if (draftHintTimer !== null) {
+        clearTimeout(draftHintTimer);
+        draftHintTimer = null;
+      }
       box.replaceChildren();
+      const trigger = lastDialogTrigger;
+      lastDialogTrigger = null;
+      if (trigger && trigger.isConnected && typeof trigger.focus === "function") {
+        const restore = () => {
+          if (!d.open && trigger.isConnected) {
+            try {
+              trigger.focus({ preventScroll: true });
+            } catch {}
+          }
+        };
+        restore();
+        queueMicrotask(restore);
+      }
     }
   };
 }
 
 function show(t, content) {
   if (!d) return;
-  clearFile();
+  if (!d.open) {
+    const active = document.activeElement;
+    const searchForm = $("search");
+    if (
+      active &&
+      (active.id === "query" || (searchForm && searchForm.contains(active)))
+    ) {
+      lastDialogTrigger = $("query") || active;
+    } else if (
+      lastDialogTrigger &&
+      lastDialogTrigger.isConnected &&
+      lastDialogTrigger !== document.body &&
+      lastDialogTrigger !== document.documentElement
+    ) {
+      // уже зафиксирован триггер клика (актуально для WebKit на macOS)
+    } else if (
+      active &&
+      active !== document.body &&
+      active !== document.documentElement
+    ) {
+      lastDialogTrigger = active;
+    } else {
+      lastDialogTrigger = null;
+    }
+  }
+  clearVideoUrl();
+  stopVoiceRecording(true);
+  if (draftHintTimer !== null) {
+    clearTimeout(draftHintTimer);
+    draftHintTimer = null;
+  }
   $("title").textContent = t;
   box.innerHTML = content;
   if (!d.open) d.showModal();
@@ -2245,11 +2595,11 @@ function staffDemo(statusMsg = "") {
         .map(
           ([id, label]) =>
             '<option value="' +
-            id +
+            escapeHtml(id) +
             '"' +
             (id === activeTopic[0] ? " selected" : "") +
             ">" +
-            label +
+            escapeHtml(label) +
             "</option>",
         )
         .join("") +
@@ -2257,7 +2607,7 @@ function staffDemo(statusMsg = "") {
       contact(dept) +
       "<h3>Возможное совпадение с другой заявкой</h3>" +
       '<p class="note">Учебная заявка #УЧ-14 · п. Краснолесье · Нет освещения у автобусной остановки (14 декабря). ' +
-      mergeText +
+      escapeHtml(mergeText) +
       "</p>" +
       '<div class="staff-actions">' +
       '<button type="button" data-go="staffLink" aria-pressed="' +
@@ -2289,7 +2639,7 @@ function staffDemo(statusMsg = "") {
       "Сотрудник изменил тему на «" +
         nextTopic[1] +
         "» → " +
-        departments[nextTopic[2]][0] +
+        (departments[nextTopic[2]] ? departments[nextTopic[2]][0] : "") +
         ".",
     );
     staffDemo("Тема обновлена: «" + nextTopic[1] + "».");
@@ -2355,7 +2705,10 @@ const publicationDeadlines = {
 };
 
 function publicationValidityNote(postId) {
-  const info = publicationDeadlines[postId];
+  const key = String(postId ?? "");
+  const info = Object.hasOwn(publicationDeadlines, key)
+    ? publicationDeadlines[key]
+    : null;
   if (!info) return "";
   const nowIso = new Date().toISOString().slice(0, 10);
   const expired = nowIso > info.until;
@@ -2363,7 +2716,7 @@ function publicationValidityNote(postId) {
     '<div class="info"><b>' +
     (expired ? "Срок приёма истёк" : "Срок актуальности") +
     "</b><br>" +
-    info.label +
+    escapeHtml(info.label) +
     (expired
       ? ". Проверьте более свежие извещения на admnesterov.ru."
       : " (сверено по тексту извещения на admnesterov.ru).") +
@@ -2377,26 +2730,33 @@ const documentsByNumber = {
   1441: ["files/1441.pdf", "3,8 МБ", "8 страниц", "19 ноября 2026"],
 };
 function downloadDocument(num) {
-  const [src, size, pages, publicationDate] = documentsByNumber[num];
-  const openFile = location.protocol === "file:" && src.startsWith("files/");
+  const key = String(num ?? "");
+  const entry = Object.hasOwn(documentsByNumber, key)
+    ? documentsByNumber[key]
+    : null;
+  if (!entry) return "";
+  const [src, size, pages, publicationDate] = entry;
+  const safeSrc = safeLink(src);
+  const openFile = location.protocol === "file:" && safeSrc.startsWith("files/");
+  const safeNum = key.replace(/[^0-9A-Za-z_-]/g, "") || "doc";
   const attrs = openFile
     ? 'target="_blank" rel="noopener noreferrer"'
-    : 'download="postanovlenie-' + num + '.pdf"';
+    : 'download="postanovlenie-' + escapeHtml(safeNum) + '.pdf"';
   return (
     '<p class="note">Опубликовано ' +
-    publicationDate +
+    escapeHtml(publicationDate) +
     '</p><a class="doc-download" ' +
     attrs +
     ' href="' +
-    src +
+    escapeHtml(safeSrc) +
     '">' +
     svg("doc") +
     "<span>" +
     (openFile ? "Открыть" : "Скачать") +
     " PDF · " +
-    size +
+    escapeHtml(size) +
     " · " +
-    pages +
+    escapeHtml(pages) +
     "</span></a>"
   );
 }
@@ -2456,7 +2816,11 @@ function matchPublications(q, excludeDoc0) {
 }
 
 function newsRow(item, index) {
-  return row("story" + index, item[3], item[1] + " · " + item[2]);
+  return row(
+    "story" + index,
+    String(item[3] ?? ""),
+    String(item[1] ?? "") + " · " + String(item[2] ?? ""),
+  );
 }
 function go(k, photoIndex) {
   if (/^story[0-9]+$/.test(k)) {
@@ -2464,19 +2828,22 @@ function go(k, photoIndex) {
     if (!item) return;
     const [post, date, category, title, summary] = item;
     return show(
-      title,
+      String(title ?? ""),
       '<p class="sub">' +
-        date +
+        escapeHtml(date) +
         " · " +
-        category +
+        escapeHtml(category) +
         "</p><p>" +
-        summary +
+        escapeHtml(summary) +
         "</p>" +
         publicationValidityNote(post) +
         (post === "55975"
           ? row("doc0", "Постановление № 1526", "Карточка и PDF")
           : "") +
-        ext(base + "?p=" + post, "Читать на сайте администрации") +
+        ext(
+          base + "?p=" + encodeURIComponent(String(post ?? "")),
+          "Читать на сайте администрации",
+        ) +
         row("news", "Все новости и извещения"),
     );
   }
@@ -2493,17 +2860,19 @@ function go(k, photoIndex) {
   if (k.startsWith("loc")) return selectPlace(Number(k.slice(3)));
   if (k.match(/^doc[0-2]$/)) {
     const [num, t, date, txt, link] = docs[+k[3]];
-    const ev = docEvidence[num];
+    const ev = Object.hasOwn(docEvidence, String(num ?? ""))
+      ? docEvidence[String(num ?? "")]
+      : null;
     return show(
       "Постановление № " + num,
       '<p class="sub">' +
-        date +
-        (ev ? " · Сверено по " + ev.pages : "") +
+        escapeHtml(date) +
+        (ev ? " · Сверено по " + escapeHtml(ev.pages) : "") +
         "</p><h3>" +
-        t +
+        escapeHtml(t) +
         '</h3><div class="info"><b>Коротко о документе</b><br>' +
-        txt +
-        (ev ? "<br><small>" + ev.limit + "</small>" : "") +
+        escapeHtml(txt) +
+        (ev ? "<br><small>" + escapeHtml(ev.limit) + "</small>" : "") +
         "</div>" +
         downloadDocument(num) +
         ext(link, "Страница постановления на сайте администрации") +
@@ -2625,7 +2994,7 @@ function go(k, photoIndex) {
                 .filter((item) => item[1] === divIdx);
               return (
                 '<p class="note" style="padding:8px 14px 0"><b>' +
-                divName +
+                escapeHtml(divName) +
                 "</b></p>" +
                 items
                   .map(([name, , idx]) =>
@@ -2721,12 +3090,14 @@ function go(k, photoIndex) {
             : "") +
           ext(base, "Администрация округа"),
       );
-    case "about":
+    case "about": {
+      const pubCount = publications.length;
+      const pubWord = pluralRu(pubCount, "публикация", "публикации", "публикаций");
       return show(
         "О прототипе и проверке",
         '<div class="info"><b>Статус и безопасность</b><br>' +
           (apiReady
-            ? "Подключён локальный бэкенд SQLite (режим CRM и CMS): каталог загружен из БД, доступна учебная подача заявок и кабинет сотрудника. Официальная подача по 59-ФЗ — через admnesterov.ru."
+            ? "Подключён локальный бэкенд SQLite (режим CRM и CMS): каталог загружен из БД, доступна учебная подача заявок (до 3 вложений: фото и кадр из видео в JPEG с удалением EXIF в браузере, а также голосовое) и кабинет сотрудника. Официальная подача по 59-ФЗ — через admnesterov.ru."
             : "Локальный статический прототип портала Нестеровского округа. Обращения сайтом не отправляются, черновик хранится в браузере только до обновления страницы, видео обрабатывается локально (0 внешних HTTP-запросов, 0 ₽ на запрос).") +
           "</div>" +
           (apiReady
@@ -2735,7 +3106,11 @@ function go(k, photoIndex) {
               "<span>Открыть кабинет сотрудника (CRM и CMS)</span></a>"
             : "") +
           "<h3>Сверенная база на 15 декабря 2026 года</h3>" +
-          "<p>3 постановления PDF с контрольными суммами (№ 1526, 1495, 1441), 6 публикаций admnesterov.ru, 9 отделов администрации с проверенными адресами и графиками, запись эфира 7 августа 2026 года (32:31) и гид по округу.</p>" +
+          "<p>3 постановления PDF с контрольными суммами (№ 1526, 1495, 1441), " +
+          escapeHtml(pubCount) +
+          " " +
+          escapeHtml(pubWord) +
+          " admnesterov.ru, 9 отделов администрации с проверенными адресами и графиками, 53 населённых пункта округа, запись эфира 7 августа 2026 года (32:31) и гид по округу.</p>" +
           demoQueriesBlock() +
           row(
             "staff",
@@ -2746,6 +3121,7 @@ function go(k, photoIndex) {
           "<p>Подтверждение прав на локальные фото и символику, ручная расшифровка эфира с таймкодами, согласование официального канала подачи обращений по 59-ФЗ и регламента ПДн, а при масштабировании каталога — серверный адаптер поиска с обязательной проверкой цитат.</p>" +
           '<button type="button" class="secondary" data-go="close">Закрыть</button>',
       );
+    }
     case "docs":
       show(
         "Документы",
@@ -2787,15 +3163,24 @@ function go(k, photoIndex) {
     }
     case "clear":
       draft = "";
+      lastSubmitSig = "";
+      lastSubmitKey = "";
+      if (draftHintTimer !== null) {
+        clearTimeout(draftHintTimer);
+        draftHintTimer = null;
+      }
       $("draft").value = "";
+      updateDraftRouteHint();
       $("draft").focus();
       $("notice").textContent = "Текст удалён.";
       return;
     case "save":
       return frame();
     case "del":
-      clearFile();
-      $("resultFile").textContent = "Видео убрано.";
+      clearVideoUrl();
+      $("resultFile").textContent = pendingMedia.video_frame
+        ? "Видео убрано. Ранее сохранённый кадр остался в очереди файлов выше."
+        : "Видео убрано.";
       $("file").value = "";
       $("preview").innerHTML = "";
       $("file").focus();
@@ -2836,6 +3221,8 @@ function go(k, photoIndex) {
       return openAuthDialog();
     case "authLogout":
       demoAuth = null;
+      sessionTickets = [];
+      lastTicket = null;
       saveDemoSession();
       syncAuthUi();
       return openAuthDialog();
@@ -2879,7 +3266,7 @@ function go(k, photoIndex) {
         card.querySelector("strong").textContent,
         photo.outerHTML +
           "<p>" +
-          card.querySelector(".p-place-body span").textContent +
+          escapeHtml(card.querySelector(".p-place-body span").textContent) +
           "</p>" +
           contact(departments[3]) +
           row("visit", "Гид по округу"),
@@ -2904,9 +3291,9 @@ function go(k, photoIndex) {
       const placeName = currentPlaceName();
       const image = guide.photo
         ? '<img class="guide-photo" src="' +
-          guide.photo +
+          escapeHtml(safeAssetSrc(guide.photo)) +
           '" alt="' +
-          guide.photoAlt +
+          escapeHtml(guide.photoAlt) +
           '">'
         : "";
       let guideNote =
@@ -2918,7 +3305,7 @@ function go(k, photoIndex) {
           guide.divName +
           ". Подтверждённых фото и маршрутов в прототипе пока нет; актуальные контакты и публикации доступны на сайте администрации.";
         extraGuide =
-          (guide.storyIdx !== null
+          (guide.storyIdx !== null && publications[guide.storyIdx]
             ? newsRow(publications[guide.storyIdx], guide.storyIdx)
             : "") +
           ext(
@@ -2972,15 +3359,15 @@ function go(k, photoIndex) {
       return show(
         "Гид по округу",
         '<p class="sub">' +
-          placeName +
+          escapeHtml(placeName) +
           "</p><h3>" +
-          guide.title +
+          escapeHtml(guide.title) +
           "</h3>" +
           image +
           "<p>" +
-          guide.text +
+          escapeHtml(guide.text) +
           '</p><div class="info">' +
-          guideNote +
+          escapeHtml(guideNote) +
           "</div>" +
           row("guidePlace", "Выбрать населённый пункт") +
           contact(departments[3]) +
@@ -3008,7 +3395,10 @@ document.addEventListener("click", (e) => {
     return;
   }
   const b = e.target.closest("[data-go]");
-  if (b) go(b.dataset.go, b.dataset.photo);
+  if (b) {
+    if (d && !d.open && !d.contains(b)) lastDialogTrigger = b;
+    go(b.dataset.go, b.dataset.photo);
+  }
   else if (d && e.target === d) {
     const r = d.getBoundingClientRect();
     if (
@@ -3159,14 +3549,14 @@ if ($("search")) {
       if (parsed.removedLandmarks.length > 0) {
         auditNotes.push(
           "Ориентир отделён от темы («" +
-            parsed.removedLandmarks.map(escapeHtml).join("», «") +
+            parsed.removedLandmarks.join("», «") +
             "»), чтобы не подставлять лишние отделы и документы.",
         );
       }
       if (matchedDocs.length > 0) {
         matchedDocs.forEach((docIdx) => {
-          const num = docs[docIdx][0];
-          const ev = docEvidence[num];
+          const num = String(docs[docIdx][0] ?? "");
+          const ev = Object.hasOwn(docEvidence, num) ? docEvidence[num] : null;
           if (ev) {
             auditNotes.push(
               "Постановление № " + num + " (" + ev.pages + "): " + ev.limit,
@@ -3191,7 +3581,7 @@ if ($("search")) {
       }
       const verificationDetails =
         '<details class="source-check"><summary>Как подобран результат и границы проверки</summary><ul>' +
-        auditNotes.map((line) => "<li>" + line + "</li>").join("") +
+        auditNotes.map((line) => "<li>" + escapeHtml(line) + "</li>").join("") +
         "</ul></details>";
 
       if (!hasMatch) {
@@ -3276,7 +3666,24 @@ const ticketStatusLabels = {
   resolved: "Решена",
 };
 
+function pendingMediaSignature() {
+  return ["photo", "video_frame", "audio"]
+    .map((s) =>
+      pendingMedia[s]
+        ? s +
+          ":" +
+          pendingMedia[s].filename +
+          ":" +
+          pendingMedia[s].sizeBytes +
+          ":" +
+          pendingMedia[s].dataUrl.slice(-16)
+        : "",
+    )
+    .join("|");
+}
+
 async function submitDemoReport() {
+  if (isSubmittingReport) return;
   const out = $("crmResult");
   if (!out) return;
   let text = (draft || "").trim();
@@ -3289,9 +3696,13 @@ async function submitDemoReport() {
       return;
     }
   }
+  const btn = document.querySelector('dialog [data-go="submitDemoReport"]');
+  isSubmittingReport = true;
+  if (btn) btn.disabled = true;
+
   const locality = currentPlaceName();
   const authStub = demoAuth ? demoAuth.provider : "";
-  const sig = locality + "||" + authStub + "||" + text;
+  const sig = locality + "||" + authStub + "||" + text + "||" + pendingMediaSignature();
   if (sig !== lastSubmitSig) {
     lastSubmitSig = sig;
     lastSubmitKey =
@@ -3309,7 +3720,7 @@ async function submitDemoReport() {
         idempotencyKey: lastSubmitKey,
       }),
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       out.textContent = data.error || "Не удалось сохранить учебную заявку.";
       return;
@@ -3334,13 +3745,13 @@ async function submitDemoReport() {
       out.textContent = "Загружаем вложение: " + m.filename + "…";
       try {
         const upRes = await fetch(
-          "/api/reports/" +
-            encodeURIComponent(data.id) +
-            "/attachments?token=" +
-            encodeURIComponent(data.trackToken),
+          "/api/reports/" + encodeURIComponent(data.id) + "/attachments",
           {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: {
+              "Content-Type": "application/json",
+              "X-Track-Token": String(data.trackToken || ""),
+            },
             body: JSON.stringify({
               kind: m.kind,
               filename: m.filename,
@@ -3349,6 +3760,7 @@ async function submitDemoReport() {
               originalSizeBytes: m.originalSizeBytes,
               exifStripped: m.exifStripped,
               durationSec: m.durationSec,
+              idempotencyKey: lastSubmitKey + "-" + slot,
             }),
           },
         );
@@ -3364,9 +3776,19 @@ async function submitDemoReport() {
       }
     }
     if (uploadedCount > 0) {
-      if ($("photoFile")) $("photoFile").value = "";
-      if ($("audioFile")) $("audioFile").value = "";
+      if (!pendingMedia.photo && $("photoFile")) $("photoFile").value = "";
+      if (!pendingMedia.audio && $("audioFile")) $("audioFile").value = "";
       renderMediaQueue();
+    }
+    if (uploadErrors.length === 0) {
+      lastSubmitSig = "";
+      lastSubmitKey = "";
+      if ($("preview")) $("preview").innerHTML = "";
+      if ($("file")) $("file").value = "";
+      clearVideoUrl();
+    } else {
+      lastSubmitSig =
+        locality + "||" + authStub + "||" + text + "||" + pendingMediaSignature();
     }
 
     out.innerHTML =
@@ -3400,12 +3822,18 @@ async function submitDemoReport() {
       "<span>Открыть заявку в CRM сотрудника</span></a>";
   } catch {
     out.textContent = "Сервер CRM недоступен. Используйте копирование черновика.";
+  } finally {
+    isSubmittingReport = false;
+    if (btn) btn.disabled = false;
+    const curBtn = document.querySelector('dialog [data-go="submitDemoReport"]');
+    if (curBtn) curBtn.disabled = false;
   }
 }
 
 async function checkTicketStatus() {
   const out = $("trackResult");
   if (!out) return;
+  out.onclick = null;
   const id = ($("trackId") ? $("trackId").value : "").trim();
   const token = ($("trackToken") ? $("trackToken").value : "").trim();
   if (!id || !token) {
@@ -3414,19 +3842,55 @@ async function checkTicketStatus() {
   }
   out.textContent = "Проверяем статус…";
   try {
-    const res = await fetch(
-      "/api/reports/" +
-        encodeURIComponent(id) +
-        "?token=" +
-        encodeURIComponent(token),
-      { cache: "no-store" },
-    );
-    const data = await res.json();
+    const res = await fetch("/api/reports/" + encodeURIComponent(id), {
+      headers: { "X-Track-Token": token },
+      cache: "no-store",
+    });
+    const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       out.textContent = data.error || "Заявка не найдена или неверный код.";
       return;
     }
-    const statusLabel = ticketStatusLabels[data.status] || data.status;
+    const statusLabel = Object.hasOwn(ticketStatusLabels, data.status)
+      ? ticketStatusLabels[data.status]
+      : data.status;
+    const attachments = [];
+    const attachmentsHtml =
+      Array.isArray(data.attachments) && data.attachments.length
+        ? "<br>Файлы (" +
+          data.attachments.length +
+          "): " +
+          data.attachments
+            .map((a) => {
+              const fname = String((a && a.filename) || "файл");
+              const rawUrl = String((a && a.url) || "").split("?")[0];
+              const attUrl =
+                rawUrl.startsWith("/api/reports/") &&
+                !rawUrl.includes("..") &&
+                !/[\s"'<>\\]/.test(rawUrl)
+                  ? rawUrl
+                  : a && a.id !== undefined && a.id !== null && /^[0-9]+$/.test(String(a.id))
+                    ? "/api/reports/" +
+                      encodeURIComponent(String(data.id ?? id)) +
+                      "/attachments/" +
+                      encodeURIComponent(String(a.id))
+                    : "";
+              if (!attUrl) return escapeHtml(fname);
+              const idx = attachments.length;
+              attachments.push({
+                url: attUrl,
+                filename: fname.replace(/[\\/]/g, "_") || "file",
+              });
+              return (
+                '<button type="button" class="att-link-btn" data-open-att="' +
+                idx +
+                '">' +
+                escapeHtml(fname) +
+                "</button>"
+              );
+            })
+            .join(", ")
+        : "";
     out.innerHTML =
       '<div class="info"><b>' +
       escapeHtml(data.id) +
@@ -3439,24 +3903,7 @@ async function checkTicketStatus() {
       (data.authStubLabel
         ? "<br>Вход: " + escapeHtml(data.authStubLabel)
         : "") +
-      (Array.isArray(data.attachments) && data.attachments.length
-        ? "<br>Файлы (" +
-          data.attachments.length +
-          "): " +
-          data.attachments
-            .map((a) => {
-              const u = String(a.url || "");
-              if (!u.startsWith("/api/reports/")) return escapeHtml(a.filename || "файл");
-              return (
-                '<a href="' +
-                escapeHtml(u) +
-                '" target="_blank" rel="noopener noreferrer">' +
-                escapeHtml(a.filename || "файл") +
-                "</a>"
-              );
-            })
-            .join(", ")
-        : "") +
+      attachmentsHtml +
       (data.linkedToId
         ? "<br>Связана с заявкой: " + escapeHtml(data.linkedToId)
         : "") +
@@ -3464,6 +3911,48 @@ async function checkTicketStatus() {
         ? "<br><b>Ответ сотрудника:</b> " + escapeHtml(data.publicReply)
         : "<br><small>Ответа сотрудника пока нет.</small>") +
       "</div>";
+    if (attachments.length) {
+      out.onclick = async (ev) => {
+        const btn = ev.target.closest("[data-open-att]");
+        if (!btn) return;
+        const att = attachments[Number(btn.dataset.openAtt)];
+        if (!att || btn.disabled) return;
+        btn.disabled = true;
+        try {
+          const aRes = await fetch(att.url, {
+            headers: { "X-Track-Token": token },
+            cache: "no-store",
+          });
+          if (!aRes.ok) {
+            const errData = await aRes.json().catch(() => ({}));
+            const errEl =
+              out.querySelector(".att-err") || document.createElement("p");
+            errEl.className = "sub att-err";
+            errEl.textContent =
+              errData.error || "Не удалось открыть вложение.";
+            if (!errEl.isConnected) out.appendChild(errEl);
+            return;
+          }
+          const blob = await aRes.blob();
+          const blobUrl = URL.createObjectURL(blob);
+          const link = document.createElement("a");
+          link.href = blobUrl;
+          link.download = att.filename;
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+          setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+        } catch {
+          const errEl =
+            out.querySelector(".att-err") || document.createElement("p");
+          errEl.className = "sub att-err";
+          errEl.textContent = "Не удалось загрузить вложение.";
+          if (!errEl.isConnected) out.appendChild(errEl);
+        } finally {
+          if (btn.isConnected) btn.disabled = false;
+        }
+      };
+    }
   } catch {
     out.textContent = "Не удалось связаться с сервером.";
   }
@@ -3473,7 +3962,10 @@ function renderBulletinFromPublications() {
   const ul = document.querySelector("#news ul");
   if (!ul) return;
   const active = publications.filter((p) => {
-    const dl = publicationDeadlines[p[0]];
+    const key = String(p[0] ?? "");
+    const dl = Object.hasOwn(publicationDeadlines, key)
+      ? publicationDeadlines[key]
+      : null;
     if (!dl) return true;
     return new Date().toISOString().slice(0, 10) <= dl.until;
   });
@@ -3482,7 +3974,7 @@ function renderBulletinFromPublications() {
   ul.innerHTML = topFour
     .map((item) => {
       const idx = publications.indexOf(item);
-      const shortDate = item[1].replace(/\s+20\d\d$/, "");
+      const shortDate = String(item[1] ?? "").replace(/\s+20\d\d$/, "");
       return (
         '<li><button type="button" data-go="story' +
         idx +
@@ -3506,7 +3998,7 @@ function hydrateHotlinesFromDepartments() {
   hotCards.forEach((card, i) => {
     const dept = departments[hotMap[i]];
     if (!dept) return;
-    card.setAttribute("href", "tel:+740144" + dept[1]);
+    card.setAttribute("href", deptTelHref(dept[1]));
     const strong = card.querySelector("strong");
     if (strong) strong.textContent = fmtTel(dept[1]);
   });
@@ -3514,50 +4006,66 @@ function hydrateHotlinesFromDepartments() {
 
 async function hydrateFromApi() {
   if (location.protocol !== "http:" && location.protocol !== "https:") return;
+  const protoNote = document.querySelector(".p-proto-note");
+  const footNote = document.querySelector("footer .p-foot-brand > p");
+  const origProtoNote = protoNote ? protoNote.textContent : "";
+  const origFootNote = footNote ? footNote.textContent : "";
   try {
     const hRes = await fetch("/api/health", { cache: "no-store" });
     if (!hRes.ok) return;
     const hCt = hRes.headers.get("content-type") || "";
     if (!hCt.includes("application/json")) return;
-    const health = await hRes.json();
+    const health = await hRes.json().catch(() => ({}));
     if (!health || !health.ok) return;
     apiReady = true;
+    if (protoNote) {
+      protoNote.textContent =
+        "Учебный режим (SQLite) · Официальные обращения не отправляются";
+    }
+    if (footNote) {
+      footNote.textContent =
+        "Локальный учебный прототип портала администрации. Официальные обращения по 59-ФЗ не отправляются; учебные заявки и до 3 файлов (без видео) сохраняются только в локальной БД прототипа.";
+    }
 
     const cRes = await fetch("/api/catalog", { cache: "no-store" });
     if (!cRes.ok) return;
-    const cat = await cRes.json();
+    const cat = await cRes.json().catch(() => ({}));
     if (Array.isArray(cat.departments) && cat.departments.length) {
       departments.length = 0;
       cat.departments.forEach((item) => {
-        departments.push([item.name, item.phone, item.keys || "", item.meta || ""]);
+        departments.push([
+          String(item.name ?? ""),
+          String(item.phone ?? ""),
+          String(item.keys ?? ""),
+          String(item.meta ?? ""),
+        ]);
       });
       hydrateHotlinesFromDepartments();
     }
     if (Array.isArray(cat.documents) && cat.documents.length) {
       cat.documents.forEach((item) => {
-        const idx = docs.findIndex((dRow) => dRow[0] === String(item.num));
+        const numKey = String(item.num ?? "");
+        const idx = docs.findIndex((dRow) => dRow[0] === numKey);
         if (idx >= 0) {
-          docs[idx][1] = item.title;
-          docs[idx][2] = item.docDate;
-          docs[idx][3] = item.summary;
-          docs[idx][4] = item.sourceUrl;
-          catalog[idx] = [
-            "doc" + idx,
-            item.title,
-            "№ " + item.num + " · " + item.docDate,
-          ];
-          if (documentsByNumber[item.num]) {
-            documentsByNumber[item.num] = [
-              item.pdfPath || documentsByNumber[item.num][0],
-              item.pdfSize || documentsByNumber[item.num][1],
-              item.pdfPages || documentsByNumber[item.num][2],
-              item.pubDate || documentsByNumber[item.num][3],
+          const title = String(item.title ?? "");
+          const docDate = String(item.docDate ?? "");
+          docs[idx][1] = title;
+          docs[idx][2] = docDate;
+          docs[idx][3] = String(item.summary ?? "");
+          docs[idx][4] = String(item.sourceUrl ?? "");
+          catalog[idx] = ["doc" + idx, title, "№ " + numKey + " · " + docDate];
+          if (Object.hasOwn(documentsByNumber, numKey)) {
+            documentsByNumber[numKey] = [
+              String(item.pdfPath || documentsByNumber[numKey][0]),
+              String(item.pdfSize || documentsByNumber[numKey][1]),
+              String(item.pdfPages || documentsByNumber[numKey][2]),
+              String(item.pubDate || documentsByNumber[numKey][3]),
             ];
           }
-          if (docEvidence[item.num]) {
-            docEvidence[item.num] = {
-              pages: item.verifiedPages || docEvidence[item.num].pages,
-              limit: item.limitNote || docEvidence[item.num].limit,
+          if (Object.hasOwn(docEvidence, numKey)) {
+            docEvidence[numKey] = {
+              pages: String(item.verifiedPages || docEvidence[numKey].pages),
+              limit: String(item.limitNote || docEvidence[numKey].limit),
             };
           }
         }
@@ -3566,22 +4074,32 @@ async function hydrateFromApi() {
     if (Array.isArray(cat.publications) && cat.publications.length) {
       publications.length = 0;
       cat.publications.forEach((item) => {
+        const idStr = String(item.id ?? "");
         publications.push([
-          String(item.id),
-          item.pubDate || "",
-          item.category || "",
-          item.title || "",
-          item.summary || "",
-          item.keywords || "",
+          idStr,
+          String(item.pubDate ?? ""),
+          String(item.category ?? ""),
+          String(item.title ?? ""),
+          String(item.summary ?? ""),
+          String(item.keywords ?? ""),
         ]);
-        if (item.validUntil) {
-          const existing = publicationDeadlines[String(item.id)];
-          publicationDeadlines[String(item.id)] =
-            existing && existing.until === item.validUntil
+        if (
+          item.validUntil &&
+          idStr &&
+          idStr !== "__proto__" &&
+          idStr !== "constructor" &&
+          idStr !== "prototype"
+        ) {
+          const validStr = String(item.validUntil);
+          const existing = Object.hasOwn(publicationDeadlines, idStr)
+            ? publicationDeadlines[idStr]
+            : null;
+          publicationDeadlines[idStr] =
+            existing && existing.until === validStr
               ? existing
               : {
-                  until: item.validUntil,
-                  label: "Актуально до " + item.validUntil,
+                  until: validStr,
+                  label: "Актуально до " + validStr,
                 };
         }
       });
@@ -3589,6 +4107,8 @@ async function hydrateFromApi() {
     }
   } catch {
     apiReady = false;
+    if (protoNote) protoNote.textContent = origProtoNote;
+    if (footNote) footNote.textContent = origFootNote;
   }
 }
 

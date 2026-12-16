@@ -2438,9 +2438,26 @@ html.dark .p-search:focus-within {
 }
 
 /* Demo auth stub button in top bar */
+.p-auth-btn {
+  position: relative;
+}
+
 .p-auth-btn.is-signed-in {
   background: rgba(255, 255, 255, 0.14);
   box-shadow: inset 0 -3px 0 #d9e6c3;
+}
+
+.p-auth-btn.is-signed-in::after {
+  content: "";
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #d9e6c3;
+  box-shadow: 0 0 0 2px var(--bar);
+  pointer-events: none;
 }
 
 html.contrast .p-auth-btn.is-signed-in {
@@ -2449,10 +2466,34 @@ html.contrast .p-auth-btn.is-signed-in {
   box-shadow: inset 0 -3px 0 #000000;
 }
 
+html.contrast .p-auth-btn.is-signed-in::after {
+  background: #000000;
+  box-shadow: 0 0 0 2px #ffffff;
+}
+
 html.dark .p-auth-btn.is-signed-in {
   background: #ffe066;
   color: #000000;
   box-shadow: none;
+}
+
+html.dark .p-auth-btn.is-signed-in::after {
+  background: #000000;
+  box-shadow: 0 0 0 2px #ffe066;
+}
+
+.p-hot-card,
+.p-hot-copy,
+.p-hot-copy strong,
+.p-hot-copy small,
+.p-hot-copy span {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.p-hot-copy strong {
+  white-space: normal;
 }
 
 @media (max-width: 420px) {
@@ -2468,4 +2509,77 @@ html.dark .p-auth-btn.is-signed-in {
     min-width: 44px;
     padding: 0 8px;
   }
+}
+
+@media (max-width: 375px) {
+  .p-topbar-in {
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+
+  .p-brand {
+    gap: 6px;
+    flex: 1 1 7.6rem;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .p-crest-box {
+    padding: 2px;
+  }
+
+  .p-crest-box .crest {
+    width: 22px;
+    height: 27px;
+  }
+
+  .p-brand-copy strong {
+    font-size: 0.72rem;
+    letter-spacing: 0.01em;
+    word-break: normal;
+    overflow-wrap: normal;
+  }
+
+  .p-brand-copy small {
+    font-size: 0.64rem;
+  }
+
+  .p-flag-block {
+    padding: 0 3px;
+  }
+
+  .p-flag-block img {
+    width: 18px;
+    height: 12px;
+  }
+
+  .p-top-btn {
+    min-width: 44px;
+    padding: 0 6px;
+  }
+}
+
+html.big .p-topbar-right {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 4px;
+}
+
+html.big .p-top-btn {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+html.big .p-brand-copy strong {
+  overflow-wrap: anywhere;
+}
+
+/* Prevent 7px overflow of action label at 320px + 200% browser font scale */
+.p-hit-card {
+  flex-wrap: wrap;
+}
+.p-hit-action {
+  white-space: normal;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }

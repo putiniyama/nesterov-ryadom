@@ -19,6 +19,7 @@ import json
 import mimetypes
 import os
 from pathlib import Path
+import re
 import sys
 import threading
 import time
@@ -51,6 +52,7 @@ MAX_MEDIA_BODY_BYTES = 1_200_000  # ~1.2 МБ для одного закодир
 DEFAULT_ADMIN_PASS = "nesterov2026"
 ADMIN_COOKIE_NAME = "nest_admin"
 API_VERSION = "1.0"
+_TOKEN_LOG_RE = re.compile(r'token=[^&\s"]+', re.IGNORECASE)
 
 STATIC_CONTENT_TYPES: dict[str, str] = {
     ".html": "text/html; charset=utf-8",
@@ -88,12 +90,27 @@ class SlidingWindowRateLimiter:
         now = time.monotonic()
         cutoff = now - self.window_seconds
         with self._lock:
-            bucket = self._hits.setdefault(key, deque())
-            while bucket and bucket[0] <= cutoff:
-                bucket.popleft()
-            if len(bucket) >= self.max_requests:
+            if len(self._hits) > 256:
+                stale_keys = [
+                    k for k, dq in self._hits.items() if not dq or dq[-1] <= cutoff
+                ]
+                for k in stale_keys:
+                    del self._hits[k]
+            bucket = self._hits.get(key)
+            if bucket is not None:
+                while bucket and bucket[0] <= cutoff:
+                    bucket.popleft()
+                if not bucket:
+                    del self._hits[key]
+                    bucket = None
+            if bucket is not None and len(bucket) >= self.max_requests:
                 retry_after = max(1, int(self.window_seconds - (now - bucket[0])) + 1)
                 return False, retry_after
+            if self.max_requests <= 0:
+                return False, max(1, int(self.window_seconds))
+            if bucket is None:
+                bucket = deque()
+                self._hits[key] = bucket
             bucket.append(now)
             return True, 0
 
@@ -118,12 +135,24 @@ class NesterovHTTPServer(ThreadingHTTPServer):
         public_dir: Path,
         admin_password: str,
         rate_limiter: SlidingWindowRateLimiter,
+        attachment_rate_limiter: SlidingWindowRateLimiter | None = None,
+        login_rate_limiter: SlidingWindowRateLimiter | None = None,
         quiet: bool = False,
     ) -> None:
         self.db = db
         self.public_dir = public_dir.resolve()
         self.admin_password = admin_password
         self.rate_limiter = rate_limiter
+        self.attachment_rate_limiter = (
+            attachment_rate_limiter
+            if attachment_rate_limiter is not None
+            else SlidingWindowRateLimiter(max_requests=60, window_seconds=60.0)
+        )
+        self.login_rate_limiter = (
+            login_rate_limiter
+            if login_rate_limiter is not None
+            else SlidingWindowRateLimiter(max_requests=15, window_seconds=60.0)
+        )
         self.quiet = quiet
         super().__init__(server_address, NesterovRequestHandler)
 
@@ -133,12 +162,46 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
     server: NesterovHTTPServer
 
     def log_message(self, format: str, *args: Any) -> None:
-        if not self.server.quiet:
-            super().log_message(format, *args)
+        if self.server.quiet:
+            return
+        try:
+            message = format % args if args else str(format)
+        except Exception:
+            message = f"{format} {args}"
+        masked = _TOKEN_LOG_RE.sub("token=***", message)
+        super().log_message("%s", masked)
 
     # ------------------------------------------------------------------
     # Базовые HTTP-хелперы
     # ------------------------------------------------------------------
+
+    def _has_request_body(self) -> bool:
+        if self.headers is None:
+            return False
+        if (self.headers.get("Transfer-Encoding") or "").strip():
+            return True
+        for raw_len in self.headers.get_all("Content-Length") or ():
+            stripped = raw_len.strip()
+            if not stripped:
+                continue
+            try:
+                if int(stripped) > 0:
+                    return True
+            except ValueError:
+                return True
+        return False
+
+    def _should_close_connection(self) -> bool:
+        if self.close_connection or (
+            not getattr(self, "_body_read", False) and self._has_request_body()
+        ):
+            self.close_connection = True
+            return True
+        return False
+
+    def _is_https_request(self) -> bool:
+        proto = (self.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower()
+        return proto == "https"
 
     def _send_common_security_headers(self, *, is_api: bool) -> None:
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -154,6 +217,8 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
         extra_headers: list[tuple[str, str]] | None = None,
     ) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        should_close = self._should_close_connection()
+        has_conn_hdr = any(name.lower() == "connection" for name, _ in (extra_headers or ()))
         self.send_response(int(status))
         self._send_common_security_headers(is_api=True)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -161,6 +226,8 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
         if extra_headers:
             for name, value in extra_headers:
                 self.send_header(name, value)
+        if should_close and not has_conn_hdr:
+            self.send_header("Connection", "close")
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
@@ -173,6 +240,17 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
     ) -> None:
         self._send_json(status, {"error": message}, extra_headers=extra_headers)
 
+    def _send_range_not_satisfiable(self, total: int) -> None:
+        should_close = self._should_close_connection()
+        self.send_response(int(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE))
+        self._send_common_security_headers(is_api=True)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Range", f"bytes */{total}")
+        self.send_header("Content-Length", "0")
+        if should_close:
+            self.send_header("Connection", "close")
+        self.end_headers()
+
     def _send_binary(
         self,
         data: bytes,
@@ -183,29 +261,31 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
         range_hdr = (self.headers.get("Range") or "").strip()
         start, end = 0, total - 1
         status = HTTPStatus.OK
-        if range_hdr.startswith("bytes=") and "," not in range_hdr and total > 0:
+        if range_hdr.lower().startswith("bytes=") and "," not in range_hdr:
             spec = range_hdr[6:].strip()
             s_part, sep, e_part = spec.partition("-")
             if sep:
-                try:
-                    if s_part == "" and e_part:
-                        suffix = int(e_part)
-                        if suffix > 0:
-                            start = max(0, total - suffix)
-                            end = total - 1
-                            status = HTTPStatus.PARTIAL_CONTENT
-                    elif s_part:
-                        req_start = int(s_part)
-                        req_end = int(e_part) if e_part else total - 1
-                        if 0 <= req_start <= req_end < total:
-                            start, end = req_start, req_end
-                            status = HTTPStatus.PARTIAL_CONTENT
-                        elif 0 <= req_start < total and req_end >= total:
-                            start, end = req_start, total - 1
-                            status = HTTPStatus.PARTIAL_CONTENT
-                except ValueError:
-                    pass
+                s_ok = s_part.isascii() and s_part.isdigit()
+                e_ok = e_part.isascii() and e_part.isdigit()
+                if s_part == "" and e_ok:
+                    suffix = int(e_part)
+                    if total == 0 or suffix == 0:
+                        self._send_range_not_satisfiable(total)
+                        return
+                    start = max(0, total - suffix)
+                    end = total - 1
+                    status = HTTPStatus.PARTIAL_CONTENT
+                elif s_ok and (e_part == "" or e_ok):
+                    req_start = int(s_part)
+                    req_end = int(e_part) if e_part else total - 1
+                    if total == 0 or req_start >= total or req_start > req_end:
+                        self._send_range_not_satisfiable(total)
+                        return
+                    start = req_start
+                    end = min(req_end, total - 1)
+                    status = HTTPStatus.PARTIAL_CONTENT
         chunk = data[start : end + 1] if total > 0 else b""
+        should_close = self._should_close_connection()
         self.send_response(int(status))
         self._send_common_security_headers(is_api=True)
         self.send_header("Content-Type", mime_type)
@@ -218,6 +298,8 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
             "Content-Security-Policy",
             "default-src 'none'; img-src 'self'; media-src 'self'",
         )
+        if should_close:
+            self.send_header("Connection", "close")
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(chunk)
@@ -249,11 +331,14 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
         if length > max_bytes:
             raise PayloadTooLargeError(f"Размер тела запроса превышает допустимый лимит {limit_kb} КБ.")
         if length == 0:
+            self._body_read = True
             if allow_empty:
                 return {}
             raise BadRequestError("Тело запроса не может быть пустым.")
 
         raw_bytes = self.rfile.read(length)
+        if len(raw_bytes) == length:
+            self._body_read = True
         if len(raw_bytes) > max_bytes:
             raise PayloadTooLargeError(f"Размер тела запроса превышает допустимый лимит {limit_kb} КБ.")
 
@@ -267,21 +352,21 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
             raise BadRequestError("Тело запроса должно быть JSON-объектом.")
         return parsed
 
-    def _extract_admin_token(self) -> str | None:
+    def _extract_admin_token_with_source(self) -> tuple[str | None, str | None]:
         header_token = (self.headers.get("X-Admin-Token") or "").strip()
         if header_token:
-            return header_token
+            return header_token, "header"
 
         cookie_header = self.headers.get("Cookie")
         if not cookie_header:
-            return None
+            return None, None
 
         try:
             cookie: SimpleCookie = SimpleCookie()
             cookie.load(cookie_header)
             morsel = cookie.get(ADMIN_COOKIE_NAME)
             if morsel is not None and morsel.value.strip():
-                return morsel.value.strip()
+                return morsel.value.strip(), "cookie"
         except CookieError:
             pass
 
@@ -289,19 +374,61 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
         for part in cookie_header.split(";"):
             name, sep, value = part.strip().partition("=")
             if sep and name.strip() == ADMIN_COOKIE_NAME and value.strip():
-                return value.strip()
-        return None
+                return value.strip(), "cookie"
+        return None, None
+
+    def _extract_admin_token(self) -> str | None:
+        return self._extract_admin_token_with_source()[0]
 
     def _require_admin_session(self) -> dict[str, Any] | None:
-        token = self._extract_admin_token()
+        token, source = self._extract_admin_token_with_source()
         session = self.server.db.get_admin_session(token)
         if session is None:
+            self._admin_auth_source = None
             self._send_error_json(
                 HTTPStatus.UNAUTHORIZED,
                 "Требуется авторизация сотрудника.",
             )
             return None
+        self._admin_auth_source = source
         return session
+
+    def _check_admin_csrf(self, method: str) -> bool:
+        sec_fetch_site = self.headers.get("Sec-Fetch-Site")
+        if sec_fetch_site is not None and sec_fetch_site.strip().lower() != "same-origin":
+            self._send_error_json(
+                HTTPStatus.FORBIDDEN,
+                "Запрос отклонён проверкой безопасности (Sec-Fetch-Site).",
+            )
+            return False
+
+        origin = self.headers.get("Origin")
+        if origin is not None:
+            origin_clean = origin.strip()
+            host = (self.headers.get("Host") or "").strip().lower()
+            try:
+                origin_parts = urlsplit(origin_clean)
+            except ValueError:
+                origin_parts = None
+            origin_netloc = (origin_parts.netloc or "").strip().lower() if origin_parts else ""
+            origin_scheme = (origin_parts.scheme or "").strip().lower() if origin_parts else ""
+            if not host or not origin_netloc or origin_scheme not in ("http", "https") or origin_netloc != host:
+                self._send_error_json(
+                    HTTPStatus.FORBIDDEN,
+                    "Запрос отклонён проверкой безопасности (Origin).",
+                )
+                return False
+
+        if method in ("POST", "PATCH") and self._has_request_body():
+            content_type = (self.headers.get("Content-Type") or "").strip().lower()
+            media_type = content_type.split(";", 1)[0].strip()
+            if media_type != "application/json":
+                self._send_error_json(
+                    HTTPStatus.UNSUPPORTED_MEDIA_TYPE,
+                    "Ожидается заголовок Content-Type: application/json.",
+                )
+                return False
+        return True
 
     @staticmethod
     def _extract_single_segment(path: str, prefix: str) -> str | None:
@@ -380,6 +507,8 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------------
 
     def _dispatch(self) -> None:
+        self._body_read = False
+        self._admin_auth_source: str | None = None
         parsed = urlsplit(self.path)
         raw_path = parsed.path or "/"
         query = parse_qs(parsed.query, keep_blank_values=False)
@@ -423,15 +552,33 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
             if method != "GET":
                 self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только GET.", [("Allow", "GET")])
                 return
+            default_admin_pass = bool(
+                hmac.compare_digest(
+                    self.server.admin_password.encode("utf-8"),
+                    DEFAULT_ADMIN_PASS.encode("utf-8"),
+                )
+            )
             if self.server.db.health_check():
                 self._send_json(
                     HTTPStatus.OK,
-                    {"ok": True, "mode": "sqlite", "db": "ready", "version": API_VERSION},
+                    {
+                        "ok": True,
+                        "mode": "sqlite",
+                        "db": "ready",
+                        "version": API_VERSION,
+                        "defaultAdminPass": default_admin_pass,
+                    },
                 )
             else:
                 self._send_json(
                     HTTPStatus.SERVICE_UNAVAILABLE,
-                    {"ok": False, "mode": "sqlite", "db": "error", "version": API_VERSION},
+                    {
+                        "ok": False,
+                        "mode": "sqlite",
+                        "db": "error",
+                        "version": API_VERSION,
+                        "defaultAdminPass": default_admin_pass,
+                    },
                 )
             return
 
@@ -486,7 +633,7 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
                     self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только POST.", [("Allow", "POST")])
                     return
                 client_ip = self.client_address[0] if self.client_address else "unknown"
-                allowed, retry_after = self.server.rate_limiter.allow(client_ip)
+                allowed, retry_after = self.server.attachment_rate_limiter.allow(client_ip)
                 if not allowed:
                     self._send_error_json(
                         HTTPStatus.TOO_MANY_REQUESTS,
@@ -495,7 +642,12 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
                     )
                     return
                 body = self._read_json_body(max_bytes=MAX_MEDIA_BODY_BYTES)
-                meta = self.server.db.add_report_attachment(
+                idem_key = body.get("idempotencyKey")
+                if idem_key is None:
+                    header_idem = (self.headers.get("Idempotency-Key") or "").strip()
+                    if header_idem:
+                        idem_key = header_idem
+                meta, created = self.server.db.add_report_attachment(
                     parts[0],
                     token,
                     kind=body.get("kind"),
@@ -505,8 +657,12 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
                     original_size_bytes=body.get("originalSizeBytes"),
                     exif_stripped=bool(body.get("exifStripped", False)),
                     duration_sec=body.get("durationSec"),
+                    idempotency_key=idem_key,
                 )
-                self._send_json(HTTPStatus.CREATED, {"ok": True, "attachment": meta})
+                self._send_json(
+                    HTTPStatus.CREATED if created else HTTPStatus.OK,
+                    {"ok": True, "attachment": meta},
+                )
                 return
             if len(parts) == 3 and parts[1] == "attachments":
                 if method not in ("GET", "HEAD"):
@@ -543,6 +699,15 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
             if method != "POST":
                 self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только POST.", [("Allow", "POST")])
                 return
+            client_ip = self.client_address[0] if self.client_address else "unknown"
+            allowed, retry_after = self.server.login_rate_limiter.allow(client_ip)
+            if not allowed:
+                self._send_error_json(
+                    HTTPStatus.TOO_MANY_REQUESTS,
+                    "Превышен лимит попыток входа (15 в минуту). Повторите попытку позже.",
+                    [("Retry-After", str(retry_after))],
+                )
+                return
             body = self._read_json_body()
             password = body.get("password")
             if not isinstance(password, str) or not hmac.compare_digest(
@@ -552,9 +717,10 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
                 self._send_error_json(HTTPStatus.UNAUTHORIZED, "Неверный код доступа сотрудника.")
                 return
             session = self.server.db.create_admin_session(role="staff", ttl_hours=24)
+            secure_attr = "; Secure" if self._is_https_request() else ""
             cookie_val = (
                 f"{ADMIN_COOKIE_NAME}={session['token']}; "
-                "HttpOnly; SameSite=Strict; Path=/; Max-Age=86400"
+                f"HttpOnly; SameSite=Strict; Path=/api/admin; Max-Age=86400{secure_attr}"
             )
             self._send_json(
                 HTTPStatus.OK,
@@ -580,6 +746,9 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
             session = self._require_admin_session()
             if session is None:
                 return
+            if method in ("POST", "PATCH", "DELETE") and self._admin_auth_source == "cookie":
+                if not self._check_admin_csrf(method):
+                    return
             actor = str(session["role"])
 
             if raw_path == "/api/admin/logout":
@@ -588,7 +757,11 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
                     return
                 self._read_json_body(allow_empty=True)
                 self.server.db.delete_admin_session(session["token"])
-                clear_cookie = f"{ADMIN_COOKIE_NAME}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"
+                secure_attr = "; Secure" if self._is_https_request() else ""
+                clear_cookie = (
+                    f"{ADMIN_COOKIE_NAME}=; "
+                    f"HttpOnly; SameSite=Strict; Path=/api/admin; Max-Age=0{secure_attr}"
+                )
                 self._send_json(
                     HTTPStatus.OK,
                     {"ok": True},
@@ -745,6 +918,8 @@ def create_server(
     admin_password: str | None = None,
     rate_limit_max: int = 15,
     rate_limit_window: float = 60.0,
+    attachment_rate_limiter: SlidingWindowRateLimiter | None = None,
+    login_rate_limiter: SlidingWindowRateLimiter | None = None,
     quiet: bool = False,
 ) -> NesterovHTTPServer:
     resolved_db = Path(db_path) if db_path is not None else default_db_path()
@@ -765,6 +940,8 @@ def create_server(
         public_dir=resolved_public,
         admin_password=resolved_pass,
         rate_limiter=limiter,
+        attachment_rate_limiter=attachment_rate_limiter,
+        login_rate_limiter=login_rate_limiter,
         quiet=quiet,
     )
 

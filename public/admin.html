@@ -122,7 +122,7 @@
           <div class="adm-card adm-narrow-card">
             <span class="adm-kicker">Служебный вход · Учебный контур</span>
             <h1 id="loginHeading">Вход в кабинет сотрудника</h1>
-            <div class="adm-callout">
+            <div class="adm-callout" id="demoPwHint">
               <strong>Учебный доступ для локальной проверки:</strong>
               используйте демонстрационный пароль
               <code>nesterov2026</code>. Реальные персональные данные граждан в
@@ -285,6 +285,13 @@
                 >
                   Обновить список
                 </button>
+                <button
+                  type="button"
+                  class="adm-btn-secondary"
+                  id="exportTicketsCsvBtn"
+                >
+                  Экспорт CSV
+                </button>
               </div>
             </div>
 
@@ -444,6 +451,11 @@
                   <div class="adm-callout" id="detailRoutingBox">
                     <strong>Основание маршрутизации:</strong>
                     <span id="detailRoutingReason"></span>
+                  </div>
+
+                  <div class="adm-dup-callout" id="detailDupBox" hidden>
+                    <span id="detailDupText"></span>
+                    <button type="button" class="adm-btn-secondary" id="linkDupQuickBtn">Связать как дубль</button>
                   </div>
 
                   <div
@@ -792,13 +804,22 @@
                   SQLite.
                 </p>
               </div>
-              <button
-                type="button"
-                class="adm-btn-secondary"
-                id="refreshAuditBtn"
-              >
-                Обновить
-              </button>
+              <div class="adm-sec-actions">
+                <button
+                  type="button"
+                  class="adm-btn-secondary"
+                  id="refreshAuditBtn"
+                >
+                  Обновить
+                </button>
+                <button
+                  type="button"
+                  class="adm-btn-secondary"
+                  id="exportAuditCsvBtn"
+                >
+                  Экспорт CSV
+                </button>
+              </div>
             </div>
 
             <div class="adm-list-meta" id="auditMeta" role="status">

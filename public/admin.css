@@ -337,6 +337,35 @@ code {
   margin-bottom: 18px;
 }
 
+.adm-dup-callout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  background: #fef8e8;
+  border: 1px solid #dfbc68;
+  border-left: 3px solid #b47816;
+  border-radius: 4px;
+  padding: 12px 14px;
+  font-size: 0.94rem;
+  line-height: 1.46;
+  color: var(--ink);
+  margin-bottom: 18px;
+  min-width: 0;
+}
+
+.adm-dup-callout > span {
+  flex: 1 1 200px;
+  min-width: 0;
+  font-weight: 700;
+}
+
+.adm-dup-callout > button {
+  flex: 0 0 auto;
+  max-width: 100%;
+}
+
 /* Полоса вкладок */
 .adm-tabs-strip {
   background: var(--surface);
@@ -1261,7 +1290,7 @@ button:disabled {
 
 @media (max-width: 780px) {
   .adm-wrap {
-    padding: 0 14px;
+    padding-inline: 14px;
   }
 
   .adm-form-grid-2 {
@@ -1324,6 +1353,21 @@ button:disabled {
   }
 }
 
+@media (max-width: 640px) {
+  .adm-topbar-in {
+    padding-block: 10px;
+  }
+
+  .adm-tabs-strip {
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+
+  .adm-tabs-in {
+    padding-block: 0;
+  }
+}
+
 @media (max-width: 480px) {
   .adm-top-lbl {
     display: none;
@@ -1339,7 +1383,8 @@ button:disabled {
 
   .adm-btn-row > *,
   .adm-filter-actions > *,
-  .adm-pub-actions > * {
+  .adm-pub-actions > *,
+  .adm-dup-callout > button {
     flex: 1 1 100%;
   }
 
@@ -1367,7 +1412,7 @@ html.big .adm-counters {
 }
 
 html.big .adm-wrap {
-  padding: 0 12px;
+  padding-inline: 12px;
 }
 
 html.big .adm-top-lbl {
@@ -1458,6 +1503,22 @@ html.contrast .adm-badge {
   color: #000000 !important;
 }
 
+html.contrast input,
+html.contrast select,
+html.contrast textarea,
+html.contrast option {
+  background: #ffffff !important;
+  color: #000000 !important;
+  border: 2px solid #000000 !important;
+  color-scheme: light;
+}
+
+html.contrast input::placeholder,
+html.contrast textarea::placeholder {
+  color: #333333 !important;
+  opacity: 1;
+}
+
 html.dark body,
 html.dark .adm-topbar,
 html.dark .adm-tabs-strip,
@@ -1534,12 +1595,33 @@ html.dark .adm-badge {
   color: #ffe066 !important;
 }
 
+html.dark input,
+html.dark select,
+html.dark textarea,
+html.dark option {
+  background: #000000 !important;
+  color: #ffffff !important;
+  border: 2px solid #ffffff !important;
+  color-scheme: dark;
+}
+
+html.dark input::placeholder,
+html.dark textarea::placeholder {
+  color: #cccccc !important;
+  opacity: 1;
+}
+
 /* ---------- Автообновление, теги и вложения CRM ---------- */
 .adm-sec-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
+}
+
+.adm-sec-head > .adm-sec-actions {
+  flex: 0 0 auto;
+  max-width: 100%;
 }
 
 .adm-live-btn[aria-pressed="true"] {
@@ -1593,6 +1675,10 @@ html.dark .adm-badge {
   min-width: 0;
 }
 
+.adm-att-card.is-audio {
+  grid-column: 1 / -1;
+}
+
 .adm-att-card img {
   width: 100%;
   max-height: 200px;
@@ -1603,6 +1689,8 @@ html.dark .adm-badge {
 
 .adm-att-card audio {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   min-height: 40px;
 }
 
@@ -1627,6 +1715,7 @@ html.dark .adm-badge {
 html.contrast .adm-ticket-tag,
 html.contrast .adm-attachments-box,
 html.contrast .adm-att-card,
+html.contrast .adm-dup-callout,
 html.contrast .adm-live-btn[aria-pressed="true"] {
   background: #ffffff !important;
   color: #000000 !important;
@@ -1639,6 +1728,12 @@ html.dark .adm-att-card {
   background: #121212 !important;
   color: #ffffff !important;
   border: 2px solid #ffffff !important;
+}
+
+html.dark .adm-dup-callout {
+  background: #121212 !important;
+  color: #ffe066 !important;
+  border: 2px solid #ffe066 !important;
 }
 
 html.dark .adm-live-btn[aria-pressed="true"] {
