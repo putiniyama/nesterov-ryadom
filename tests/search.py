@@ -83,7 +83,7 @@ def check_engine(page, engine):
         assert page.inner_text("#title") == "Подготовить обращение"
         assert page.input_value("#draft") == uk_query, (engine, width, "empty draft transfer")
         assert not page.locator("#draft").is_disabled()
-        assert "перенесён в черновик" in page.inner_text("#notice")
+        assert "перенесён в черновик" in page.inner_text("#transferNotice")
 
         # User edits draft manually; this text must NEVER be overwritten later
         existing_text = "Уже введённый текст жителя: г. Нестеров, ул. Советская, д. 10."
@@ -111,7 +111,7 @@ def check_engine(page, engine):
         draft_after_append = page.input_value("#draft")
         assert existing_text in draft_after_append, (engine, width, "existing draft overwritten")
         assert pothole_query in draft_after_append, (engine, width, "pothole query not appended")
-        assert "сохранён" in page.inner_text("#notice")
+        assert "сохранён" in page.inner_text("#transferNotice")
         page.keyboard.press("Escape")
 
         # Repeat same search -> must NOT duplicate query in draft
@@ -119,7 +119,7 @@ def check_engine(page, engine):
         page.click('dialog [data-go="reportFromSearch"]')
         draft_after_repeat = page.input_value("#draft")
         assert draft_after_repeat == draft_after_append, (engine, width, "duplicate append")
-        assert "уже есть в черновике" in page.inner_text("#notice")
+        assert "уже есть в черновике" in page.inner_text("#transferNotice")
         page.keyboard.press("Escape")
 
         # Edge-case false-positive checks (topic vs landmark + word forms)

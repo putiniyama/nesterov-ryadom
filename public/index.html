@@ -10,6 +10,11 @@
   <body>
     <a class="jump" href="#main">К содержанию</a>
 
+    <button class="jump" data-jump="access">Настроить чтение</button>
+    <button class="jump" data-jump="docs">Найти документ</button>
+    <button class="jump" data-jump="people">Контакты отделов</button>
+    <button class="jump" data-jump="report">Написать обращение</button>
+
     <header class="p-header">
       <div class="p-topbar">
         <div class="p-wrap p-topbar-in">
@@ -68,7 +73,7 @@
               type="button"
               class="p-top-btn p-access-btn"
               data-go="access"
-              aria-label="Версия для слабовидящих и настройки доступности"
+              aria-label="Аа. Доступность и версия для слабовидящих" aria-haspopup="dialog"
               title="Доступность"
             >
               <span class="p-aa">Аа</span>
@@ -101,8 +106,7 @@
             <input
               type="search"
               id="query"
-              placeholder="Опишите проблему или номер: 1526, яма у дома"
-              data-placeholder="Опишите проблему или номер: 1526, яма у дома"
+              placeholder="Поиск по сайту, № 1526"
               aria-label="Поиск по сайту округа"
               autocomplete="off"
               maxlength="160"
@@ -122,9 +126,6 @@
         <div class="p-wrap">
           <div class="p-title-row">
             <h1>Портал Нестеровского округа</h1>
-            <span class="p-proto-note"
-              >Прототип · Обращения не отправляются</span
-            >
           </div>
 
           <button
@@ -610,8 +611,7 @@
               </div>
             </div>
             <p>
-              Локальный прототип портала администрации. Обращения не
-              отправляются, выбранные файлы не передаются на сервер.
+              Прототип портала Нестеровского округа.
             </p>
             <button class="p-foot-access" data-go="access">
               <strong>Аа</strong>

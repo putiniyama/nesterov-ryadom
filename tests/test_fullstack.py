@@ -55,6 +55,8 @@ def run_e2e(page, engine, base_url):
     page.set_viewport_size(dict(width=1440, height=900))
     page.goto(base_url + "/", wait_until="networkidle")
     page.wait_for_function("apiReady === true")
+    assert "Учебный режим (SQLite)" not in page.inner_text("body")
+    assert "Официальные обращения не отправляются" not in page.inner_text("body")
 
     # 1a. Check demo auth stub flow (Госуслуги заглушка — без полей пароля)
     page.click('.p-auth-btn[data-go="auth"]')

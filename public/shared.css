@@ -94,7 +94,11 @@ dialog svg {
 .jump {
   position: fixed;
   left: 8px;
-  top: -160px;
+  top: 8px;
+  transform: translateY(calc(-100% - 16px));
+  transition: none;
+  max-width: calc(100% - 16px);
+  overflow-wrap: anywhere;
   background: #ffffff;
   color: #0b162c;
   border: 2px solid #0b162c;
@@ -106,7 +110,8 @@ dialog svg {
 }
 
 .jump:focus {
-  top: 8px;
+  transform: none;
+  outline-color: #0b162c;
 }
 
 [hidden] {
@@ -656,6 +661,7 @@ html.dark .body::-webkit-scrollbar-thumb:hover {
   gap: 8px 20px;
 }
 
+#transferNotice,
 #notice,
 #resultFile {
   color: var(--accent);
@@ -741,11 +747,11 @@ html.dark .body::-webkit-scrollbar-thumb:hover {
 
 /* Global accessibility modes (Аа) */
 html.big {
-  font-size: 131.25%;
+  font-size: 135%;
 }
 
 html.big.xl {
-  font-size: 156.25%;
+  font-size: 165%;
 }
 
 html.contrast {
@@ -1631,4 +1637,227 @@ html.dark .media-actions button.media-stt-btn {
   background: #ffe066 !important;
   border-color: #ffe066 !important;
   color: #000000 !important;
+}
+
+/* Reading controls use native radios and checkboxes, including keyboard navigation. */
+html.big.xl.maxText {
+  font-size: 200%;
+}
+
+html:is(.dark, .contrast) button {
+  transition: none;
+}
+
+html.spaced body,
+html.spaced :is(button, input, textarea, select, p, a, li, span, small, b, strong, h1, h2, h3, summary, label, legend) {
+  line-height: 1.65 !important;
+  letter-spacing: 0.045em !important;
+  word-spacing: 0.12em;
+}
+
+html:is(.big, .spaced) .body :is(input, textarea, select) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+html.dark {
+  color-scheme: dark;
+}
+
+.body :is(input, textarea)::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+.reading-settings {
+  container-type: inline-size;
+  min-width: 0;
+}
+
+.reading-settings fieldset {
+  min-inline-size: 0;
+  margin: 0 0 1em;
+  padding: 0;
+  border: 0;
+}
+
+.reading-settings legend {
+  padding: 0;
+  margin: 0 0 0.45em;
+  font-size: 1.07em;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.reading-sizes, .reading-themes {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.reading-themes {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.body .reading-choice, .body .reading-check {
+  display: flex;
+  align-items: center;
+  min-height: 50px;
+  margin: 0;
+  padding: 10px 12px;
+  cursor: pointer;
+  gap: 10px;
+  color: var(--ink);
+  font-size: 1rem;
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.body .reading-choice {
+  border-radius: 8px;
+  border: 1px solid var(--muted);
+}
+
+.body .reading-choice:has(:checked) {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  background: var(--soft);
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.body .reading-check {
+  padding-inline: 0;
+  border-top: 1px solid var(--line);
+}
+
+.body .reading-settings :is(input[type="radio"], input[type="checkbox"]) {
+  flex: none;
+  display: inline-block;
+  margin: 0;
+  padding: 0;
+  width: 1.15em;
+  height: 1.15em;
+  min-height: 0;
+  accent-color: var(--accent);
+}
+
+.reading-settings label:has(:focus-visible) {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.reading-settings input:focus-visible {
+  outline: none;
+}
+
+.body #readingStatus {
+  border-top: 1px solid var(--line);
+  margin: 0;
+  padding: 14px 0;
+}
+
+.reading-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.body .reading-actions button {
+  margin: 0;
+  padding-inline: 10px;
+}
+
+@container (width < 31rem) {
+  .reading-themes { grid-template-columns: minmax(0, 1fr); }
+  .reading-sizes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@container (width < 21rem) {
+  .reading-actions { flex-direction: column; }
+}
+
+@container (width < 14rem) {
+  .reading-sizes { grid-template-columns: minmax(0, 1fr); }
+}
+
+.body :is(button, a, input, textarea, select, summary, label) {
+  scroll-margin-block: 9px;
+}
+
+html.noimg :is(.chief-id img, .bio img) {
+  display: none;
+}
+
+html:is(.big, .spaced) .dh h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-height: 500px), (max-width: 480px) {
+  dialog#panel[open] {
+    max-height: 100dvh;
+  }
+  .dh {
+    padding-block: 8px;
+  }
+  .dh h2 { font-size: 1.1rem; }
+}
+
+html.dark .body :is(input, textarea)::placeholder { color: #e6e6e6; }
+
+/* Allow the selected topic to wrap while keeping the native picker and keyboard controls. */
+.staff-picker {
+  position: relative;
+  margin: 8px 0 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  padding: 12px 14px;
+  border: 2px solid currentColor;
+  border-radius: 10px;
+}
+.staff-picker::after {
+  content: "";
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: translateY(-3px) rotate(45deg);
+}
+.staff-picker:focus-within {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+.staff-picker #staffTopic {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+/* Keep content reachable on short screens, also with offline notices and zoom. */
+@media (max-height: 500px) {
+  dialog#panel[open] { display: block; overflow-y: auto; }
+  dialog#panel .body { overflow: visible; }
+}
+@media (max-width: 640px) {
+  dialog#panel[open]:is(html.maxText *, html.spaced *, :has(> .net:not([hidden]))) {
+    display: block;
+    overflow-y: auto;
+  }
+  dialog#panel:is(html.maxText *, html.spaced *, :has(> .net:not([hidden]))) .body { overflow: visible; }
+}
+
+@media (forced-colors: active) {
+  .body .reading-choice:has(:checked) {
+    border: 2px solid Highlight;
+  }
+  :focus-visible, .reading-settings label:has(:focus-visible) {
+    outline: 3px solid Highlight !important;
+  }
 }

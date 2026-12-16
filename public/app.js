@@ -1115,6 +1115,7 @@ function hasAnyExact(words, exacts) {
   return words.some((w) => exacts.includes(w));
 }
 
+const accessFlags = ["big", "xl", "maxText", "contrast", "dark", "noimg", "spaced"];
 try {
   const savedPlace = localStorage.nestPlace || "";
   const baseIdx = places.indexOf(savedPlace);
@@ -1131,9 +1132,10 @@ try {
       customPlace = null;
     }
   }
-  for (let key of ["big", "xl", "contrast", "dark", "noimg"]) {
+  for (const key of accessFlags) {
     root.classList.toggle(key, localStorage["nest" + key] === "1");
   }
+  if (root.classList.contains("maxText")) root.classList.add("xl");
   if (root.classList.contains("xl")) root.classList.add("big");
   if (root.classList.contains("dark")) root.classList.remove("contrast");
 } catch {}
@@ -1757,6 +1759,15 @@ function matchDept(q, { partial = false } = {}) {
 }
 
 function sync() {
+  const customized = accessFlags.some((key) => root.classList.contains(key));
+  document.querySelectorAll('[data-go="access"], [data-jump="access"]').forEach((el) => {
+    el.setAttribute("aria-haspopup", "dialog");
+    el.toggleAttribute("data-customized", customized);
+    const base = el.dataset.jump ? "Настроить чтение" :
+      el.classList.contains("p-foot-access") ? "Аа. Версия для слабовидящих" :
+      "Аа. Доступность и версия для слабовидящих";
+    el.setAttribute("aria-label", base + (customized ? ". Настройки изменены" : ""));
+  });
   const placeName = currentPlaceName();
   const isSpecific = customPlace !== null || loc > 0;
   document.querySelectorAll("#locality, [data-locality]").forEach((el) => {
@@ -1807,10 +1818,7 @@ function sync() {
   });
 
   if ($("query")) {
-    $("query").placeholder = root.classList.contains("big")
-      ? "Поиск"
-      : $("query").dataset.placeholder ||
-        "Поиск по округу: 1526, дороги, приёмная";
+    $("query").placeholder = root.classList.contains("big") ? "Поиск" : "Поиск по сайту, № 1526";
   }
 }
 
@@ -2252,30 +2260,28 @@ function updateDraftRouteHint() {
   }
 }
 
+function clearTransferNotice() {
+  if (!$("transferNotice")) return;
+  $("transferNotice").remove();
+  $("title").removeAttribute("aria-describedby");
+}
+
 function reportForm(prefillQuery = "") {
   const incoming = String(prefillQuery || "")
     .replace(/\s+/g, " ")
     .trim();
-  const noSendFull = apiReady
-    ? "Сайт не отправляет обращение в официальную приёмную — текст хранится только до обновления страницы (ниже можно отдельно отправить учебную заявку в локальную CRM)."
-    : "Сайт не отправляет обращение — текст хранится только до обновления страницы.";
-  const noSendShort = apiReady
-    ? "Сайт не отправляет обращение в официальную приёмную."
-    : "Сайт не отправляет обращение.";
   let transferNotice = "";
   if (incoming) {
     if (!draft.trim()) {
       draft = incoming;
-      transferNotice = "Запрос перенесён в черновик. " + noSendFull;
+      transferNotice = "Запрос перенесён в черновик.";
     } else if (normalizeText(draft).includes(normalizeText(incoming))) {
       transferNotice =
-        "Этот запрос уже есть в черновике, ранее введённый текст сохранён. " +
-        noSendShort;
+        "Этот запрос уже есть в черновике. Ваш текст сохранён.";
     } else {
       draft = draft.replace(/\s+$/, "") + "\n\n" + incoming;
       transferNotice =
-        "Запрос добавлен в конец черновика, ранее введённый текст сохранён. " +
-        noSendShort;
+        "Запрос добавлен в конец черновика. Ваш текст сохранён.";
     }
   }
   const authBarHtml =
@@ -2293,7 +2299,8 @@ function reportForm(prefillQuery = "") {
 
   show(
     "Подготовить обращение",
-    '<p class="note">' +
+    (transferNotice ? '<p id="transferNotice" role="status">' + escapeHtml(transferNotice) + '</p>' : "") +
+      '<p class="note">' +
       topNote +
       "</p>" +
       '<label for="draft">Что произошло и где?</label><textarea rows="4" id="draft" placeholder="Укажите населённый пункт и ориентир"></textarea>' +
@@ -2393,9 +2400,9 @@ function reportForm(prefillQuery = "") {
       ),
   );
   $("draft").value = draft;
-  if (transferNotice) $("notice").textContent = transferNotice;
   $("draft").oninput = (e) => {
     draft = e.target.value;
+    clearTransferNotice();
     $("notice").textContent = "";
     if (draftHintTimer !== null) clearTimeout(draftHintTimer);
     draftHintTimer = setTimeout(() => {
@@ -2664,16 +2671,13 @@ if (d) {
       box.replaceChildren();
       const trigger = lastDialogTrigger;
       lastDialogTrigger = null;
-      if (trigger && trigger.isConnected && typeof trigger.focus === "function") {
-        const restore = () => {
-          if (!d.open && trigger.isConnected) {
-            try {
-              trigger.focus({ preventScroll: true });
-            } catch {}
-          }
-        };
-        restore();
-        queueMicrotask(restore);
+      // The close event can run after the user has already moved to another field.
+      const active = document.activeElement;
+      if (trigger?.isConnected && (!active || active === document.body || active === trigger)) {
+        if (active !== trigger) trigger.focus({ preventScroll: true });
+        const rect = trigger.getBoundingClientRect();
+        if (rect.top < 4 || rect.bottom > innerHeight - 4)
+          trigger.scrollIntoView({ block: "center" });
       }
     }
   };
@@ -2683,28 +2687,12 @@ function show(t, content) {
   if (!d) return;
   if (!d.open) {
     const active = document.activeElement;
-    const searchForm = $("search");
-    if (
-      active &&
-      (active.id === "query" || (searchForm && searchForm.contains(active)))
-    ) {
-      lastDialogTrigger = $("query") || active;
-    } else if (
-      lastDialogTrigger &&
-      lastDialogTrigger.isConnected &&
-      lastDialogTrigger !== document.body &&
-      lastDialogTrigger !== document.documentElement
-    ) {
-      // уже зафиксирован триггер клика (актуально для WebKit на macOS)
-    } else if (
-      active &&
-      active !== document.body &&
-      active !== document.documentElement
-    ) {
-      lastDialogTrigger = active;
-    } else {
-      lastDialogTrigger = null;
-    }
+    // WebKit does not always focus a button when it is clicked. Set the native
+    // dialog return target before opening it, including for keyboard shortcuts.
+    if (!lastDialogTrigger?.isConnected)
+      lastDialogTrigger = active && active !== document.body && active !== root ? active : null;
+    if (lastDialogTrigger && active !== lastDialogTrigger)
+      lastDialogTrigger.focus({ preventScroll: true });
   }
   clearVideoUrl();
   stopVoiceRecording(true);
@@ -2716,6 +2704,13 @@ function show(t, content) {
   lastRouteAnnounceSig = "";
   $("title").textContent = t;
   box.innerHTML = content;
+  // Give text-only scroll areas a keyboard stop. Interactive panels use their controls.
+  if (box.querySelector("button, a[href], input, select, textarea, summary"))
+    box.removeAttribute("tabindex");
+  else box.tabIndex = 0;
+  const intro = box.querySelector("#transferNotice, #term");
+  if (intro) $("title").setAttribute("aria-describedby", intro.id);
+  else $("title").removeAttribute("aria-describedby");
   if (!d.open) {
     const probe = document.querySelector("header") || document.body;
     const wBefore = probe.getBoundingClientRect().width;
@@ -2755,77 +2750,74 @@ function selectExtraPlace(i, closeModal = true) {
 
 function saveAccessFlags() {
   try {
-    for (let key of ["big", "xl", "contrast", "dark", "noimg"]) {
+    for (const key of accessFlags) {
       localStorage["nest" + key] = root.classList.contains(key) ? "1" : "0";
     }
-  } catch {}
-}
-
-function toggle(key) {
-  if (key === "xl") {
-    const next = !root.classList.contains("xl");
-    root.classList.toggle("xl", next);
-    root.classList.toggle("big", next);
-  } else if (key === "big") {
-    const next = !root.classList.contains("big");
-    root.classList.toggle("big", next);
-    if (!next) root.classList.remove("xl");
-  } else if (key === "contrast") {
-    const next = !root.classList.contains("contrast");
-    root.classList.toggle("contrast", next);
-    if (next) root.classList.remove("dark");
-  } else if (key === "dark") {
-    const next = !root.classList.contains("dark");
-    root.classList.toggle("dark", next);
-    if (next) root.classList.remove("contrast");
-  } else if (key === "noimg") {
-    root.classList.toggle("noimg");
-  } else if (key === "resetAccess") {
-    for (let k of ["big", "xl", "contrast", "dark", "noimg"]) {
-      root.classList.remove(k);
-    }
+    return true;
+  } catch {
+    return false;
   }
-  saveAccessFlags();
-  sync();
-  access();
-  const focusBtn = d.querySelector(
-    '[data-go="' + (key === "resetAccess" ? "big" : key) + '"]',
-  );
-  if (focusBtn) focusBtn.focus();
 }
 
 function access() {
-  const controls = [
-    ["big", "Крупный текст (+35%)", "Удобный одноколоночный режим"],
-    ["xl", "Очень крупный текст (+65%)", "Максимальный размер шрифта"],
-    ["contrast", "Высокий контраст (белый фон)", "Чёрный текст на белом"],
-    ["dark", "Высокий контраст (тёмный фон)", "Белый текст на чёрном"],
-    ["noimg", "Скрыть декоративные фото", "Экономия трафика и меньше шума"],
-  ];
+  const active = (key) => root.classList.contains(key);
+  const size = ["maxText", "xl", "big"].find(active) || "standard";
+  const theme = ["dark", "contrast"].find(active) || "normal";
+  const options = (name, current, list) =>
+    list.map(([key, label]) =>
+      '<label class="reading-choice"><input type="radio" name="' + name +
+      '" value="' + key + '" data-go="' + key + '"' +
+      (key === current ? " checked" : "") + '><span>' + label + "</span></label>"
+    ).join("");
+  const check = (key, label) =>
+    '<label class="reading-check"><input type="checkbox" name="' + key +
+    '" data-go="' + key + '"' + (active(key) ? " checked" : "") +
+    '><span>' + label + "</span></label>";
+
   show(
     "Доступность",
-    controls
-      .map(([k, title, sub]) => {
-        const on = root.classList.contains(k);
-        return (
-          '<button type="button" class="row" aria-pressed="' +
-          on +
-          '" data-go="' +
-          k +
-          '"><span><b>' +
-          title +
-          "</b><small>" +
-          sub +
-          "</small></span><span>" +
-          (on ? "Вкл." : "Выкл.") +
-          "</span></button>"
-        );
-      })
-      .join("") +
-      '<p class="sub">Настройки сохраняются в этом браузере. Ориентир: Постановление № 102 и WCAG 2.2 AA.</p>' +
-      '<button type="button" class="secondary" data-go="resetAccess">Сбросить настройки</button>' +
-      '<button type="button" class="primary" data-go="close">Готово</button>',
+    '<form id="reading" class="reading-settings">' +
+      '<fieldset><legend>Размер текста</legend><div class="reading-sizes">' +
+      options("scale", size, [["standard", "100%"], ["big", "135%"], ["xl", "165%"], ["maxText", "200%"]]) +
+      '</div></fieldset><fieldset><legend>Цвета</legend><div class="reading-themes">' +
+      options("theme", theme, [["normal", "Как на сайте"], ["contrast", "Чёрный на белом"], ["dark", "Белый на чёрном"]]) +
+      "</div></fieldset>" +
+      check("spaced", "Увеличить интервалы") +
+      check("noimg", "Скрыть фотографии") +
+      '<p class="note" id="readingStatus" role="status">Изменения сразу видны на экране и сохраняются в этом браузере.</p>' +
+      '<div class="reading-actions"><button type="button" class="primary" data-go="close">Готово</button>' +
+      '<button type="button" class="secondary" data-go="resetAccess">Сбросить настройки</button></div></form>',
   );
+  const form = $("reading");
+  form.onchange = () => {
+    const values = new FormData(form);
+    const scale = values.get("scale");
+    root.classList.toggle("big", scale !== "standard");
+    root.classList.toggle("xl", scale === "xl" || scale === "maxText");
+    root.classList.toggle("maxText", scale === "maxText");
+    for (const key of ["dark", "contrast"]) root.classList.toggle(key, values.get("theme") === key);
+    for (const key of ["noimg", "spaced"]) root.classList.toggle(key, values.has(key));
+    updateReading(false);
+  };
+}
+
+function updateReading(reset) {
+  const form = $("reading");
+  if (!form) return;
+  if (reset) {
+    root.classList.remove(...accessFlags);
+    form.elements.scale.value = "standard";
+    form.elements.theme.value = "normal";
+    form.elements.noimg.checked = form.elements.spaced.checked = false;
+  }
+  const saved = saveAccessFlags();
+  $("readingStatus").textContent = (reset ? "Настройки сброшены. " : "") +
+    (saved ? "Изменения сразу видны на экране и сохраняются в этом браузере." :
+      "Хранилище отключено. Настройки действуют до обновления страницы.");
+  sync();
+  const target = reset ? form.querySelector('[value="standard"]') : document.activeElement;
+  if (reset) target.focus({ preventScroll: true });
+  if (form.contains(target)) (target.closest("label") || target).scrollIntoView({ block: "nearest" });
 }
 
 const staffTopics = [
@@ -3127,7 +3119,7 @@ function staffDemo(statusMsg = "") {
       renderModelWhyDetails(auto) +
       "</div>" +
       '<label for="staffTopic">Тема обращения (сотрудник может исправить)</label>' +
-      '<select id="staffTopic">' +
+      '<div class="staff-picker"><select id="staffTopic">' +
       staffTopics
         .map(
           ([id, label]) =>
@@ -3141,6 +3133,7 @@ function staffDemo(statusMsg = "") {
         )
         .join("") +
       "</select>" +
+      '<span aria-hidden="true">' + escapeHtml(activeTopic[1]) + "</span></div>" +
       contact(dept) +
       "<h3>Возможное совпадение с другой заявкой</h3>" +
       '<p class="note">Учебная заявка #УЧ-14 · п. Краснолесье · Нет освещения у автобусной остановки (14 декабря). ' +
@@ -3431,13 +3424,8 @@ function go(k, photoIndex) {
   switch (k) {
     case "close":
       return d && d.close();
-    case "big":
-    case "xl":
-    case "contrast":
-    case "dark":
-    case "noimg":
     case "resetAccess":
-      return toggle(k);
+      return updateReading(true);
     case "access":
       return access();
     case "staff":
@@ -3706,6 +3694,7 @@ function go(k, photoIndex) {
         draftHintTimer = null;
       }
       $("draft").value = "";
+      clearTransferNotice();
       updateDraftRouteHint();
       $("draft").focus();
       $("notice").textContent = "Текст удалён.";
@@ -3784,16 +3773,15 @@ function go(k, photoIndex) {
         "Эфиры главы администрации",
         '<p class="sub">7 августа 2026 года · 32 минуты 31 секунда · ЦУР Калининградской области</p>' +
           "<h3>Прямая линия с Алексеем Родиным</h3>" +
-          "<p>Запись эфира опубликована в официальном сообществе округа в Одноклассниках (карточка публикации на стене датирована 6 августа 2026 года). В открытом описании указаны две темы: водоснабжение округа и ремонт автомобильных дорог в муниципалитете.</p>" +
+          "<p>Темы эфира — водоснабжение и ремонт дорог в Нестеровском округе.</p>" +
           ext(
             "https://ok.ru/nesterovonline/topic/158157030489559",
-            "Открыть запись эфира 7 августа 2026",
+            "Смотреть запись в Одноклассниках",
           ) +
           ext(
             "https://ok.ru/nesterovonline",
             "Сообщество округа в Одноклассниках",
           ) +
-          '<div class="info"><b>Что проверено и чего пока нет</b><br>Проверены дата (7 августа 2026 года), длительность (32:31), прямая ссылка на пост и темы в описании. Расшифровка и таймкоды ответов не проверялись и в прототипе не указаны.</div>' +
           cards([report, people]),
       );
     case "photo": {
@@ -3930,13 +3918,15 @@ document.addEventListener("click", (e) => {
   }
   const dbtn = e.target.closest("[data-dept]");
   if (dbtn) {
+    if (d && !d.open) lastDialogTrigger = dbtn;
     directory(dbtn.dataset.dept);
     return;
   }
-  const b = e.target.closest("[data-go]");
+  const b = e.target.closest("[data-go], [data-jump]");
+  if (b && b.matches("input")) return;
   if (b) {
     if (d && !d.open && !d.contains(b)) lastDialogTrigger = b;
-    go(b.dataset.go, b.dataset.photo);
+    go(b.dataset.go || b.dataset.jump, b.dataset.photo);
   }
   else if (d && e.target === d) {
     const r = d.getBoundingClientRect();
@@ -3957,7 +3947,9 @@ if ($("search")) {
     const rawQuery = $("query").value.replace(/\s+/g, " ").trim();
     const q = normalizeText(rawQuery);
     lastSearchQuery = rawQuery;
+    lastDialogTrigger = $("query");
     let out = "";
+    let summary = "Введите запрос на главной или выберите раздел.";
     if (!q) {
       out =
         cards([
@@ -4072,6 +4064,16 @@ if ($("search")) {
         contactIntent ||
         appealIntent;
 
+      const count = matchedDocs.length + matchedDepts.length + matchedStories.length + extraRows.length;
+      const term = "«" + rawQuery + "»";
+      if (count) {
+        const noun = count % 100 >= 11 && count % 100 <= 14 ? "совпадений" :
+          count % 10 === 1 ? "совпадение" : [2, 3, 4].includes(count % 10) ? "совпадения" : "совпадений";
+        summary = "По запросу " + term + " найдено " + count + " " + noun + ".";
+      } else {
+        summary = hasMatch ? "С запросом " + term + " можно обратиться в администрацию." :
+          "По запросу " + term + " ничего не найдено.";
+      }
       const appealSection =
         '<section class="search-block search-appeal">' +
         '<h3 class="search-label">Подготовить обращение</h3>' +
@@ -4125,7 +4127,7 @@ if ($("search")) {
 
       if (!hasMatch) {
         out =
-          '<p class="search-empty">По этому запросу ничего не найдено. Подходящих документов и отделов в локальной базе нет — можно уточнить вопрос в приёмной или подготовить обращение.</p>' +
+          '<p class="search-empty">Попробуйте другие слова, уточните вопрос в приёмной или подготовьте обращение.</p>' +
           appealSection +
           verificationDetails +
           '<section class="search-block"><h3 class="search-label">Другие разделы</h3>' +
@@ -4183,15 +4185,12 @@ if ($("search")) {
     }
     show(
       q ? "Результаты поиска" : "Что вы ищете?",
-      '<p id="term" class="sub"></p>' +
+      '<p id="term" class="sub" role="status">' + escapeHtml(summary) + "</p>" +
         out +
         '<button class="' +
         (q ? "secondary" : "primary") +
         '" data-go="close">Вернуться на главную</button>',
     );
-    $("term").textContent = q
-      ? "«" + rawQuery + "» · Поиск по сайту"
-      : "Выберите раздел или введите запрос на главной.";
   };
 }
 
@@ -4546,10 +4545,6 @@ function hydrateHotlinesFromDepartments() {
 
 async function hydrateFromApi() {
   if (location.protocol !== "http:" && location.protocol !== "https:") return;
-  const protoNote = document.querySelector(".p-proto-note");
-  const footNote = document.querySelector("footer .p-foot-brand > p");
-  const origProtoNote = protoNote ? protoNote.textContent : "";
-  const origFootNote = footNote ? footNote.textContent : "";
   try {
     const hRes = await fetch("/api/health", { cache: "no-store" });
     if (!hRes.ok) return;
@@ -4563,15 +4558,6 @@ async function hydrateFromApi() {
       health.stt && typeof health.stt.engine === "string"
         ? health.stt.engine
         : "";
-    if (protoNote) {
-      protoNote.textContent =
-        "Учебный режим (SQLite) · Официальные обращения не отправляются";
-    }
-    if (footNote) {
-      footNote.textContent =
-        "Локальный учебный прототип портала администрации. Официальные обращения по 59-ФЗ не отправляются; учебные заявки и до 3 файлов (без видео) сохраняются только в локальной БД прототипа.";
-    }
-
     const cRes = await fetch("/api/catalog", { cache: "no-store" });
     if (!cRes.ok) return;
     const cat = await cRes.json().catch(() => ({}));
@@ -4653,8 +4639,6 @@ async function hydrateFromApi() {
     }
   } catch {
     apiReady = false;
-    if (protoNote) protoNote.textContent = origProtoNote;
-    if (footNote) footNote.textContent = origFootNote;
   }
 }
 
