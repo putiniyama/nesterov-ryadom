@@ -26,12 +26,16 @@ python3 backend/server.py --host 127.0.0.1 --port 4173
 ## Тесты
 
 ```sh
-python3 tests/smoke.py
+python3 scripts/check_catalog.py --strict-html
+python3 tests/test_backend.py
+python3 tests/test_fullstack.py
+python3 tests/search.py
+SAMPLE_VIDEO=tests/fixtures/sample-demo.webm python3 tests/smoke.py
 python3 tests/guide.py
-python3 tests/content.py
+SAMPLE_VIDEO=tests/fixtures/sample-demo.webm python3 tests/content.py
 ```
 
-Проверяет `index.html`, `variants.html` и все черновые варианты на ширинах `1440 / 1280 / 820 / 390 / 320px` (включая режим `Аа` + `32px`), поиск № 1526, справочник отделов, черновик обращения, офлайн-уведомление и `0` внешних HTTP-запросов.
+Проверяет целостность каталога (SHA-256, сроки актуальности, `0` CDN, `--strict-html`), REST API и безопасность SQLite-бэкенда (`test_backend.py`), сквозной сценарий «житель → CRM → ответ → CMS → главная» (`test_fullstack.py`), логику поиска (`search.py`), а также `index.html`, `variants.html` и черновые варианты на ширинах `1440 / 1280 / 820 / 390 / 320px` (включая режим `Аа` + `32px`), черновик обращения, офлайн-уведомление и `0` внешних HTTP-запросов.
 
 ## Обновление от 15 декабря
 

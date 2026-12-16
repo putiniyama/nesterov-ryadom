@@ -1,6 +1,6 @@
 # Нестеров рядом · передача работы между Codex и Neon
 
-Обновлено 15 декабря 2026 года. Основной рабочий каталог называется «Нестеров рядом». Ветка для продолжения работы — `feature/municipal-portal`. Приватный репозиторий — https://github.com/putiniyama/nesterov-ryadom. Зеркало базовой сборки находится в `main`.
+Обновлено 16 декабря 2026 года. Основной рабочий каталог называется «Нестеров рядом». Ветка для продолжения работы — `feature/municipal-portal`. Приватный репозиторий — https://github.com/putiniyama/nesterov-ryadom. Зеркало базовой сборки находится в `main`.
 
 ## С чего начать
 
@@ -44,7 +44,7 @@
     - `SAMPLE_VIDEO=tests/fixtures/sample-demo.webm tests/smoke.py` — **Chromium OK, WebKit OK**
     - `SAMPLE_VIDEO=tests/fixtures/sample-demo.webm tests/content.py` — **Chromium OK, WebKit OK**
     - `tests/guide.py` — **Chromium OK, WebKit OK**
-- **Этап 6 — Полноценный локальный бэкенд SQLite + CRM заявок + CMS контента (ведущий Neon + 2 параллельных инженера, 15 декабря, закоммичено и отправлено в `origin/feature/municipal-portal`):**
+- **Этап 6 — Полноценный локальный бэкенд SQLite + CRM заявок + CMS контента (ведущий Neon + 2 параллельных инженера, 15 декабря, коммит `80c7762`, отправлено в `origin/feature/municipal-portal`):**
   - **База данных SQLite и HTTP-сервер (`backend/db.py`, `backend/server.py`):** только стандартная библиотека Python 3, WAL-режим, `PRAGMA foreign_keys = ON`, параметризованные запросы, автосидинг сверенными данными на 15 декабря 2026 (`departments`, `documents`, `publications`, `tickets`, `ticket_history`, `audit_log`, `admin_sessions`), защита от path traversal, лимит тела `64 КБ`, rate-limit `15 req/min`, идемпотентность (`idempotencyKey`), приватная проверка статуса по секретному токену (`GET /api/reports/<id>?token=...`, без публичной ленты жалоб), сессионная авторизация админки (`NESTEROV_ADMIN_PASS`, по умолчанию `nesterov2026`, `HttpOnly; SameSite=Strict`).
   - **Кабинет сотрудника CRM + CMS (`public/admin.html`, `public/admin.css`, `public/admin.js`):** выполнен в едином деловом стиле портала (`PT Sans`/`PT Serif`, локальные шрифты, `Аа`, `320px–1920px`, `>= 48px`, `0` внешних запросов). Включает: (1) CRM заявок с фильтрами, счётчиками, сменой статуса/темы/отдела, связыванием дублей, внутренним комментарием, публичным ответом и хронологией `ticket_history`; (2) CMS новостей и извещений (создание, редактирование, скрытие, удаление, срок актуальности `validUntil`); (3) CMS 3 постановлений и 9 отделов (адреса, телефоны, графики); (4) журнал аудита `audit_log`.
   - **Живая интеграция с порталом и безопасный откат (`public/app.js`):** при запуске через `backend/server.py` портал гидрирует каталог из `/api/catalog` (правки CMS сразу видны на главной), открывает учебную подачу заявок (`POST /api/reports`), проверку статуса по номеру и коду, и ссылки на `/admin`; при открытии как статики (`file://` или хостинг Space без бэкенда) бесшовно работает в автономном режиме (`0` внешних запросов, `0` JS-ошибок).
@@ -53,10 +53,14 @@
     - `python3 tests/test_backend.py` — **11/11 OK**
     - `tests/test_fullstack.py` — **Chromium OK, WebKit OK** (полный сквозной цикл: житель → CRM → ответ → житель + CMS → главная)
     - `tests/search.py`, `tests/smoke.py` (`SAMPLE_VIDEO`), `tests/content.py` (`SAMPLE_VIDEO`), `tests/guide.py` — **Chromium OK, WebKit OK**
-  - **Что остаётся до сдачи 17 декабря 23:59:**
+- **Обновление 16 декабря 2026 (ведущий Neon):**
+  - `docs/SUBMISSION-PACK.md` синхронизирован с Этапом 6 (`80c7762`): обновлены аудит по 8 критериям («Выбор жюри» `9.15/10`, «Технический прорыв» `7.75/10`), карточка Витрины Space и описание двух режимов (`Public Showcase` статика + `Full-Stack Jury Demo` через `backend/server.py` / Space Tunnel), сценарий видео `2:50` (добавлен блок `/admin` CRM/CMS) и 6-шаговая инструкция проверки для жюри (включая вход в `/admin` и `NESTEROV_ADMIN_PASS`); снято устаревшее замечание про `staffDemo` (исправлено в `220b162`, `public/app.js:1602–1608`).
+  - В `README.md` обновлён список команд проверки (все 7 проверок, включая `check_catalog.py`, `test_backend.py`, `test_fullstack.py` и `search.py`).
+  - Проверен каталог `python3 scripts/check_catalog.py --today 2026-12-16 --strict-html` — **OK (`0` ошибок)**; проверено наличие `ollama` — не установлена; живой сервер `backend/server.py` запущен на `http://127.0.0.1:4175` (порты `4173` и `4174` были заняты).
+  - **Что остаётся до сдачи 17 декабря 2026, 23:59 UTC+2:**
     - Провести ручной полевой тест на физическом смартфоне с 3 людьми по `docs/A11Y-AUDIT-AND-USER-TEST.md` и вписать фактические замеры в `docs/SUBMISSION-PACK.md`.
-    - По желанию владельца: подключить реальный ИИ-эндпоинт `/api/assist` (модель/ключ) и/или снять 3–5 таймкодов эфира 7 августа 2026.
-    - Подтвердить права на фото/символику, записать видео `2:50` и развернуть на Space (статика `public/` + при желании Space Tunnel к `backend/server.py`).
+    - Решения владельца: подключать ли `/api/assist` (локальная `ollama` отсутствует), снимать ли 3–5 ручных таймкодов эфира 7 августа 2026, скрывать ли ссылку `Архив макетов` (`variants.html`) в подвале `public/index.html:668` перед выкладкой на Витрину Space.
+    - Подтвердить права на фото/символику, записать видео `2:50` и выполнить публикацию на Space (`public/` + при желании Space Tunnel к `backend/server.py` с новым `NESTEROV_ADMIN_PASS`).
 
 ## Очередь после согласования с пользователем
 
