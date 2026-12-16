@@ -89,7 +89,13 @@
     departments: [],
     auditLog: [],
     editingPubId: null,
+    ticketPage: 1,
+    auditPage: 1,
+    lastFilterSig: "",
   };
+
+  const TICKETS_PAGE_SIZE = 10;
+  const AUDIT_PAGE_SIZE = 15;
 
   let searchTimer = null;
   let pollTimer = null;
@@ -824,6 +830,16 @@
 
     state.tickets = list;
     state.lastRefreshedAt = formatNowTime();
+    const filterSig = [
+      state.filters.status,
+      state.filters.department_id,
+      state.filters.q,
+      state.filters.sort || "newest",
+    ].join("\x1f");
+    if (filterSig !== state.lastFilterSig) {
+      state.ticketPage = 1;
+      state.lastFilterSig = filterSig;
+    }
     mergeIntoAllTickets(list, hadFilters);
 
     const rawCounts = data.counts && typeof data.counts === "object"
@@ -993,8 +1009,89 @@
     });
   }
 
+  function renderPager(navEl, page, totalPages, prefix) {
+    if (!navEl) return;
+    if (totalPages <= 1) {
+      navEl.hidden = true;
+      if (navEl.dataset.pagerSig !== "") {
+        navEl.innerHTML = "";
+        navEl.dataset.pagerSig = "";
+      }
+      return;
+    }
+    const sig = page + ":" + totalPages;
+    if (navEl.dataset.pagerSig === sig) {
+      navEl.hidden = false;
+      return;
+    }
+    navEl.dataset.pagerSig = sig;
+    navEl.hidden = false;
+    const nums = [];
+    if (totalPages <= 7) {
+      for (let i = 1; i <= totalPages; i += 1) nums.push(i);
+    } else {
+      const keep = new Set([1, totalPages, page - 1, page, page + 1]);
+      if (page <= 3) { keep.add(2); keep.add(3); keep.add(4); }
+      if (page >= totalPages - 2) {
+        keep.add(totalPages - 1);
+        keep.add(totalPages - 2);
+        keep.add(totalPages - 3);
+      }
+      let prev = 0;
+      Array.from(keep)
+        .filter((n) => n >= 1 && n <= totalPages)
+        .sort((a, b) => a - b)
+        .forEach((n) => {
+          if (prev && n - prev > 1) nums.push("…");
+          nums.push(n);
+          prev = n;
+        });
+    }
+    const parts = [
+      '<button type="button" class="adm-page-btn adm-page-nav" data-page="' +
+        (page - 1) +
+        '" aria-label="' +
+        escapeHtml(prefix) +
+        ': предыдущая страница"' +
+        (page <= 1 ? " disabled" : "") +
+        ">← Назад</button>",
+    ];
+    nums.forEach((n) => {
+      if (n === "…") {
+        parts.push('<span class="adm-page-dots" aria-hidden="true">…</span>');
+      } else {
+        parts.push(
+          '<button type="button" class="adm-page-btn" data-page="' +
+            n +
+            '" aria-label="' +
+            escapeHtml(prefix) +
+            ": страница " +
+            n +
+            ' из ' +
+            totalPages +
+            '"' +
+            (n === page ? ' aria-current="page"' : "") +
+            ">" +
+            n +
+            "</button>",
+        );
+      }
+    });
+    parts.push(
+      '<button type="button" class="adm-page-btn adm-page-nav" data-page="' +
+        (page + 1) +
+        '" aria-label="' +
+        escapeHtml(prefix) +
+        ': следующая страница"' +
+        (page >= totalPages ? " disabled" : "") +
+        ">Вперёд →</button>",
+    );
+    navEl.innerHTML = parts.join("");
+  }
+
   function renderTicketList({ fromPoll = false } = {}) {
     const listEl = $("ticketList");
+    const pagerEl = $("ticketPager");
     let focusedTicketId = null;
     if (
       fromPoll &&
@@ -1007,24 +1104,42 @@
       }
     }
     const count = state.tickets.length;
+    const totalPages = Math.max(1, Math.ceil(count / TICKETS_PAGE_SIZE));
+    if (state.ticketPage > totalPages) state.ticketPage = totalPages;
+    if (state.ticketPage < 1) state.ticketPage = 1;
+    const startIdx = (state.ticketPage - 1) * TICKETS_PAGE_SIZE;
+    const pageItems = state.tickets.slice(startIdx, startIdx + TICKETS_PAGE_SIZE);
+    const endIdx = startIdx + pageItems.length;
     const suffix = state.lastRefreshedAt
       ? " · обновлено " + state.lastRefreshedAt
       : "";
     $("ticketListMeta").textContent =
       (count === 0
         ? "Заявки по текущему фильтру не найдены"
-        : "Показано: " +
-          count +
-          " " +
-          pluralize(count, "заявка", "заявки", "заявок")) + suffix;
+        : totalPages > 1
+          ? "Показано: " +
+            (startIdx + 1) +
+            "–" +
+            endIdx +
+            " из " +
+            count +
+            " · стр. " +
+            state.ticketPage +
+            "/" +
+            totalPages
+          : "Показано: " +
+            count +
+            " " +
+            pluralize(count, "заявка", "заявки", "заявок")) + suffix;
 
     if (count === 0) {
       listEl.innerHTML =
         '<li class="adm-card adm-empty-box"><p>Нет заявок, соответствующих выбранным фильтрам.</p></li>';
+      renderPager(pagerEl, 1, 1, "Заявки");
       return;
     }
 
-    listEl.innerHTML = state.tickets
+    listEl.innerHTML = pageItems
       .map((t) => {
         const dept = findDepartmentById(t.departmentId);
         const deptLabel = t.departmentName || (dept ? dept.name : "Отдел не назначен");
@@ -1099,6 +1214,8 @@
         );
       })
       .join("");
+
+    renderPager(pagerEl, state.ticketPage, totalPages, "Заявки");
 
     if (focusedTicketId !== null) {
       const nextBtn = listEl.querySelector(
@@ -2236,19 +2353,38 @@
 
   function renderAuditLog() {
     const tbody = $("auditTableBody");
+    const pagerEl = $("auditPager");
     const count = state.auditLog.length;
+    const totalPages = Math.max(1, Math.ceil(count / AUDIT_PAGE_SIZE));
+    if (state.auditPage > totalPages) state.auditPage = totalPages;
+    if (state.auditPage < 1) state.auditPage = 1;
+    const startIdx = (state.auditPage - 1) * AUDIT_PAGE_SIZE;
+    const pageItems = state.auditLog.slice(startIdx, startIdx + AUDIT_PAGE_SIZE);
+    const endIdx = startIdx + pageItems.length;
     $("auditMeta").textContent =
       count === 0
         ? "Записей в журнале аудита пока нет"
-        : "Показано записей: " + count;
+        : totalPages > 1
+          ? "Показано записей: " +
+            (startIdx + 1) +
+            "–" +
+            endIdx +
+            " из " +
+            count +
+            " · стр. " +
+            state.auditPage +
+            "/" +
+            totalPages
+          : "Показано записей: " + count;
 
     if (count === 0) {
       tbody.innerHTML =
         '<tr><td colspan="5" data-label="Статус">Журнал действий пуст.</td></tr>';
+      renderPager(pagerEl, 1, 1, "Журнал аудита");
       return;
     }
 
-    tbody.innerHTML = state.auditLog
+    tbody.innerHTML = pageItems
       .map((item) => {
         const entityLabel =
           ENTITY_LABELS[item.entityType.toLowerCase()] || item.entityType || "—";
@@ -2276,6 +2412,7 @@
         );
       })
       .join("");
+    renderPager(pagerEl, state.auditPage, totalPages, "Журнал аудита");
   }
 
   /* ---------- Вкладки ---------- */
@@ -2419,6 +2556,9 @@
       state.auditLog = [];
       state.selectedTicketId = null;
       state.selectedTicketSnapshot = null;
+      state.ticketPage = 1;
+      state.auditPage = 1;
+      state.lastFilterSig = "";
       state.ticketDirty = false;
       state.lastRenderedTicketSig = "";
       state.lastRenderedAttSig = "";
@@ -2563,6 +2703,49 @@
     });
 
     $("exportTicketsCsvBtn").addEventListener("click", exportTicketsCsv);
+
+    const bindPager = (navId, onSelect, scrollTargetId) => {
+      const nav = $(navId);
+      if (!nav) return;
+      nav.addEventListener("click", (e) => {
+        const btn = e.target.closest("button[data-page]");
+        if (!btn || btn.disabled) return;
+        const next = Number(btn.dataset.page);
+        if (!Number.isFinite(next)) return;
+        const wasNav = btn.classList.contains("adm-page-nav");
+        const isPrev = wasNav && btn.textContent.includes("←");
+        onSelect(next);
+        const anchor = $(scrollTargetId);
+        if (anchor) {
+          const r = anchor.getBoundingClientRect();
+          if (r.top < 0) anchor.scrollIntoView({ block: "nearest" });
+        }
+        const focusTarget =
+          nav.querySelector('button[data-page="' + next + '"]:not(:disabled)') ||
+          (wasNav
+            ? nav.querySelectorAll(".adm-page-nav")[isPrev ? 0 : 1]
+            : null);
+        if (focusTarget && !focusTarget.disabled) {
+          focusTarget.focus({ preventScroll: true });
+        }
+      });
+    };
+    bindPager(
+      "ticketPager",
+      (next) => {
+        state.ticketPage = next;
+        renderTicketList();
+      },
+      "ticketListMeta",
+    );
+    bindPager(
+      "auditPager",
+      (next) => {
+        state.auditPage = next;
+        renderAuditLog();
+      },
+      "auditMeta",
+    );
 
     // CRM: выбор заявки и сохранение
     $("ticketList").addEventListener("click", (e) => {

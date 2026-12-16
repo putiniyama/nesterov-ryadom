@@ -315,6 +315,43 @@ def run_e2e(page, engine, base_url):
     print(f"  {engine} / fullstack: OK", flush=True)
 
 
+def run_pagination_check(page, engine: str, base_url: str, db: Database):
+    for i in range(21):
+        db.create_report(text=f"Учебная заявка для проверки пагинации № {i + 1}", locality="Нестеров")
+    page.set_viewport_size(dict(width=1280, height=900))
+    page.goto(base_url + "/admin", wait_until="networkidle")
+    page.wait_for_selector("#workspaceView:not([hidden])")
+    # 2 seed + 2 from run_e2e + 1 square + 21 = 26 tickets -> 3 pages (10, 10, 6)
+    page.wait_for_function("() => document.querySelectorAll('#ticketList > li').length === 10")
+    assert not page.is_hidden("#ticketPager"), engine
+    meta1 = page.inner_text("#ticketListMeta")
+    assert "1–10 из 26" in meta1 and "стр. 1/3" in meta1, (engine, meta1)
+    page.click('#ticketPager button[data-page="2"]:not(.adm-page-nav)')
+    assert "11–20 из 26" in page.inner_text("#ticketListMeta"), engine
+    page.click('#ticketPager button[aria-label*="следующая"]')
+    assert page.locator("#ticketList > li").count() == 6, engine
+    assert "стр. 3/3" in page.inner_text("#ticketListMeta"), engine
+    assert page.is_disabled('#ticketPager button[aria-label*="следующая"]'), engine
+    # Same-filter refresh keeps page 3
+    page.click("#refreshTicketsBtn")
+    page.wait_for_function("() => (document.getElementById('globalStatus')?.textContent || '').includes('обновлён')")
+    assert "стр. 3/3" in page.inner_text("#ticketListMeta"), engine
+    # Changing sort resets to page 1
+    page.select_option("#filterSort", "oldest")
+    page.wait_for_function("() => (document.getElementById('ticketListMeta')?.textContent || '').includes('стр. 1/3')")
+    # Audit log pagination (21 new tickets + prior actions -> > 15 rows)
+    page.click("#tab-audit")
+    page.wait_for_function("() => document.querySelectorAll('#auditTableBody tr').length === 15")
+    assert not page.is_hidden("#auditPager"), engine
+    page.click('#auditPager button[data-page="2"]:not(.adm-page-nav)')
+    assert "стр. 2/" in page.inner_text("#auditMeta"), engine
+    # Mobile 320px overflow check with visible pager
+    page.click("#tab-tickets")
+    page.set_viewport_size(dict(width=320, height=844))
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), engine
+    print(f"  {engine} / pagination: OK", flush=True)
+
+
 def main():
     engines = ["chromium"]
     if os.getenv("WEBKIT_BIN") or os.getenv("RUN_WEBKIT") == "1":
@@ -344,6 +381,7 @@ def main():
                     page = ctx.new_page()
                     page.set_default_timeout(8000)
                     run_e2e(page, engine, f"http://127.0.0.1:{port}")
+                    run_pagination_check(page, engine, f"http://127.0.0.1:{port}", db)
                     ctx.close()
                     browser.close()
                 finally:

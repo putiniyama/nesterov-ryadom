@@ -1305,6 +1305,58 @@ select:not([multiple]):not([size]):disabled {
   font-variant-numeric: tabular-nums;
 }
 
+/* Пагинация */
+.adm-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.adm-pager[hidden] {
+  display: none;
+}
+
+.adm-page-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: 4px;
+  border: 1.5px solid #8a969b;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.9rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.adm-page-btn:hover:not(:disabled) {
+  background: var(--warm);
+  border-color: var(--ink);
+}
+
+.adm-page-btn[aria-current="page"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.adm-page-dots {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 44px;
+  color: var(--muted);
+  font-weight: 700;
+}
+
 /* Подвал */
 .adm-footer {
   background: var(--surface);
@@ -1538,12 +1590,14 @@ html.contrast .adm-btn-secondary,
 html.contrast .adm-btn-link,
 html.contrast .adm-btn-danger,
 html.contrast .adm-tab,
-html.contrast .adm-badge {
+html.contrast .adm-badge,
+html.contrast .adm-page-btn {
   border: 2px solid #000000 !important;
 }
 
 html.contrast .adm-tab[aria-selected="true"],
-html.contrast .adm-btn-primary {
+html.contrast .adm-btn-primary,
+html.contrast .adm-page-btn[aria-current="page"] {
   background: #00237d !important;
   color: #ffffff !important;
   border-color: #00237d !important;
@@ -1607,6 +1661,7 @@ html.dark .adm-btn-link,
 html.dark .adm-btn-danger,
 html.dark .adm-top-link,
 html.dark .adm-top-btn,
+html.dark .adm-page-btn,
 html.dark code {
   background: #000000 !important;
   color: #ffffff !important;
@@ -1629,6 +1684,7 @@ html.dark .adm-top-link,
 html.dark .adm-top-btn,
 html.dark .adm-tab,
 html.dark .adm-badge,
+html.dark .adm-page-btn,
 html.dark .adm-audit-table th,
 html.dark .adm-audit-table td {
   border: 2px solid #ffffff !important;
@@ -1636,7 +1692,8 @@ html.dark .adm-audit-table td {
 
 html.dark .adm-tab[aria-selected="true"],
 html.dark .adm-btn-primary,
-html.dark .adm-counter-card[aria-pressed="true"] {
+html.dark .adm-counter-card[aria-pressed="true"],
+html.dark .adm-page-btn[aria-current="page"] {
   background: #ffe066 !important;
   color: #000000 !important;
   border-color: #ffe066 !important;
