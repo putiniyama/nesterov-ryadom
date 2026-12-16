@@ -91,7 +91,7 @@ STATIC_CONTENT_TYPES: dict[str, str] = {
 class SlidingWindowRateLimiter:
     """Ограничитель частоты запросов по IP (скользящее окно)."""
 
-    def __init__(self, max_requests: int = 15, window_seconds: float = 60.0) -> None:
+    def __init__(self, max_requests: int = 5, window_seconds: float = 60.0) -> None:
         self.max_requests = max_requests
         self.window_seconds = window_seconds
         self._lock = threading.Lock()
@@ -659,7 +659,7 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
             if not allowed:
                 self._send_error_json(
                     HTTPStatus.TOO_MANY_REQUESTS,
-                    "Превышен лимит обращений (15 в минуту). Повторите попытку позже.",
+                    f"Превышен лимит обращений ({self.server.rate_limiter.max_requests} в минуту). Повторите попытку позже.",
                     [("Retry-After", str(retry_after))],
                 )
                 return
@@ -1017,7 +1017,7 @@ def create_server(
     db_path: str | Path | None = None,
     public_dir: str | Path | None = None,
     admin_password: str | None = None,
-    rate_limit_max: int = 15,
+    rate_limit_max: int = 5,
     rate_limit_window: float = 60.0,
     attachment_rate_limiter: SlidingWindowRateLimiter | None = None,
     login_rate_limiter: SlidingWindowRateLimiter | None = None,

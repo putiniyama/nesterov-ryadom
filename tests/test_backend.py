@@ -464,11 +464,25 @@ class TestReportsLifecycleAndSecurity(BackendTestBase):
 
 
 class TestRateLimit(BackendTestBase):
-    rate_limit_max = 15
+    rate_limit_max = 5
     rate_limit_window = 60.0
 
-    def test_reports_rate_limit_15_per_minute(self) -> None:
-        for i in range(15):
+    def test_reports_rate_limit_5_per_minute(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            default_srv = create_server(
+                host="127.0.0.1",
+                port=0,
+                db_path=Path(tmp) / "default_rl.db",
+                public_dir=PROJECT_ROOT / "public",
+                admin_password=DEFAULT_ADMIN_PASS,
+                quiet=True,
+            )
+            try:
+                self.assertEqual(default_srv.rate_limiter.max_requests, 5)
+            finally:
+                default_srv.server_close()
+
+        for i in range(5):
             status, _, data = self.request_json(
                 "POST",
                 "/api/reports",
@@ -479,12 +493,13 @@ class TestRateLimit(BackendTestBase):
         status, headers, err = self.request_json(
             "POST",
             "/api/reports",
-            payload={"text": "Шестнадцатый запрос в течение минуты"},
+            payload={"text": "Шестой запрос в течение минуты"},
         )
         self.assertEqual(status, 429)
         self.assertIn("Retry-After", headers)
         self.assertEqual(headers.get("Connection", "").lower(), "close")
         self.assertIn("error", err)
+        self.assertIn("5 в минуту", err["error"])
 
 
 class TestAdminAuthCRMAndCMS(BackendTestBase):
