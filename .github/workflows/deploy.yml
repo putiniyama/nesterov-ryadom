@@ -1,0 +1,148 @@
+name: Deploy to VPS
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/municipal-portal
+    paths:
+      - "backend/**"
+      - "public/**"
+      - "data/**"
+      - "deploy/package.py"
+      - "deploy/update.sh"
+      - "deploy/adminnesterov.service"
+      - "deploy/nginx.conf.in"
+      - "scripts/check_catalog.py"
+      - "CREDITS_AND_DISCLOSURE.md"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-adminnesterov
+  cancel-in-progress: false
+
+jobs:
+  verify-and-deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run static and backend checks
+        env:
+          NESTEROV_STT_DISABLED: "1"
+        run: |
+          set -euo pipefail
+          python3 --version
+          python3 -m py_compile backend/db.py backend/server.py backend/routing.py backend/stt.py deploy/package.py deploy/check_live.py tests/test_backend.py tests/test_routing.py
+          node --check public/app.js
+          node --check public/admin.js
+          bash -n deploy/update.sh
+          bash -n deploy/pull-update.sh
+          python3 scripts/check_catalog.py --today "$(date -u +%F)" --strict-html
+          python3 tests/test_backend.py
+          python3 tests/test_routing.py
+
+      - name: Build release archive
+        id: pkg
+        run: |
+          set -euo pipefail
+          ARCHIVE="${RUNNER_TEMP}/adminnesterov-release.tar.gz"
+          python3 deploy/package.py "$ARCHIVE"
+          SHA256="$(sha256sum "$ARCHIVE" | awk '{print $1}')"
+          echo "archive=$ARCHIVE" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+          echo "Built archive sha256=${SHA256}"
+
+      - name: Check deploy secrets
+        id: cfg
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_SSH_KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          missing=()
+          [ -n "$VPS_HOST" ] || missing+=("VPS_HOST")
+          [ -n "$VPS_USER" ] || missing+=("VPS_USER")
+          [ -n "$VPS_SSH_KEY" ] || missing+=("VPS_SSH_KEY")
+          [ -n "$VPS_SSH_KNOWN_HOSTS" ] || missing+=("VPS_SSH_KNOWN_HOSTS")
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            msg="Deploy skipped: missing GitHub Secrets: ${missing[*]}. Checks and release build succeeded."
+            echo "::notice::${msg}"
+            echo "$msg"
+            if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+              echo "::error::Cannot run manual deploy without secrets: ${missing[*]}"
+              exit 1
+            fi
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy release via update.sh --apply
+        if: steps.cfg.outputs.ready == 'true'
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_SSH_KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
+          ARCHIVE: ${{ steps.pkg.outputs.archive }}
+          SHA256: ${{ steps.pkg.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          PORT="${VPS_PORT:-22}"
+          SSH_DIR="${RUNNER_TEMP}/.ssh_deploy"
+          mkdir -p "$SSH_DIR"
+          chmod 700 "$SSH_DIR"
+          KEY_FILE="${SSH_DIR}/id_ed25519"
+          KNOWN_FILE="${SSH_DIR}/known_hosts"
+          printf '%s\n' "$VPS_SSH_KEY" > "$KEY_FILE"
+          printf '%s\n' "$VPS_SSH_KNOWN_HOSTS" > "$KNOWN_FILE"
+          chmod 600 "$KEY_FILE" "$KNOWN_FILE"
+
+          SSH_OPTS=(
+            -i "$KEY_FILE"
+            -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$KNOWN_FILE"
+            -o BatchMode=yes
+            -o ConnectTimeout=15
+            -o ServerAliveInterval=10
+            -o ServerAliveCountMax=3
+            -p "$PORT"
+          )
+          SCP_OPTS=(
+            -i "$KEY_FILE"
+            -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$KNOWN_FILE"
+            -o BatchMode=yes
+            -o ConnectTimeout=15
+            -P "$PORT"
+          )
+
+          TARGET="${VPS_USER}@${VPS_HOST}"
+          REL="${SHA256:0:12}"
+          REMOTE_ARCHIVE="/tmp/adminnesterov-gha-${REL}-${GITHUB_RUN_ID}.tar.gz"
+          Q_REMOTE="$(printf '%q' "$REMOTE_ARCHIVE")"
+          Q_SHA="$(printf '%q' "$SHA256")"
+
+          echo "Uploading release ${REL}..."
+          scp "${SCP_OPTS[@]}" "$ARCHIVE" "${TARGET}:${REMOTE_ARCHIVE}"
+
+          echo "Applying release ${REL} (with SQLite backup and auto-rollback)..."
+          ssh "${SSH_OPTS[@]}" "$TARGET" \
+            "trap 'rm -f ${Q_REMOTE}' EXIT; if [ \"\$(id -u)\" -eq 0 ]; then bash -s -- --apply ${Q_REMOTE} ${Q_SHA}; else sudo -n bash -s -- --apply ${Q_REMOTE} ${Q_SHA}; fi" \
+            < deploy/update.sh
+
+          echo "Deploy finished cleanly (release ${REL})."
+
+      - name: Cleanup temporary SSH key
+        if: always()
+        run: rm -rf "${RUNNER_TEMP}/.ssh_deploy"
