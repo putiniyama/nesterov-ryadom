@@ -461,7 +461,17 @@
   function openAccessDialog() {
     renderAccessDialog();
     const dlg = $("panel");
-    if (!dlg.open) dlg.showModal();
+    if (!dlg.open) {
+      const probe = document.querySelector("header") || document.body;
+      const wBefore = probe.getBoundingClientRect().width;
+      const sbwBefore = Math.max(0, window.innerWidth - root.clientWidth);
+      dlg.showModal();
+      const wAfter = probe.getBoundingClientRect().width;
+      const sbwAfter = Math.max(0, window.innerWidth - root.clientWidth);
+      const delta = Math.max(wAfter - wBefore, sbwBefore - sbwAfter);
+      document.body.style.paddingRight =
+        delta > 0.5 ? Math.round(delta * 100) / 100 + "px" : "";
+    }
     dlg.scrollTop = 0;
     $("title").focus({ preventScroll: true });
   }
@@ -2218,6 +2228,9 @@
       } else {
         toggleAccessFlag(action);
       }
+    });
+    $("panel").addEventListener("close", () => {
+      document.body.style.paddingRight = "";
     });
     $("panel").addEventListener("click", (e) => {
       const dlg = $("panel");

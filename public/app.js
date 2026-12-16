@@ -2584,6 +2584,7 @@ function clearVideoUrl() {
 if (d) {
   d.onclose = () => {
     if (!d.open) {
+      document.body.style.paddingRight = "";
       clearVideoUrl();
       stopVoiceRecording(true);
       if (draftHintTimer !== null) {
@@ -2643,7 +2644,17 @@ function show(t, content) {
   }
   $("title").textContent = t;
   box.innerHTML = content;
-  if (!d.open) d.showModal();
+  if (!d.open) {
+    const probe = document.querySelector("header") || document.body;
+    const wBefore = probe.getBoundingClientRect().width;
+    const sbwBefore = Math.max(0, window.innerWidth - root.clientWidth);
+    d.showModal();
+    const wAfter = probe.getBoundingClientRect().width;
+    const sbwAfter = Math.max(0, window.innerWidth - root.clientWidth);
+    const delta = Math.max(wAfter - wBefore, sbwBefore - sbwAfter);
+    document.body.style.paddingRight =
+      delta > 0.5 ? Math.round(delta * 100) / 100 + "px" : "";
+  }
   d.scrollTop = 0;
   $("title").focus({ preventScroll: true });
 }
