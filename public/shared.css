@@ -1197,6 +1197,53 @@ html.dark .voice-row button.is-recording {
   display: none;
 }
 
+.draft-route-hint.is-model,
+.body .info.is-model {
+  border-left-color: var(--accent);
+}
+
+.route-hint-head b,
+.route-hint-head span {
+  display: block;
+}
+
+.route-hint-head b {
+  font-size: 1rem;
+  margin-bottom: 4px;
+}
+
+.route-hint-head span {
+  font-size: 0.94rem;
+}
+
+.route-hint-contact {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+
+.body a.route-hint-tel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 48px;
+  max-width: 100%;
+  padding: 4px 0;
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.body a.route-hint-tel svg {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+}
+
 .draft-route-hint small {
   display: block;
   margin-top: 3px;
@@ -1204,12 +1251,85 @@ html.dark .voice-row button.is-recording {
   font-size: 0.84rem;
 }
 
-html.dark .draft-route-hint small {
+.route-why {
+  border-top: 1px solid var(--line);
+}
+
+.route-why summary {
+  display: list-item;
+  min-height: 48px;
+  padding: 13px 0;
+  font-size: 0.94rem;
+  font-weight: 600;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.route-why summary:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+}
+
+.body .route-why-body p {
+  margin: 0 0 6px;
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+
+.route-model-topic {
+  display: inline-block;
+  margin-top: 4px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+html.dark .draft-route-hint small,
+html.dark .route-why-body {
   color: #e6e6e6 !important;
 }
 
-html.contrast .draft-route-hint small {
+html.contrast .draft-route-hint small,
+html.contrast .route-why-body {
   color: #111111 !important;
+}
+
+html.contrast .draft-route-hint.is-model,
+html.contrast .body .info.is-model,
+html.contrast .route-why,
+html.contrast .body .route-why-example {
+  background: #ffffff !important;
+  color: #000000 !important;
+  border-color: #000000 !important;
+}
+
+html.contrast .route-why {
+  border-width: 2px !important;
+}
+
+html.contrast .route-why summary,
+html.contrast .body a.route-hint-tel {
+  color: #000000 !important;
+}
+
+html.dark .draft-route-hint.is-model,
+html.dark .body .info.is-model,
+html.dark .route-why,
+html.dark .body .route-why-example {
+  background: #121212 !important;
+  color: #ffffff !important;
+  border-color: #ffffff !important;
+}
+
+html.dark .route-why {
+  border-width: 2px !important;
+}
+
+html.dark .route-why summary {
+  color: #ffffff !important;
+}
+
+html.dark .body a.route-hint-tel {
+  color: #ffe066 !important;
 }
 
 .att-link-btn {

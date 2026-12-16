@@ -21,6 +21,8 @@ import threading
 from typing import Any, Iterator
 from urllib.parse import quote, urlsplit
 
+from .routing import predict
+
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DB_RELATIVE = Path("data") / "nesterov.db"
@@ -515,7 +517,7 @@ _LANDMARK_OBJECT = (
     r"загс(?:а|у|ом|е)?|"
     r"архив(?:а|у|ом|е)?|"
     r"парк(?:а|у|ом|е|ов)?|"
-    r"стройк(?:и|ой|ою|у|е)?|"
+    r"стройк(?:и|ой|ою|у|е)?|подъезд(?:а|ом|ов|ами)?|"
     r"дом(?:а|ом|ов))"
 )
 
@@ -531,7 +533,7 @@ LANDMARK_BEHIND_RE = re.compile(
     r"(?:^|\s)за\s+"
     + _LANDMARK_MOD
     + r"{0,2}(?:многоквартирн[а-я]*\s+домом|детск[а-я]*\s+садом|домом\s+культур[а-я]*|"
-    r"школой|детсадом|музеем|библиотекой|загсом|архивом|парком|стройкой|домом)"
+    r"школой|детсадом|музеем|библиотекой|загсом|архивом|парком|стройкой|подъездом|домом)"
     r"(?:\s*№?\s*\d+)?(?=$|\s|[^а-яa-z0-9])"
 )
 
@@ -768,8 +770,8 @@ def _matches_zags(parsed: dict[str, Any]) -> bool:
     )
 
 
-def route_report(text: str) -> dict[str, Any]:
-    """Детерминированно определяет тему, отдел и объяснение маршрутизации."""
+def route_report(text: str, *, use_model: bool = True) -> dict[str, Any]:
+    """Prefer explicit rules. Suggest an example-based match only on abstention."""
     parsed = parse_query(text)
     removed = parsed["removed_landmarks"]
 
@@ -820,6 +822,10 @@ def route_report(text: str) -> dict[str, Any]:
         topic = "ЖКХ и содержание жилья"
         department_id = 1
         reason = "Распознана тема ЖКХ / ремонта → отдел ЖКХ."
+    elif use_model and (match := predict(text)):
+        topic = match["topic"]
+        department_id = match["departmentId"]
+        reason = f'{match["reason"]} Пример из учебной выборки — «{match["example"]}».'
     else:
         topic = "Уточнить в приёмной администрации"
         department_id = 0

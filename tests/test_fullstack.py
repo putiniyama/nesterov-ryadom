@@ -98,6 +98,25 @@ def run_e2e(page, engine, base_url):
     assert ticket_id.startswith("УЧ-2026-") and len(track_token) >= 8
     page.keyboard.press("Escape")
 
+    # Separate resident and disposable DB. The preview must not submit anything.
+    guest = page.context.browser.new_page(viewport={"width": 390, "height": 844})
+    guest.set_default_timeout(6000)
+    requests = []
+    guest.on("request", lambda req: requests.append(req.url) if req.method == "POST" else None)
+    guest.goto(base_url + "/", wait_until="networkidle")
+    guest.locator('[data-go="report"]:visible').first.click()
+    guest.fill("#draft", "В квартире уже неделю холодные батареи")
+    guest.click("#draftRouteHint summary")
+    example = guest.evaluate("NesterovRouter.predict(document.querySelector('#draft').value).example")
+    assert example in guest.inner_text("#draftRouteHint")
+    assert not requests, requests
+    with guest.expect_response(base_url + "/api/reports") as created:
+        guest.click('[data-go="submitDemoReport"]')
+    ticket = created.value.json()
+    assert ticket["departmentId"] == 1 and example in ticket["routingReason"]
+    assert requests == [base_url + "/api/reports"]
+    guest.context.close()
+
     # 2. Open /admin CRM & CMS console, log in, process the resident's ticket
     page.goto(base_url + "/admin", wait_until="networkidle")
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
@@ -135,6 +154,10 @@ def run_e2e(page, engine, base_url):
     page.wait_for_function(
         "() => (document.getElementById('ticketSaveStatus')?.textContent || '').length > 0"
     )
+
+    # The staff member sees the evidence the resident saw.
+    page.locator(f'#ticketList button:has-text("{ticket["id"]}")').first.click()
+    page.wait_for_function("(e) => document.querySelector('#detailRoutingReason').textContent.includes(e)", arg=example)
 
     # 3. CMS: add a new publication and verify it appears live on the resident homepage
     page.click("#tab-publications")

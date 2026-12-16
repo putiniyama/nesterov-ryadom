@@ -23,11 +23,19 @@ python3 backend/server.py --host 127.0.0.1 --port 4173
 - Шрифты PT Sans и PT Serif, герб, флаг и фотографии загружаются из проекта. Перед публикацией проверьте права на снимки и символику по CREDITS_AND_DISCLOSURE.md.
 - Черновики А, Б и В сохранены в public/variants.html.
 
+## Подсказка отдела
+
+Откройте «Написать обращение», введите «В квартире холодные батареи» и раскройте «Почему этот отдел?». Форма покажет похожий учебный пример и номер отдела ЖКХ. Запрос «Куда обратиться?» останется у приёмной. В статическом режиме пример работает прямо из файла. Если сервер был запущен до обновления, для применения новых правил на стороне CRM потребуется новая версия процесса.
+
+После изменения данных или алгоритма выполните `python3 scripts/build_router.py`. В репозитории уже есть собранный `public/router.js`. Подробности и ограничения описаны в [карточке модели](docs/ROUTING.md).
+
 ## Тесты
 
 ```sh
 python3 scripts/check_catalog.py --strict-html
 python3 tests/test_backend.py
+python3 tests/test_routing.py
+python3 tests/route_ui.py
 python3 tests/test_fullstack.py
 python3 tests/search.py
 SAMPLE_VIDEO=tests/fixtures/sample-demo.webm python3 tests/smoke.py

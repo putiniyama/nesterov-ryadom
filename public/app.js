@@ -199,7 +199,9 @@ let loc = 0,
   voiceRequestId = 0,
   voiceStarting = false,
   lastDialogTrigger = null,
-  draftHintTimer = null;
+  draftHintTimer = null,
+  lastRouteHintSig = "",
+  lastRouteAnnounceSig = "";
 
 const AUTH_PROVIDERS = {
   gosuslugi_stub: {
@@ -1408,7 +1410,7 @@ function isRoadOrLightQuery(norm, words) {
 const landmarkMod =
   "(?:(?!(?:нас|меня|вас|них|в|во|на|по|о|об|не|нет|есть|жильц[а-я]*|собственник[а-я]*)(?:$|[^а-яa-z0-9]))[а-я0-9-]+\\s+)";
 const landmarkObject =
-  "(?:многоквартирн[а-я]*\\s+дом(?:а|ов|у|ом|ам|ами|ах)?|детск[а-я]*\\s+сад(?:а|у|ом|ов)?|дом(?:а|у|ом)?\\s+культур[а-я]*|школ(?:ы|ой|ою|у|е|ам|ами|ах)?|детсад(?:а|у|ом|е|ов)?|музе(?:я|ю|ем|е|ев)?|библиотек(?:и|ой|ою|у|е)?|загс(?:а|у|ом|е)?|архив(?:а|у|ом|е)?|парк(?:а|у|ом|е|ов)?|стройк(?:и|ой|ою|у|е)?|дом(?:а|ом|ов))";
+  "(?:многоквартирн[а-я]*\\s+дом(?:а|ов|у|ом|ам|ами|ах)?|детск[а-я]*\\s+сад(?:а|у|ом|ов)?|дом(?:а|у|ом)?\\s+культур[а-я]*|школ(?:ы|ой|ою|у|е|ам|ами|ах)?|детсад(?:а|у|ом|е|ов)?|музе(?:я|ю|ем|е|ев)?|библиотек(?:и|ой|ою|у|е)?|загс(?:а|у|ом|е)?|архив(?:а|у|ом|е)?|парк(?:а|у|ом|е|ов)?|стройк(?:и|ой|ою|у|е)?|подъезд(?:а|ом|ов|ами)?|дом(?:а|ом|ов))";
 
 const landmarkPrepRe = new RegExp(
   "(?:^|\\s)(?:возле|около|напротив|вблизи|недалеко\\s+от|рядом\\s+со?|перед|между|у)\\s+" +
@@ -1422,7 +1424,7 @@ const landmarkPrepRe = new RegExp(
 const landmarkBehindRe = new RegExp(
   "(?:^|\\s)за\\s+" +
     landmarkMod +
-    "{0,2}(?:многоквартирн[а-я]*\\s+домом|детск[а-я]*\\s+садом|домом\\s+культур[а-я]*|школой|детсадом|музеем|библиотекой|загсом|архивом|парком|стройкой|домом)(?:\\s*№?\\s*\\d+)?(?=$|\\s|[^а-яa-z0-9])",
+    "{0,2}(?:многоквартирн[а-я]*\\s+домом|детск[а-я]*\\s+садом|домом\\s+культур[а-я]*|школой|детсадом|музеем|библиотекой|загсом|архивом|парком|стройкой|подъездом|домом)(?:\\s*№?\\s*\\d+)?(?=$|\\s|[^а-яa-z0-9])",
   "g",
 );
 
@@ -2157,32 +2159,97 @@ function directory(initialQuery = "") {
   }
 }
 
+function renderModelWhyDetails(auto) {
+  if (!auto || auto.source !== "model") return "";
+  const example = typeof auto.example === "string" ? auto.example.trim() : "";
+  if (!example) return "";
+  return (
+    '<details class="route-why"><summary>Почему этот отдел?</summary><div class="route-why-body">' +
+    '<p class="route-why-example">Локальная модель нашла похожий учебный пример «' +
+    escapeHtml(example) +
+    "».</p><p>Это подсказка. Сотрудник может изменить отдел.</p></div></details>"
+  );
+}
+
 function updateDraftRouteHint() {
   const hint = $("draftRouteHint");
+  const announce = $("draftRouteAnnounce");
   if (!hint) return;
   const text = (draft || "").trim();
   if (text.length < 5) {
-    hint.innerHTML = "";
+    if (lastRouteHintSig !== "" || hint.innerHTML !== "") {
+      hint.innerHTML = "";
+      hint.classList.remove("is-model");
+      lastRouteHintSig = "";
+    }
+    if (lastRouteAnnounceSig !== "") {
+      lastRouteAnnounceSig = "";
+      if (announce) announce.textContent = "";
+    }
     return;
   }
   const auto = classifyForStaff(text);
-  const topic = staffTopics.find((t) => t[0] === auto.topicId) || staffTopics[5];
-  const dept = departments[topic[2]] || departments[0];
+  const topic = getStaffTopic(auto.topicId);
+  const dept = departments[auto.departmentId] || departments[topic[2]] || departments[0];
   const deptName = dept ? dept[0] : "";
   const deptTel = dept ? fmtTel(dept[1]) : "";
-  const reasonText =
-    auto.topicId === "other"
-      ? "Точного совпадения нет — потребуется проверка в приёмной."
-      : auto.reason;
+  const telHref = dept ? deptTelHref(dept[1]) : "#";
+  const topicLabel = auto.topicLabel || topic[1];
+  const sig = [
+    auto.source,
+    auto.topicId,
+    auto.departmentId,
+    topicLabel,
+    auto.reason,
+    auto.example,
+    deptName,
+    deptTel,
+  ].join("\u001f");
+  if (sig === lastRouteHintSig) return;
+  lastRouteHintSig = sig;
+
+  hint.classList.toggle("is-model", auto.source === "model");
+  const explain = auto.source === "model"
+    ? renderModelWhyDetails(auto)
+    : auto.source === "fallback"
+      ? "<small>Опишите проблему подробнее или позвоните в приёмную.</small>"
+      : "";
+  const telHtml =
+    deptTel && telHref !== "#"
+      ? '<span class="route-hint-contact"><a class="route-hint-tel" href="' +
+        escapeHtml(telHref) +
+        '" aria-label="Позвонить. ' +
+        escapeHtml(deptName) +
+        ", " +
+        escapeHtml(deptTel) +
+        '">' +
+        svg("phone") +
+        "<span>" +
+        escapeHtml(deptTel) +
+        "</span></a></span>"
+      : "";
   hint.innerHTML =
-    "<span>Предварительно: <b>" +
-    escapeHtml(topic[1]) +
+    '<span class="route-hint-head"><b>' +
+    escapeHtml(auto.source === "fallback" ? "Нужно уточнить тему" : topicLabel) +
     "</b>" +
-    (deptName ? " · " + escapeHtml(deptName) : "") +
-    (deptTel ? " (" + escapeHtml(deptTel) + ")" : "") +
-    "</span><small>" +
-    escapeHtml(reasonText) +
-    "</small>";
+    (deptName ? "<span>" + escapeHtml(deptName) + "</span>" : "") +
+    "</span>" +
+    telHtml +
+    explain;
+
+  const announceSig = [auto.source, auto.departmentId, topicLabel].join("\u001f");
+  if (announceSig !== lastRouteAnnounceSig) {
+    lastRouteAnnounceSig = announceSig;
+    if (announce) {
+      announce.textContent =
+        (auto.source === "model"
+          ? "Подсказка локальной модели: "
+          : "Предварительный отдел: ") +
+        topicLabel +
+        (deptName ? ", " + deptName : "") +
+        ".";
+    }
+  }
 }
 
 function reportForm(prefillQuery = "") {
@@ -2215,50 +2282,30 @@ function reportForm(prefillQuery = "") {
     '<div class="auth-bar"><span>' +
     (demoAuth
       ? "Вход: <b>" + escapeHtml(demoAuth.label) + "</b>"
-      : "Вход не выполнен (гостевой режим)") +
+      : "Можно продолжить без входа") +
     '</span><button type="button" data-go="auth">' +
-    (demoAuth ? "Профиль (заглушка)" : "Войти: Госуслуги / MAX (заглушка)") +
+    (demoAuth ? "Профиль (заглушка)" : "Посмотреть демо входа") +
     "</button></div>";
 
   const topNote = apiReady
-    ? "Это локальный прототип. Официальные обращения по 59-ФЗ здесь не отправляются. Вы можете скопировать черновик для приёмной или отправить учебную заявку (без реальных ПДн) в локальную CRM."
-    : "Это черновик. Сайт не отправляет обращение и не загружает файлы на сервер. Текст хранится до обновления страницы. Используйте вымышленные данные.";
+    ? "Используйте вымышленные данные. Учебная заявка останется на этом компьютере. Для официальной отправки перейдите в приёмную администрации."
+    : "Черновик останется в этой вкладке до обновления страницы. Для отправки скопируйте текст и перейдите в приёмную администрации.";
 
   show(
     "Подготовить обращение",
     '<p class="note">' +
       topNote +
       "</p>" +
-      authBarHtml +
       '<label for="draft">Что произошло и где?</label><textarea rows="4" id="draft" placeholder="Укажите населённый пункт и ориентир"></textarea>' +
-      '<div id="draftRouteHint" class="draft-route-hint" aria-live="polite"></div>' +
+      '<div id="draftRouteHint" class="draft-route-hint"></div>' +
+      '<p id="draftRouteAnnounce" class="sr-only" aria-live="polite" aria-atomic="true"></p>' +
       '<div id="draftActions"><button data-go="sample"><u>Добавить пример</u></button><button data-go="clear"><u>Очистить текст</u></button></div>' +
       '<button class="primary" data-go="copy">Скопировать текст</button><div id="notice" role="status"></div>' +
-      (apiReady
-        ? '<section class="search-block search-appeal">' +
-          '<h3 class="search-label">Учебная подача в локальную CRM (SQLite)</h3>' +
-          '<p class="note">Заявка и подготовленные ниже фото/кадр/голосовое (до 3 файлов) сохранятся в локальной БД прототипа (без реальных ПДн и без отправки в официальную приёмную) и сразу появятся в кабинете сотрудника.</p>' +
-          '<button type="button" class="primary" data-go="submitDemoReport"' +
-          (isSubmittingReport ? " disabled" : "") +
-          ">Отправить учебную заявку в CRM</button>" +
-          '<div id="crmResult" role="status"></div>' +
-          '<details class="source-check"><summary>Проверить статус учебной заявки по номеру и коду</summary>' +
-          '<div style="padding:8px 14px 14px">' +
-          '<label for="trackId">Номер заявки</label><input id="trackId" type="text" placeholder="Например, УЧ-2026-0003" value="' +
-          escapeHtml(lastTicket ? lastTicket.id : "") +
-          '">' +
-          '<label for="trackToken">Код проверки (токен)</label><input id="trackToken" type="text" placeholder="Код, выданный при создании" value="' +
-          escapeHtml(lastTicket ? lastTicket.trackToken : "") +
-          '">' +
-          '<button type="button" class="secondary" data-go="checkTicketStatus">Проверить статус</button>' +
-          '<div id="trackResult" role="status"></div>' +
-          "</div></details></section>"
-        : "") +
       '<div id="mediaQueue" class="media-queue"></div>' +
-      '<h3>Фото, голосовое и видео</h3>' +
+      '<h3>Вложения по желанию</h3>' +
       '<div class="media-section">' +
-      "<h4>Фотография (сжатие в JPEG и очистка EXIF)</h4>" +
-      '<p class="note" id="photohint">Снимок перекодируется прямо в браузере в сжатый JPEG (до 1280 px), а метаданные EXIF и геометки удаляются. Без чужих лиц и номеров авто.</p>' +
+      "<h4>Фотография</h4>" +
+      '<p class="note" id="photohint">Браузер уменьшит снимок и удалит геометки. Выберите фото без чужих лиц и номеров машин.</p>' +
       '<div class="file-picker">' +
       '<input id="photoFile" class="file-input-native" type="file" accept="image/*" aria-describedby="photohint">' +
       '<label for="photoFile" id="photoDrop" class="file-drop">' +
@@ -2314,14 +2361,35 @@ function reportForm(prefillQuery = "") {
       "</label></div>" +
       '<div id="preview"></div><div id="resultFile" role="status"></div>' +
       "</div>" +
-      "<h3>Как отправить обращение</h3><p>Откройте приёмную, заполните форму и вставьте текст. Если сохраняли фото или кадр, прикрепите его отдельно. Убедитесь, что на снимке нет чужих персональных данных.</p>" +
+      authBarHtml +
+      (apiReady
+        ? '<section class="search-block search-appeal">' +
+          '<h3 class="search-label">Учебная заявка</h3>' +
+          '<p class="note">Текст и до трёх вложений появятся в учебном кабинете сотрудника на этом компьютере. Администрация их не получит.</p>' +
+          '<button type="button" class="primary" data-go="submitDemoReport"' +
+          (isSubmittingReport ? " disabled" : "") +
+          ">Отправить учебную заявку</button>" +
+          '<div id="crmResult" role="status"></div>' +
+          '<details class="source-check"><summary>Проверить статус учебной заявки по номеру и коду</summary>' +
+          '<div style="padding:8px 14px 14px">' +
+          '<label for="trackId">Номер заявки</label><input id="trackId" type="text" placeholder="Например, УЧ-2026-0003" value="' +
+          escapeHtml(lastTicket ? lastTicket.id : "") +
+          '">' +
+          '<label for="trackToken">Код проверки</label><input id="trackToken" type="text" placeholder="Код, выданный при создании" value="' +
+          escapeHtml(lastTicket ? lastTicket.trackToken : "") +
+          '">' +
+          '<button type="button" class="secondary" data-go="checkTicketStatus">Проверить статус</button>' +
+          '<div id="trackResult" role="status"></div>' +
+          "</div></details></section>"
+        : "") +
+      "<h3>Официальная отправка</h3><p>Откройте приёмную, заполните форму и вставьте текст. Если сохраняли фото или кадр, прикрепите его отдельно. Убедитесь, что на снимке нет чужих персональных данных.</p>" +
       ext(pub, "Открыть приёмную на admnesterov.ru") +
       ext(base + "?page_id=45916", "График личного приёма") +
       row("people", "Связаться по телефону") +
       row(
         "staff",
         "Демо для сотрудника (учебная карточка)",
-        "Как обращение маршрутизируется в отдел — без отправки и ПДн",
+        "Проверить тему и изменить отдел без отправки",
       ),
   );
   $("draft").value = draft;
@@ -2333,7 +2401,7 @@ function reportForm(prefillQuery = "") {
     draftHintTimer = setTimeout(() => {
       draftHintTimer = null;
       updateDraftRouteHint();
-    }, 150);
+    }, 300);
   };
   if (draft.trim().length >= 5) updateDraftRouteHint();
   renderMediaQueue();
@@ -2591,6 +2659,8 @@ if (d) {
         clearTimeout(draftHintTimer);
         draftHintTimer = null;
       }
+      lastRouteHintSig = "";
+      lastRouteAnnounceSig = "";
       box.replaceChildren();
       const trigger = lastDialogTrigger;
       lastDialogTrigger = null;
@@ -2642,6 +2712,8 @@ function show(t, content) {
     clearTimeout(draftHintTimer);
     draftHintTimer = null;
   }
+  lastRouteHintSig = "";
+  lastRouteAnnounceSig = "";
   $("title").textContent = t;
   box.innerHTML = content;
   if (!d.open) {
@@ -2760,10 +2832,35 @@ const staffTopics = [
   ["light", "Уличное освещение", 1],
   ["road", "Дороги и тротуары", 1],
   ["uk", "Управляющие компании и ЖКХ (№ 1526)", 1],
+  ["gkh", "ЖКХ и содержание жилья", 1],
   ["land", "Земельные отношения", 2],
   ["edu", "Образование", 5],
+  ["social", "Социальная защита и льготы", 4],
+  ["arch", "Архитектура, строительство и газификация", 6],
+  ["culture", "Культура, молодёжная политика и туризм", 3],
+  ["archive", "Архивные справки", 7],
+  ["zags", "ЗАГС", 8],
   ["other", "Уточнить в приёмной администрации", 0],
 ];
+
+const deptDefaultTopicId = {
+  0: "other",
+  1: "gkh",
+  2: "land",
+  3: "culture",
+  4: "social",
+  5: "edu",
+  6: "arch",
+  7: "archive",
+  8: "zags",
+};
+
+function getStaffTopic(topicId) {
+  return (
+    staffTopics.find((t) => t[0] === topicId) ||
+    staffTopics[staffTopics.length - 1]
+  );
+}
 
 const staffState = {
   sourcePhrase: "",
@@ -2772,45 +2869,185 @@ const staffState = {
   history: [],
 };
 
+function isLightingQuery(parsed) {
+  const { rawNorm, rawWords } = parsed;
+  return (
+    hasAnyStem(rawWords, ["фонар", "освещ"]) ||
+    /не\s+горит\s+(фонар|свет|ламп)/.test(rawNorm) ||
+    /нет\s+света\s+(на\s+улиц|у\s+останов|во\s+двор)/.test(rawNorm) ||
+    /(улиц|останов|вечер|двор|дорог(?:а|и|е|у|ам|ами|ах))[а-я]*.*темн[а-я]*/.test(
+      rawNorm,
+    ) ||
+    /темн[а-я]*.*(улиц|останов|вечер|двор|дорог(?:а|и|е|у|ам|ами|ах))/.test(
+      rawNorm,
+    )
+  );
+}
+
+function predictWithLocalRouter(text) {
+  if (typeof window === "undefined") return null;
+  let pred = null;
+  try {
+    pred = window.NesterovRouter?.predict?.(String(text ?? "")) ?? null;
+  } catch {
+    return null;
+  }
+  if (!pred || typeof pred !== "object") return null;
+  const { departmentId, score } = pred;
+  if (
+    !Number.isInteger(departmentId) ||
+    departmentId < 1 ||
+    departmentId > 8 ||
+    !departments[departmentId]
+  ) {
+    return null;
+  }
+  if (
+    typeof score !== "number" ||
+    !Number.isFinite(score) ||
+    score < 0 ||
+    score > 1
+  ) {
+    return null;
+  }
+  const fallbackTopic = getStaffTopic(
+    deptDefaultTopicId[departmentId] || "other",
+  )[1];
+  const topic =
+    typeof pred.topic === "string" && pred.topic.trim()
+      ? pred.topic.trim()
+      : fallbackTopic;
+  const reason =
+    typeof pred.reason === "string" && pred.reason.trim()
+      ? pred.reason.trim()
+      : "Локальная модель нашла похожий учебный пример. Отдел может уточнить сотрудник.";
+  const example = typeof pred.example === "string" ? pred.example.trim() : "";
+  return { departmentId, topic, reason, example };
+}
+
 function classifyForStaff(text) {
   const parsed = parseQuery(text);
-  const matchedDocs = matchDocs(text, { partial: false });
-  const matchedDepts = matchDept(text, { partial: false });
-  let topicId = "other";
-  let reason = "Точного совпадения по правилам нет — требуется ручная проверка в приёмной.";
-  if (matchedDocs.includes(0)) {
-    topicId = "uk";
-    reason =
-      "Сработало правило по теме УК / многоквартирный дом (привязано постановление № 1526, стр. 2 PDF).";
-  } else if (
-    hasAnyStem(parsed.rawWords, ["фонар", "освещ"]) ||
-    /(улиц|останов|вечер|двор)[а-я]*.*темн[а-я]*/.test(parsed.rawNorm) ||
-    /темн[а-я]*.*(улиц|останов|вечер|двор)/.test(parsed.rawNorm)
-  ) {
-    topicId = "light";
-    reason =
-      "Распознана тема уличного освещения → профильный отдел ЖКХ (+7 (40144) 2-11-22).";
-  } else if (parsed.roadOrLight) {
-    topicId = "road";
-    reason =
-      "Распознана дорожная тема (ориентиры отделены) → отдел ЖКХ и дорожного хозяйства.";
-  } else if (matchedDepts.some((item) => item[1] === "22898")) {
-    topicId = "land";
-    reason = "Распознана земельная тема → отдел земельных отношений (каб. 3).";
-  } else if (matchedDepts.some((item) => item[1] === "22856")) {
-    topicId = "edu";
-    reason = "Распознана тема образования → управление образования.";
-  } else if (matchedDepts.some((item) => item[1] === "21122")) {
-    topicId = "road";
-    reason = "Распознана тема ЖКХ / ремонта → отдел ЖКХ.";
+  const removed = parsed.removedLandmarks;
+  const landmarkNote =
+    removed.length > 0
+      ? " Отделён ориентир: «" + removed.join("», «") + "»."
+      : "";
+
+  const makeRuleResult = (topicId, reason) => {
+    const topic = getStaffTopic(topicId);
+    return {
+      topicId: topic[0],
+      departmentId: topic[2],
+      topicLabel: topic[1],
+      reason: reason + landmarkNote,
+      example: "",
+      source: "rule",
+      removedLandmarks: removed,
+    };
+  };
+
+  if (parsed.rawNorm) {
+    if (docRules[0] && docRules[0](parsed)) {
+      return makeRuleResult(
+        "uk",
+        "Сработало правило по теме УК / многоквартирный дом (привязано постановление № 1526, стр. 2 PDF).",
+      );
+    }
+    if (isLightingQuery(parsed)) {
+      return makeRuleResult(
+        "light",
+        "Распознана тема уличного освещения → профильный отдел ЖКХ.",
+      );
+    }
+    if (parsed.roadOrLight) {
+      return makeRuleResult(
+        "road",
+        "Распознана дорожная тема (ориентиры отделены) → отдел ЖКХ и дорожного хозяйства.",
+      );
+    }
+    if (deptRules[2] && deptRules[2](parsed)) {
+      return makeRuleResult(
+        "land",
+        "Распознана земельная тема → отдел земельных отношений (каб. 3).",
+      );
+    }
+    if (deptRules[5] && deptRules[5](parsed)) {
+      return makeRuleResult(
+        "edu",
+        "Распознана тема образования → управление образования.",
+      );
+    }
+    if (deptRules[4] && deptRules[4](parsed)) {
+      return makeRuleResult(
+        "social",
+        "Распознана тема социальной поддержки → управление социальной защиты населения.",
+      );
+    }
+    if (deptRules[6] && deptRules[6](parsed)) {
+      return makeRuleResult(
+        "arch",
+        "Распознана тема строительства / газификации → отдел архитектуры и газификации.",
+      );
+    }
+    if (deptRules[3] && deptRules[3](parsed)) {
+      return makeRuleResult(
+        "culture",
+        "Распознана тема культуры / туризма → управление по культуре и туризму.",
+      );
+    }
+    if (deptRules[7] && deptRules[7](parsed)) {
+      return makeRuleResult(
+        "archive",
+        "Распознана архивная тема → архивный отдел.",
+      );
+    }
+    if (deptRules[8] && deptRules[8](parsed)) {
+      return makeRuleResult(
+        "zags",
+        "Распознана тема регистрации актов гражданского состояния → отдел ЗАГС.",
+      );
+    }
+    if (deptRules[1] && deptRules[1](parsed)) {
+      return makeRuleResult(
+        "gkh",
+        "Распознана тема ЖКХ / ремонта → отдел ЖКХ.",
+      );
+    }
+
+    const pred = predictWithLocalRouter(text);
+    if (pred) {
+      const matchedTopic = staffTopics.find(
+        (t) =>
+          t[2] === pred.departmentId &&
+          t[1].toLowerCase() === pred.topic.toLowerCase(),
+      );
+      const topicId = matchedTopic
+        ? matchedTopic[0]
+        : deptDefaultTopicId[pred.departmentId] || "other";
+      return {
+        topicId,
+        departmentId: pred.departmentId,
+        topicLabel: pred.topic,
+        reason: pred.reason + landmarkNote,
+        example: pred.example,
+        source: "model",
+        removedLandmarks: removed,
+      };
+    }
   }
-  if (parsed.removedLandmarks.length > 0) {
-    reason +=
-      " Отделён ориентир: «" +
-      parsed.removedLandmarks.join("», «") +
-      "».";
-  }
-  return { topicId, reason };
+
+  const other = getStaffTopic("other");
+  return {
+    topicId: other[0],
+    departmentId: other[2],
+    topicLabel: other[1],
+    reason:
+      "Точного совпадения по правилам нет — требуется ручная проверка в приёмной." +
+      landmarkNote,
+    example: "",
+    source: "fallback",
+    removedLandmarks: removed,
+  };
 }
 
 function staffDemo(statusMsg = "") {
@@ -2819,23 +3056,43 @@ function staffDemo(statusMsg = "") {
     ? draft.trim()
     : "В Краснолесье у остановки третий вечер темно";
   const auto = classifyForStaff(phrase);
-  if (staffState.sourcePhrase !== phrase) {
-    staffState.sourcePhrase = phrase;
+  const sourceKey = [
+    phrase,
+    auto.source,
+    auto.departmentId,
+    auto.topicId,
+    auto.topicLabel,
+  ].join("\u001f");
+  if (staffState.sourcePhrase !== sourceKey) {
+    staffState.sourcePhrase = sourceKey;
     staffState.topicId = auto.topicId;
     staffState.mergeStatus = "pending";
-    const autoTopic =
-      staffTopics.find((t) => t[0] === auto.topicId) || staffTopics[5];
+    const autoTopic = getStaffTopic(auto.topicId);
+    const suggestedLabel = auto.topicLabel || autoTopic[1];
     staffState.history = [
       "Карточка подготовлена (" +
         (fromDraft ? "из локального черновика" : "учебный пример") +
         "). Предложена тема «" +
-        autoTopic[1] +
-        "».",
+        suggestedLabel +
+        "»" +
+        (auto.source === "model" ? " (подсказка локальной модели)" : "") +
+        ".",
     ];
   }
-  const activeTopic =
-    staffTopics.find((t) => t[0] === staffState.topicId) || staffTopics[5];
-  const dept = departments[activeTopic[2]];
+  const activeTopic = getStaffTopic(staffState.topicId);
+  const dept = departments[activeTopic[2]] || departments[0];
+  const basisTitle =
+    auto.source === "model"
+      ? "Основание маршрутизации · подсказка локальной модели"
+      : "Основание маршрутизации";
+  const modelTopicNote =
+    auto.source === "model" &&
+    auto.topicLabel &&
+    auto.topicLabel.toLowerCase() !== activeTopic[1].toLowerCase()
+      ? '<br><span class="route-model-topic">Тема из локальной модели: «' +
+        escapeHtml(auto.topicLabel) +
+        "».</span>"
+      : "";
   const placeLabel = fromDraft
     ? customPlace !== null
       ? "п. " + currentPlaceName()
@@ -2852,7 +3109,7 @@ function staffDemo(statusMsg = "") {
 
   show(
     "Демо для сотрудника",
-    '<div class="info"><b>Учебная карточка · Без реальных ПДн</b><br>Показывает сценарий № 2 из плана: как текстовое сообщение жителя маршрутизируется в отдел с ручным контролем человека. Данные не отправляются и сбрасываются при обновлении страницы.</div>' +
+    '<div class="info"><b>Учебная карточка · Без реальных ПДн</b><br>Проверьте предложенный отдел и при необходимости измените тему. Изменения останутся в этой вкладке до обновления страницы.</div>' +
       "<h3>Входящее сообщение</h3>" +
       "<p><b>Фраза жителя:</b> «" +
       escapeHtml(phrase) +
@@ -2860,8 +3117,14 @@ function staffDemo(statusMsg = "") {
       '<p class="note">Населённый пункт: ' +
       escapeHtml(placeLabel) +
       " · Видео хранится только локально у жителя и автоматически не анализируется.</p>" +
-      '<div class="info"><b>Основание маршрутизации</b><br>' +
+      '<div class="info' +
+      (auto.source === "model" ? " is-model" : "") +
+      '"><b>' +
+      basisTitle +
+      "</b><br>" +
       escapeHtml(auto.reason) +
+      modelTopicNote +
+      renderModelWhyDetails(auto) +
       "</div>" +
       '<label for="staffTopic">Тема обращения (сотрудник может исправить)</label>' +
       '<select id="staffTopic">' +
@@ -2906,8 +3169,7 @@ function staffDemo(statusMsg = "") {
   );
   if (statusMsg) $("staffStatus").textContent = statusMsg;
   $("staffTopic").onchange = (e) => {
-    const nextTopic =
-      staffTopics.find((t) => t[0] === e.target.value) || staffTopics[5];
+    const nextTopic = getStaffTopic(e.target.value);
     staffState.topicId = nextTopic[0];
     staffState.history.push(
       "Сотрудник изменил тему на «" +
@@ -4324,6 +4586,7 @@ async function hydrateFromApi() {
         ]);
       });
       hydrateHotlinesFromDepartments();
+      if ($("draftRouteHint")) updateDraftRouteHint();
     }
     if (Array.isArray(cat.documents) && cat.documents.length) {
       cat.documents.forEach((item) => {
