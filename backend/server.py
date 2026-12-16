@@ -985,6 +985,39 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, {"ok": True, "department": updated_dept})
                 return
 
+            # 7. CMS: POST /api/admin/guides
+            if raw_path in ("/api/admin/guides", "/api/admin/guides/"):
+                if method != "POST":
+                    self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только POST.", [("Allow", "POST")])
+                    return
+                body = self._read_json_body()
+                created_guide = self.server.db.create_guide(body, actor=actor)
+                self._send_json(HTTPStatus.CREATED, {"ok": True, "guide": created_guide})
+                return
+
+            # 7. CMS: PATCH / DELETE /api/admin/guides/<guide_id>
+            raw_guide_id = self._extract_single_segment(raw_path, "/api/admin/guides/")
+            if raw_guide_id is not None:
+                try:
+                    guide_id = int(raw_guide_id)
+                except ValueError as exc:
+                    raise ValidationError("Идентификатор карточки гида должен быть целым числом.") from exc
+                if method == "PATCH":
+                    body = self._read_json_body()
+                    updated_guide = self.server.db.update_guide(guide_id, body, actor=actor)
+                    self._send_json(HTTPStatus.OK, {"ok": True, "guide": updated_guide})
+                    return
+                if method == "DELETE":
+                    deleted_guide_id = self.server.db.delete_guide(guide_id, actor=actor)
+                    self._send_json(HTTPStatus.OK, {"ok": True, "deleted": deleted_guide_id})
+                    return
+                self._send_error_json(
+                    HTTPStatus.METHOD_NOT_ALLOWED,
+                    "Разрешены только PATCH и DELETE.",
+                    [("Allow", "PATCH, DELETE")],
+                )
+                return
+
         self._send_error_json(HTTPStatus.NOT_FOUND, "Эндпоинт не найден.")
 
     def do_GET(self) -> None:

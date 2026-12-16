@@ -116,9 +116,88 @@ const placeGuides = [
 ];
 
 const territorialDivisions = [
-  ["Пригородный территориальный отдел", "12916"],
-  ["Илюшинский территориальный отдел", "12918"],
-  ["Чистопрудненский территориальный отдел", "12920"],
+  [
+    "Пригородный территориальный отдел",
+    "12916",
+    "пос. Пригородное, ул. Пригородная, д. 7",
+    "+74014494506",
+    "+7 (40144) 9-45-06",
+    "yaprigorod@yandex.ru",
+    "Сидельцева Антонина Викторовна",
+  ],
+  [
+    "Илюшинский территориальный отдел",
+    "12918",
+    "пос. Илюшино, ул. Полковника Нестерова, д. 9А",
+    "+74014494361",
+    "+7 (40144) 9-43-61",
+    "nester.ilushino@yandex.ru",
+    "Белинский Владимир Алексеевич",
+  ],
+  [
+    "Чистопрудненский территориальный отдел",
+    "12920",
+    "пос. Чистые Пруды, ул. Центральная, д. 33",
+    "+74014493260",
+    "+7 (40144) 9-32-60",
+    "admchistyeprudy@yandex.ru",
+    "Конашенкова Ирина Анатольевна",
+  ],
+];
+
+// Дополнительные контакты руководства и подразделений (сверено по официальному справочнику от 15.12.2026)
+const extraDirectoryRows = [
+  [
+    "Глава муниципального образования",
+    "Судиян Владимир Владимирович",
+    [["+74014422145", "+7 (40144) 2-21-45"]],
+  ],
+  [
+    "Заместитель главы администрации, начальник отдела по социальной и экономической работе",
+    "Клочко Анатолий Викентьевич",
+    [["+74014422750", "+7 (40144) 2-27-50"]],
+  ],
+  [
+    "Заместитель главы администрации, начальник отдела сельского хозяйства",
+    "Ивакина Елена Анатольевна",
+    [
+      ["+74014422333", "+7 (40144) 2-23-33"],
+      ["+79097755787", "+7 (909) 775-57-87"],
+    ],
+  ],
+  [
+    "Общий отдел (руководитель аппарата — управляющий делами)",
+    "Малкова Марина Дмитриевна",
+    [["+74014421334", "+7 (40144) 2-13-34"]],
+  ],
+  [
+    "Запись на личный приём главы администрации",
+    "Федянина В. А. · специалист-консультант общего отдела",
+    [["+74014421235", "+7 (40144) 2-12-35"]],
+  ],
+  [
+    "Отдел бухгалтерского учёта и отчётности",
+    "Порошина Елена Петровна",
+    [
+      ["+74014422321", "+7 (40144) 2-23-21"],
+      ["+74012375132", "+7 (4012) 37-51-32"],
+    ],
+  ],
+  [
+    "Юридический отдел",
+    "Логинов Александр Алексеевич",
+    [["+74014422851", "+7 (40144) 2-28-51"]],
+  ],
+  [
+    "Управление по бюджету и финансам",
+    "Сакович Галина Александровна",
+    [["+74014422691", "+7 (40144) 2-26-91"]],
+  ],
+  [
+    "МАУ «Нестеровский РМЦК»",
+    "Волкова Галина Александровна · директор",
+    [["+74014422686", "+7 (40144) 2-26-86"]],
+  ],
 ];
 
 // Полный проверенный перечень посёлков по admnesterov.ru/?page_id=27577 (помимо 5 основных в places)
@@ -183,6 +262,7 @@ let loc = 0,
   url = "",
   lastSearchQuery = "",
   apiReady = false,
+  catalogGuides = null,
   sttReady = false,
   sttEngine = "",
   isTranscribing = false,
@@ -408,7 +488,6 @@ function openAuthDialog(previewKey = "") {
       svg("right") +
       "</button>" +
       "</div>" +
-      ext(pub, "Официальная приёмная на admnesterov.ru") +
       '<button type="button" class="secondary" data-go="close">Продолжить без входа</button>',
   );
 }
@@ -1519,25 +1598,101 @@ function currentPlaceName() {
   return customPlace !== null ? extraSettlements[customPlace][0] : places[loc];
 }
 
+function allSettlementNames() {
+  const extras = extraSettlements
+    .map((item) => item[0])
+    .sort((a, b) => a.localeCompare(b, "ru"));
+  return places.concat(extras);
+}
+
+function renderTerritorialCard(divIdx) {
+  const div = territorialDivisions[divIdx];
+  if (!div) return "";
+  const [divName, , address, phoneRaw, phoneDisp, email, headName] = div;
+  return (
+    '<section class="dept"><h3>' +
+    escapeHtml(divName) +
+    "</h3>" +
+    '<p class="note">' +
+    escapeHtml(address) +
+    (headName ? "<br>Начальник — " + escapeHtml(headName) : "") +
+    (email ? '<br>Эл. почта: <a href="mailto:' + escapeHtml(email) + '">' + escapeHtml(email) + "</a>" : "") +
+    "</p>" +
+    (phoneRaw
+      ? '<a href="tel:' +
+        escapeHtml(phoneRaw) +
+        '" aria-label="Позвонить. ' +
+        escapeHtml(divName) +
+        ", " +
+        escapeHtml(phoneDisp) +
+        '">' +
+        svg("phone") +
+        escapeHtml(phoneDisp) +
+        "</a>"
+      : "") +
+    "</section>"
+  );
+}
+
 function currentGuide() {
-  if (customPlace === null) return placeGuides[loc];
-  const [name, divIdx] = extraSettlements[customPlace];
-  const [divName, divPage] = territorialDivisions[divIdx];
-  const storyId =
-    name === "Уварово" ? "56185" : name === "Вознесенское" ? "56157" : null;
-  return {
-    title: "п. " + name,
-    text:
-      "Входит в " +
-      divName +
-      " Нестеровского муниципального округа. Подробности уточняйте в территориальном отделе.",
-    spot: "п. " + name + " · " + divName,
-    heroHint:
-      divName + " · ЖКХ и дороги: +7 (40144) 2-11-22 · Приёмная: +7 (40144) 2-22-35.",
-    divName,
-    divPage,
-    storyId,
-  };
+  const placeName = currentPlaceName();
+  let fallback;
+  if (customPlace === null) {
+    fallback = placeGuides[loc];
+  } else {
+    const [name, divIdx] = extraSettlements[customPlace];
+    const [divName, divPage] = territorialDivisions[divIdx];
+    const storyId =
+      name === "Уварово" ? "56185" : name === "Вознесенское" ? "56157" : null;
+    fallback = {
+      title: "п. " + name,
+      text:
+        "Входит в " +
+        divName +
+        " Нестеровского муниципального округа.",
+      spot: "п. " + name + " · " + divName,
+      heroHint:
+        divName + " · ЖКХ и дороги: +7 (40144) 2-11-22 · Приёмная: +7 (40144) 2-22-35.",
+      divIdx,
+      divName,
+      divPage,
+      storyId,
+    };
+  }
+  if (Array.isArray(catalogGuides)) {
+    const normPlace = normalizeText(placeName);
+    const primary = catalogGuides.find(
+      (g) =>
+        g &&
+        g.published !== false &&
+        g.isPrimary &&
+        normalizeText(g.locality) === normPlace,
+    );
+    if (primary) {
+      return {
+        ...fallback,
+        title: primary.title || fallback.title,
+        text: primary.summary || fallback.text,
+        spot: primary.spot || fallback.spot,
+        heroHint: primary.heroHint || fallback.heroHint,
+        photo: primary.photo || "",
+        photoAlt: primary.photoAlt || primary.title || fallback.photoAlt || "",
+        note: primary.note || "",
+      };
+    }
+  }
+  return fallback;
+}
+
+function extraGuidesForPlace(placeName) {
+  if (!Array.isArray(catalogGuides)) return [];
+  const normPlace = normalizeText(placeName);
+  return catalogGuides.filter((g) => {
+    if (!g || g.published === false || g.isPrimary) return false;
+    const gNorm = normalizeText(g.locality);
+    if (normPlace === normalizeText(places[0])) return true;
+    return gNorm === normPlace;
+  });
 }
 
 function normalizeText(s) {
@@ -2212,7 +2367,6 @@ function searchDocCard(i) {
     ? documentsByNumber[num]
     : ["", "", "", ""];
   const ev = Object.hasOwn(docEvidence, num) ? docEvidence[num] : null;
-  const shortLink = String(link ?? "").replace(/^https?:\/\//, "");
   return (
     '<article class="search-doc">' +
     row("doc" + i, title, "Постановление № " + num + " · от " + date) +
@@ -2220,7 +2374,6 @@ function searchDocCard(i) {
     escapeHtml(txt) +
     "</p>" +
     '<div class="search-doc-src">' +
-    ext(link, "Источник: " + shortLink) +
     '<span class="search-doc-meta">PDF · ' +
     escapeHtml(size) +
     " · " +
@@ -2486,9 +2639,9 @@ const directoryIndex = [
     letter: "Г",
     topic: "Обращения и приём",
     title: "График личного приёма граждан",
-    meta: "admnesterov.ru",
-    action: "Перейти",
-    ext: base + "?page_id=45916",
+    meta: "1-й и 3-й вторник с 14:00",
+    action: "Открыть",
+    go: "reception",
   },
   {
     letter: "Д",
@@ -2758,13 +2911,53 @@ function initVariantBIndex() {
 }
 
 function directory(initialQuery = "") {
+  const extraDirHtml =
+    '<div class="dir-details-body">' +
+    '<p class="note">Общие реквизиты: 238010, Калининградская область, г. Нестеров, ул. Черняховского, д. 20 · факс +7 (40144) 2-22-55 · <a href="mailto:admnesterov@gov39.ru">admnesterov@gov39.ru</a></p>' +
+    extraDirectoryRows
+      .map(
+        ([role, person, phones]) =>
+          '<section class="dept"><h3>' +
+          escapeHtml(role) +
+          '</h3><p class="note">' +
+          escapeHtml(person) +
+          "</p>" +
+          phones
+            .map(
+              ([raw, disp]) =>
+                '<a href="tel:' +
+                escapeHtml(raw) +
+                '" aria-label="Позвонить. ' +
+                escapeHtml(role) +
+                ", " +
+                escapeHtml(disp) +
+                '">' +
+                svg("phone") +
+                escapeHtml(disp) +
+                "</a> ",
+            )
+            .join("") +
+          "</section>",
+      )
+      .join("") +
+    "</div>";
+  const terrHtml =
+    '<div class="dir-details-body">' +
+    territorialDivisions.map((_, i) => renderTerritorialCard(i)).join("") +
+    "</div>";
+
   show(
     "Контакты отделов",
-    '<label for="dept">Отдел или тема</label><input id="dept" type="search" placeholder="Например, дороги"><p class="note">Администрация · Нестеров, ул. Черняховского, 20 (у части служб отдельные адреса, указаны ниже)</p><p id="deptStatus" class="sub" role="status"></p><div id="phones">' +
+    '<label for="dept">Отдел или тема</label><input id="dept" type="search" placeholder="Например, дороги"><p class="note">Администрация · Нестеров, ул. Черняховского, 20 · факс +7 (40144) 2-22-55 · <a href="mailto:admnesterov@gov39.ru">admnesterov@gov39.ru</a></p><p id="deptStatus" class="sub" role="status"></p><div id="phones">' +
       departments.map(contact).join("") +
       "</div>" +
-      ext(base + "?page_id=23", "Полный справочник администрации") +
-      ext(base + "?page_id=45916", "График личного приёма") +
+      row("reception", "График личного приёма", "1-й и 3-й вторник с 14:00 · запись 2-12-35") +
+      '<details class="source-check"><summary>Руководство и остальные отделы</summary>' +
+      extraDirHtml +
+      "</details>" +
+      '<details class="source-check"><summary>Территориальные отделы (3)</summary>' +
+      terrHtml +
+      "</details>" +
       row("report", "Подготовить обращение"),
   );
   const renderDepts = (val) => {
@@ -2909,17 +3102,30 @@ function reportForm(prefillQuery = "") {
     (demoAuth ? "Кабинет" : "Учебный вход") +
     "</button></div>";
 
-  const topNote = apiReady
-    ? "Учебная форма — не вводите реальные персональные данные. Официальные обращения принимаются на admnesterov.ru."
-    : "Черновик хранится только до обновления страницы. Официальные обращения отправляются через приёмную на admnesterov.ru.";
+  const selectedPlace = currentPlaceName();
+  const localityOptionsHtml = allSettlementNames()
+    .map(
+      (name) =>
+        '<option value="' +
+        escapeHtml(name) +
+        '"' +
+        (name === selectedPlace ? " selected" : "") +
+        ">" +
+        escapeHtml(name) +
+        "</option>",
+    )
+    .join("");
 
   show(
     "Подготовить обращение",
     (transferNotice ? '<p id="transferNotice" role="status">' + escapeHtml(transferNotice) + '</p>' : "") +
-      '<p class="note">' +
-      topNote +
-      "</p>" +
-      '<label for="draft">Что произошло и где?</label><textarea rows="4" id="draft" placeholder="Укажите населённый пункт и ориентир"></textarea>' +
+      (!apiReady
+        ? '<p class="note">Черновик хранится только до обновления страницы и никуда не отправляется.</p>'
+        : "") +
+      '<label for="reportLocality">Населённый пункт</label><select id="reportLocality">' +
+      localityOptionsHtml +
+      "</select>" +
+      '<label for="draft">Что произошло и где?</label><textarea rows="4" id="draft" placeholder="Укажите улицу, дом или ориентир"></textarea>' +
       '<div id="draftRouteHint" class="draft-route-hint"></div>' +
       '<p id="draftRouteAnnounce" class="sr-only" aria-live="polite" aria-atomic="true"></p>' +
       '<div id="draftActions"><button data-go="sample"><u>Добавить пример</u></button><button data-go="clear"><u>Очистить текст</u></button></div>' +
@@ -3002,13 +3208,13 @@ function reportForm(prefillQuery = "") {
       authBarHtml +
       (apiReady
         ? '<section class="search-block search-appeal">' +
-          '<h3 class="search-label">Учебная отправка</h3>' +
-          '<p class="note">Заявка и вложения сохраняются только в учебной системе. В администрацию они не поступают.</p>' +
+          '<h3 class="search-label">Отправка обращения</h3>' +
           '<button type="button" class="primary" data-go="submitDemoReport"' +
           (isSubmittingReport ? " disabled" : "") +
-          ">Отправить учебную заявку</button>" +
+          ">Отправить обращение</button>" +
+          '<p class="note">Демо-режим: заявка сохраняется на сервере прототипа и не передаётся в официальную канцелярию. Не указывайте реальные персональные данные.</p>' +
           '<div id="crmResult" role="status"></div>' +
-          '<details class="source-check"><summary>Проверить статус учебной заявки</summary>' +
+          '<details class="source-check"><summary>Проверить статус заявки</summary>' +
           '<div style="padding:8px 14px 14px">' +
           '<label for="trackId">Номер заявки</label><input id="trackId" type="text" placeholder="Например, УЧ-2026-0003" value="' +
           escapeHtml(lastTicket ? lastTicket.id : "") +
@@ -3020,12 +3226,22 @@ function reportForm(prefillQuery = "") {
           '<div id="trackResult" role="status"></div>' +
           "</div></details></section>"
         : "") +
-      "<h3>Официальная отправка</h3><p>Скопируйте текст, откройте официальную приёмную и при необходимости приложите сохранённые файлы. Не отправляйте чужие персональные данные.</p>" +
-      ext(pub, "Открыть приёмную на admnesterov.ru") +
-      ext(base + "?page_id=45916", "График личного приёма") +
+      row("reception", "График личного приёма", "1-й и 3-й вторник с 14:00") +
       row("people", "Связаться по телефону") +
-      row("staff", "Карточка для сотрудника", "Учебный пример без отправки"),
+      row("staff", "Карточка для сотрудника", "Пример распределения"),
   );
+  if ($("reportLocality")) {
+    $("reportLocality").onchange = (e) => {
+      const picked = e.target.value;
+      const baseIdx = places.indexOf(picked);
+      if (baseIdx >= 0) {
+        selectPlace(baseIdx, false);
+      } else {
+        const extIdx = extraSettlements.findIndex((item) => item[0] === picked);
+        if (extIdx >= 0) selectExtraPlace(extIdx, false);
+      }
+    };
+  }
   if ($("locateReport")) {
     renderReportPoint();
     $("locateReport").onclick = locateReport;
@@ -3956,7 +4172,7 @@ function publicationValidityNote(postId) {
     (expired ? "Срок приёма истёк" : "Срок приёма") +
     "</b><br>" +
     escapeHtml(info.label) +
-    (expired ? ". Актуальные извещения — на admnesterov.ru." : ".") +
+    "." +
     "</div>"
   );
 }
@@ -4115,10 +4331,6 @@ function go(k, photoIndex) {
               "Бланк PDF · 1 стр. · заполняется вне портала",
             )
           : "") +
-        ext(
-          base + "?p=" + encodeURIComponent(String(post ?? "")),
-          "Читать на сайте администрации",
-        ) +
         row("news", "Все новости и извещения"),
     );
   }
@@ -4148,7 +4360,6 @@ function go(k, photoIndex) {
         (item.limit ? "<br><small>" + escapeHtml(item.limit) + "</small>" : "") +
         "</div>" +
         renderPdfLink(item.pdfPath, item.size, item.pages, item.downloadName) +
-        ext(item.sourceUrl, "Оригинал PDF на сайте администрации") +
         (relIdx >= 0 && publications[relIdx]
           ? newsRow(publications[relIdx], relIdx)
           : "") +
@@ -4174,7 +4385,6 @@ function go(k, photoIndex) {
         (ev ? "<br><small>" + escapeHtml(ev.limit) + "</small>" : "") +
         "</div>" +
         downloadDocument(num) +
-        ext(link, "Страница постановления на сайте администрации") +
         (num === "1526" ? contact(departments[1]) : "") +
         cards([
           people,
@@ -4282,14 +4492,20 @@ function go(k, photoIndex) {
           "</div>" +
           '<details class="source-check"><summary>Другие посёлки округа</summary>' +
           territorialDivisions
-            .map(([divName], divIdx) => {
+            .map(([divName, , address, , phoneDisp], divIdx) => {
               const items = extraSettlements
                 .map((item, idx) => [item[0], item[1], idx])
                 .filter((item) => item[1] === divIdx);
               return (
                 '<p class="note" style="padding:8px 14px 0"><b>' +
                 escapeHtml(divName) +
-                "</b></p>" +
+                "</b>" +
+                (phoneDisp || address
+                  ? "<br><small>" +
+                    escapeHtml([address, phoneDisp].filter(Boolean).join(" · ")) +
+                    "</small>"
+                  : "") +
+                "</p>" +
                 items
                   .map(([name, , idx]) =>
                     row(
@@ -4303,8 +4519,7 @@ function go(k, photoIndex) {
               );
             })
             .join("") +
-          "</details>" +
-          ext(base + "?page_id=12775", "Раздел «Район» на admnesterov.ru"),
+          "</details>",
       );
       $("placeFilter").oninput = (e) => {
         const val = e.target.value.trim();
@@ -4327,20 +4542,43 @@ function go(k, photoIndex) {
         '<p class="sub">Публикации администрации</p>' +
           sortedPublicationIndices()
             .map((idx) => newsRow(publications[idx], idx))
-            .join("") +
-          ext(base + "?page_id=28", "Все новости администрации"),
+            .join(""),
       );
     case "symbols":
       return show(
         "Символика",
         '<div class="symbols"><figure><img src="assets/crest.jpg" alt="Герб Нестеровского муниципального округа"><figcaption>Нестеровский муниципальный округ</figcaption></figure><figure><img src="assets/flag.svg" alt="Белая, синяя и красная горизонтальные полосы"><figcaption>Государственный флаг Российской Федерации</figcaption></figure></div>',
       );
+    case "reception":
+      return show(
+        "График личного приёма",
+        '<div class="info"><b>Глава администрации — Родин Алексей Владимирович</b><br>Каждый первый и третий вторник месяца с 14:00.<br>Адрес: 238010, Калининградская область, г. Нестеров, ул. Черняховского, д. 20.</div>' +
+          '<section class="dept"><h3>Предварительная запись на приём</h3>' +
+          '<p class="note">Запись ведёт специалист-консультант общего отдела Федянина В. А.<br>Приёмная: +7 (40144) 2-22-35 · факс: +7 (40144) 2-22-55<br>Эл. почта: <a href="mailto:admnesterov@gov39.ru">admnesterov@gov39.ru</a></p>' +
+          '<a href="tel:+74014421235" aria-label="Позвонить для записи на приём, +7 (40144) 2-12-35">' +
+          svg("phone") +
+          "+7 (40144) 2-12-35</a></section>" +
+          "<h3>Часы приёма отдельных подразделений</h3>" +
+          '<ul class="walk-list">' +
+          "<li><b>Отдел земельных отношений</b><small>ул. Черняховского, 20, каб. 3 · пн–пт 8:00–17:00 (обед 13:00–14:00); по арендной плате — вторник 8:00–17:00</small></li>" +
+          "<li><b>Управление социальной защиты населения</b><small>ул. Черняховского, 11 · пн–пт 8:00–17:00, приём граждан 8:00–16:00 (обед 13:00–14:00)</small></li>" +
+          "<li><b>Отдел ЗАГС</b><small>ул. Октябрьская, 7 · вт–сб 9:00–18:00 (обед 13:00–14:00), приём граждан: вт–ср 9:00–17:30, пт 9:00–13:00</small></li>" +
+          "</ul>" +
+          '<p class="note">Порядок и сроки рассмотрения обращений регулируются Федеральным законом от 02.05.2006 № 59-ФЗ и Федеральным законом от 27.07.2006 № 152-ФЗ «О персональных данных».</p>' +
+          cards([
+            ["head", "Глава администрации", "Алексей Владимирович Родин"],
+            people,
+            report,
+          ]),
+      );
     case "head":
       return show(
         "Глава администрации",
-        '<div class="bio"><img src="assets/rodin.jpg" alt="Алексей Владимирович Родин"><div><h3>Родин Алексей Владимирович</h3><p>Глава администрации Нестеровского муниципального округа Калининградской области</p></div></div><h3>Личный приём</h3><p>Первый и третий вторник каждого месяца с 14:00. Нестеров, ул. Черняховского, 20.</p><div class="info"><b>Запись на приём</b><br><a href="tel:+74014421235">+7 (40144) 2-12-35</a></div>' +
-          ext(base + "?page_id=45916", "Уточнить график приёма") +
-          ext(base + "?page_id=12935", "Страница главы администрации") +
+        '<div class="bio"><img src="assets/rodin.jpg" alt="Алексей Владимирович Родин"><div><h3>Родин Алексей Владимирович</h3><p>Глава администрации муниципального образования «Нестеровский муниципальный округ Калининградской области»</p></div></div>' +
+          '<h3>Личный приём граждан</h3><p>Каждый первый и третий вторник месяца с 14:00.<br>238010, г. Нестеров, ул. Черняховского, д. 20.</p>' +
+          '<div class="info"><b>Запись на приём</b><br><a href="tel:+74014421235">+7 (40144) 2-12-35</a> (Федянина В. А., общий отдел)<br>Приёмная: <a href="tel:+74014422235">+7 (40144) 2-22-35</a> · факс +7 (40144) 2-22-55<br>Эл. почта: <a href="mailto:admnesterov@gov39.ru">admnesterov@gov39.ru</a></div>' +
+          '<p class="note"><b>Глава муниципального образования:</b> Судиян Владимир Владимирович · тел. <a href="tel:+74014422145">+7 (40144) 2-21-45</a>.</p>' +
+          row("reception", "График и порядок личного приёма") +
           cards([live, report]),
       );
     case "menu":
@@ -4361,6 +4599,7 @@ function go(k, photoIndex) {
             "Глава администрации",
             "Алексей Владимирович Родин · Личный приём",
           ],
+          ["reception", "График личного приёма", "1-й и 3-й вторник с 14:00"],
           ["docs", "Документы"],
           people,
           report,
@@ -4375,15 +4614,14 @@ function go(k, photoIndex) {
             ? '<a class="doc-download" href="admin.html">' +
               svg("write") +
               "<span>Кабинет сотрудника</span></a>"
-            : "") +
-          ext(base, "Официальный сайт admnesterov.ru"),
+            : ""),
       );
     case "about": {
       return show(
         "О прототипе",
         '<div class="info">' +
           (apiReady
-            ? "Учебный прототип портала Нестеровского муниципального округа. Заявки сохраняются только в учебной системе и не поступают в администрацию. Не вводите реальные персональные данные."
+            ? "Прототип портала Нестеровского муниципального округа. Заявки сохраняются только на сервере прототипа и не поступают в официальную канцелярию. Не вводите реальные персональные данные."
             : "Прототип портала Нестеровского муниципального округа. Обращения не отправляются; черновик хранится в браузере только до обновления страницы.") +
           "</div>" +
           (apiReady
@@ -4391,8 +4629,6 @@ function go(k, photoIndex) {
               svg("write") +
               "<span>Кабинет сотрудника</span></a>"
             : "") +
-          ext(base, "Официальный сайт admnesterov.ru") +
-          ext(pub, "Официальная электронная приёмная") +
           demoQueriesBlock() +
           row("staff", "Карточка для сотрудника", "Учебный пример") +
           '<button type="button" class="secondary" data-go="close">Закрыть</button>',
@@ -4403,8 +4639,7 @@ function go(k, photoIndex) {
         "Документы",
         '<label for="filter">Номер или тема</label><input id="filter" type="search" placeholder="Например, 1526"><p id="docsStatus" class="sub" role="status"></p><div id="docsList">' +
           list("") +
-          "</div>" +
-          ext(base + "?page_id=12978", "Все документы на сайте округа"),
+          "</div>",
       );
       $("filter").oninput = (e) => {
         const val = e.target.value.trim();
@@ -4586,25 +4821,23 @@ function go(k, photoIndex) {
           '">'
         : "";
       let guideNote =
+        guide.note ||
         "Перед поездкой уточните часы работы и доступность маршрута для людей на колясках.";
       let extraGuide = "";
       if (customPlace !== null) {
         guideNote =
-          "Территориальный отдел: " +
-          guide.divName +
-          ". Актуальные новости и контакты — на сайте администрации.";
+          guide.note ||
+          "Территориальный отдел: " + guide.divName + ".";
         const placeStoryIdx = findPublicationIndexById(guide.storyId);
         extraGuide =
           (placeStoryIdx >= 0 && publications[placeStoryIdx]
             ? newsRow(publications[placeStoryIdx], placeStoryIdx)
             : "") +
-          ext(
-            base + "?page_id=" + guide.divPage,
-            guide.divName + " на admnesterov.ru",
-          ) +
+          renderTerritorialCard(guide.divIdx) +
           row("report", "Подготовить обращение по посёлку");
       } else if (loc === 0 || loc === 4) {
         guideNote =
+          guide.note ||
           "Действующий железнодорожный мост. Условия подхода, безопасность и доступность маршрута не проверялись — уточняйте перед поездкой.";
         extraGuide =
           (loc === 0
@@ -4617,10 +4850,6 @@ function go(k, photoIndex) {
           ext(
             "https://visit-kaliningrad.ru/entertainment/sights/bridges/zheleznodorozhnyy-most-cherez-reku-krasnuyu/",
             "О мосте на туристическом портале области",
-          ) +
-          ext(
-            base + "?page_id=12994",
-            "Раздел «Город и район» на admnesterov.ru",
           );
       } else if (loc === 1) {
         extraGuide = row(
@@ -4630,6 +4859,7 @@ function go(k, photoIndex) {
         );
       } else if (loc === 5) {
         guideNote =
+          guide.note ||
           "Литературный музей в посёлке Чистые Пруды (ранее — музей К. Донелайтиса). Доступность входа для маломобильных посетителей уточняйте перед поездкой.";
         extraGuide =
           '<section class="dept"><h3>Литературный музей в посёлке Чистые Пруды (филиал КОИХМ)</h3>' +
@@ -4646,6 +4876,45 @@ function go(k, photoIndex) {
             "Карточка музея на visit-kaliningrad.ru",
           );
       }
+      const extraItems = extraGuidesForPlace(placeName);
+      const extraItemsHtml =
+        extraItems.length > 0
+          ? "<h3>" +
+            (placeName === places[0]
+              ? "Дополнительные места округа"
+              : "Ещё в разделе «" + escapeHtml(placeName) + "»") +
+            "</h3>" +
+            extraItems
+              .map((item) => {
+                const src = item.photo ? safeAssetSrc(item.photo) : "";
+                return (
+                  '<article class="dept guide-extra-card">' +
+                  "<h4>" +
+                  escapeHtml(item.title) +
+                  "</h4>" +
+                  (item.spot || item.locality
+                    ? '<p class="sub">' +
+                      escapeHtml(item.spot || item.locality) +
+                      "</p>"
+                    : "") +
+                  (src && src !== "#"
+                    ? '<img class="guide-photo" src="' +
+                      escapeHtml(src) +
+                      '" alt="' +
+                      escapeHtml(item.photoAlt || item.title) +
+                      '">'
+                    : "") +
+                  "<p>" +
+                  escapeHtml(item.summary) +
+                  "</p>" +
+                  (item.note
+                    ? '<p class="note">' + escapeHtml(item.note) + "</p>"
+                    : "") +
+                  "</article>"
+                );
+              })
+              .join("")
+          : "";
       return show(
         "Гид по округу",
         '<p class="sub">' +
@@ -4659,6 +4928,7 @@ function go(k, photoIndex) {
           '</p><div class="info">' +
           escapeHtml(guideNote) +
           "</div>" +
+          extraItemsHtml +
           row("guidePlace", "Выбрать населённый пункт") +
           contact(departments[3]) +
           extraGuide,
@@ -5043,7 +5313,9 @@ async function submitDemoReport() {
   isSubmittingReport = true;
   if (btn) btn.disabled = true;
 
-  const locality = currentPlaceName();
+  const locality =
+    ($("reportLocality") && $("reportLocality").value.trim()) ||
+    currentPlaceName();
   const authStub = demoAuth ? demoAuth.provider : "";
   const location = reportPoint && { lat: reportPoint.lat, lon: reportPoint.lon };
   const sig = locality + "||" + authStub + "||" + text + "||" + JSON.stringify(location) + "||" + pendingMediaSignature();
@@ -5052,7 +5324,7 @@ async function submitDemoReport() {
     lastSubmitKey =
       "nest-" + Date.now() + "-" + Math.random().toString(36).slice(2, 10);
   }
-  out.textContent = "Сохраняем учебную заявку…";
+  out.textContent = "Сохраняем заявку…";
   try {
     const res = await fetch("/api/reports", {
       method: "POST",
@@ -5067,7 +5339,7 @@ async function submitDemoReport() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      out.textContent = data.error || "Не удалось сохранить учебную заявку.";
+      out.textContent = data.error || "Не удалось сохранить заявку.";
       return;
     }
     lastTicket = { id: data.id, trackToken: data.trackToken };
@@ -5466,6 +5738,10 @@ async function hydrateFromApi() {
       });
       extras.forEach((rowData) => publications.push(rowData));
       renderBulletinFromPublications();
+    }
+    if (Array.isArray(cat.guides)) {
+      catalogGuides = cat.guides.filter((g) => g && g.published !== false);
+      sync();
     }
   } catch {
     apiReady = false;

@@ -389,7 +389,8 @@ html.dark .body::-webkit-scrollbar-thumb:hover {
 }
 
 .body textarea,
-.body input {
+.body input,
+.body select {
   display: block;
   width: 100%;
   background: #ffffff;
@@ -398,6 +399,25 @@ html.dark .body::-webkit-scrollbar-thumb:hover {
   border-radius: 10px;
   margin: 8px 0 14px;
   min-height: 48px;
+}
+
+.body select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 42px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8' fill='none'%3E%3Cpath d='M1.5 1.5L6 6L10.5 1.5' stroke='%231b262c' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 15px center;
+  background-size: 12px 8px;
+}
+
+.dir-details-body {
+  padding: 8px 14px 14px;
+}
+
+.guide-extra-card h4 {
+  margin: 0 0 4px;
+  font-size: 1.02rem;
 }
 
 .body input[type="file"] {
@@ -794,6 +814,14 @@ html.dark .body .secondary,
 html.dark .staff-actions button {
   background: #000000 !important;
   color: #ffffff !important;
+}
+
+html.dark .body select {
+  background-color: #000000 !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8' fill='none'%3E%3Cpath d='M1.5 1.5L6 6L10.5 1.5' stroke='%23ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important;
+  background-position: right 15px center !important;
+  background-size: 12px 8px !important;
 }
 
 html.dark dialog#panel,

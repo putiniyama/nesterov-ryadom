@@ -44,6 +44,8 @@
     documents: "Постановление",
     department: "Отдел",
     departments: "Отдел",
+    guide: "Гид по округу",
+    guides: "Гид по округу",
     auth: "Вход",
     session: "Сессия",
     admin: "Кабинет",
@@ -87,8 +89,11 @@
     publications: [],
     documents: [],
     departments: [],
+    guides: [],
     auditLog: [],
     editingPubId: null,
+    editingGuideId: null,
+    guideFilterLocality: "",
     ticketPage: 1,
     auditPage: 1,
     lastFilterSig: "",
@@ -96,6 +101,95 @@
 
   const TICKETS_PAGE_SIZE = 10;
   const AUDIT_PAGE_SIZE = 15;
+
+  const GUIDE_LOCALITIES = [
+    "Весь округ",
+    "Нестеров",
+    "Краснолесье",
+    "Ясная Поляна",
+    "Токаревка",
+    "Чистые Пруды",
+    "Бабушкино",
+    "Боровиково",
+    "Ватутино",
+    "Ветряк",
+    "Вознесенское",
+    "Воскресенское",
+    "Выселки",
+    "Высокое",
+    "Детское",
+    "Дивное",
+    "Дмитриевка",
+    "Докучаево",
+    "Дубовая Роща",
+    "Заводское",
+    "Зелёное",
+    "Знаменка",
+    "Ильинское",
+    "Илюшино",
+    "Калинино",
+    "Калиново",
+    "Карпинское",
+    "Лесистое",
+    "Луговое",
+    "Мичуринское",
+    "Невское",
+    "Нежинское",
+    "Некрасово",
+    "Озерки",
+    "Первомайское",
+    "Петровское",
+    "Покрышкино",
+    "Пригородное",
+    "Пугачёво",
+    "Пушкино",
+    "Раздольное",
+    "Садовое",
+    "Свободное",
+    "Совхозное",
+    "Сосновка",
+    "Уварово",
+    "Фурмановка",
+    "Хуторское",
+    "Чапаево",
+    "Чернышевское",
+    "Черняхово",
+    "Чкалово",
+    "Шолохово",
+    "Ягодное",
+  ];
+
+  const GUIDE_PHOTOS = [
+    ["", "Без фото"],
+    ["assets/tokarevka.jpg", "Токаревский мост"],
+    ["assets/photo-heritage.jpg", "Историческая застройка Нестерова"],
+    ["assets/photo-platforma.jpg", "Молодёжный центр «ПлатФорма»"],
+    ["assets/photo-firehouse.jpg", "Пожарное депо с башней-каланчой"],
+    ["assets/photo-monument.jpg", "Сквер и памятник С. К. Нестерову"],
+    ["assets/photo-street.jpg", "Улица Нестерова"],
+    ["assets/photo-alley.jpg", "Аллея в Нестерове"],
+    ["assets/nesterov-panorama.jpg", "Панорама Нестерова"],
+  ];
+
+  function normalizeGuide(raw) {
+    const id = Number(raw.id);
+    return {
+      id,
+      idStr: String(raw.id ?? ""),
+      locality: String(raw.locality ?? "Весь округ"),
+      title: String(raw.title ?? ""),
+      spot: String(raw.spot ?? ""),
+      summary: String(raw.summary ?? ""),
+      note: String(raw.note ?? ""),
+      heroHint: String(raw.heroHint ?? raw.hero_hint ?? ""),
+      photo: String(raw.photo ?? ""),
+      photoAlt: String(raw.photoAlt ?? raw.photo_alt ?? ""),
+      isPrimary: Boolean(raw.isPrimary ?? raw.is_primary),
+      published: Boolean(raw.published ?? true),
+      sortOrder: Number(raw.sortOrder ?? raw.sort_order ?? 10),
+      updatedAt: String(raw.updatedAt ?? raw.updated_at ?? ""),
+    };
+  }
 
   let searchTimer = null;
   let pollTimer = null;
@@ -913,6 +1007,9 @@
     state.departments = Array.isArray(data.departments)
       ? data.departments.map(normalizeDepartment)
       : [];
+    state.guides = Array.isArray(data.guides)
+      ? data.guides.map(normalizeGuide)
+      : [];
     const rawAudit = Array.isArray(data.auditLog)
       ? data.auditLog
       : Array.isArray(data.audit_log)
@@ -922,6 +1019,7 @@
 
     renderDepartmentSelects();
     renderPublications();
+    renderGuides();
     renderDocuments();
     renderDepartments();
     renderAuditLog();
@@ -941,7 +1039,9 @@
     showScreen("workspace");
     updateAutoRefreshBtn();
     setGlobalStatus("");
+    populateGuideSelects();
     resetPubForm(false);
+    resetGuideForm(false);
 
     try {
       await Promise.all([loadContent(), loadTickets()]);
@@ -2214,6 +2314,293 @@
     }
   }
 
+  /* ---------- Отрисовка CMS («Гид по округу») ---------- */
+
+  function populateGuideSelects() {
+    const locSel = $("guideLocality");
+    if (locSel && locSel.options.length === 0) {
+      locSel.innerHTML = GUIDE_LOCALITIES.map(
+        (name) =>
+          '<option value="' + escapeHtml(name) + '">' + escapeHtml(name) + "</option>",
+      ).join("");
+    }
+    const filterSel = $("guideFilterLocality");
+    if (filterSel && filterSel.options.length <= 1) {
+      const prev = filterSel.value;
+      filterSel.innerHTML =
+        '<option value="">Все населённые пункты</option>' +
+        GUIDE_LOCALITIES.map(
+          (name) =>
+            '<option value="' + escapeHtml(name) + '">' + escapeHtml(name) + "</option>",
+        ).join("");
+      filterSel.value = prev;
+    }
+    const photoSel = $("guidePhoto");
+    if (photoSel && photoSel.options.length === 0) {
+      photoSel.innerHTML = GUIDE_PHOTOS.map(
+        ([val, label]) =>
+          '<option value="' + escapeHtml(val) + '">' + escapeHtml(label) + "</option>",
+      ).join("");
+    }
+  }
+
+  function renderGuides() {
+    const listEl = $("guideList");
+    if (!listEl) return;
+    populateGuideSelects();
+    const total = state.guides.length;
+    if ($("tabGuidesCount")) $("tabGuidesCount").textContent = String(total);
+
+    const filterLoc = state.guideFilterLocality || "";
+    const items = filterLoc
+      ? state.guides.filter((g) => g.locality === filterLoc)
+      : state.guides;
+
+    const metaEl = $("guideListMeta");
+    if (metaEl) {
+      metaEl.textContent =
+        total === 0
+          ? "Карточек гида пока нет"
+          : filterLoc
+            ? "Показано: " + items.length + " из " + total + " · " + filterLoc
+            : "Всего в базе: " +
+              total +
+              " " +
+              pluralize(total, "карточка", "карточки", "карточек");
+    }
+
+    if (items.length === 0) {
+      listEl.innerHTML =
+        '<div class="adm-card adm-empty-box"><p>' +
+        (filterLoc
+          ? "Для «" + escapeHtml(filterLoc) + "» карточек гида пока нет. Добавьте новую в форме справа."
+          : "Список карточек гида пуст. Добавьте первую в форме справа.") +
+        "</p></div>";
+      return;
+    }
+
+    listEl.innerHTML = items
+      .map((g) => {
+        const isEditing = state.editingGuideId === g.idStr;
+        const badges = [
+          g.published
+            ? '<span class="adm-badge adm-badge-published">Опубликовано</span>'
+            : '<span class="adm-badge adm-badge-hidden">Скрыто</span>',
+          '<span class="adm-badge adm-badge-cat">' +
+            escapeHtml(g.locality) +
+            "</span>",
+        ];
+        if (g.isPrimary) {
+          badges.push(
+            '<span class="adm-badge adm-badge-valid">Основная на главной</span>',
+          );
+        }
+        const safePhoto =
+          g.photo && /^assets\/[A-Za-z0-9._-]+\.(?:jpg|jpeg|png|webp)$/.test(g.photo)
+            ? g.photo
+            : "";
+        return (
+          '<article class="adm-pub-card' +
+          (isEditing ? " is-editing" : "") +
+          '">' +
+          '<div class="adm-pub-badges">' +
+          badges.join("") +
+          (g.spot
+            ? '<span class="adm-pub-date">' + escapeHtml(g.spot) + "</span>"
+            : "") +
+          "</div>" +
+          (safePhoto
+            ? '<img class="adm-guide-thumb" src="' +
+              escapeHtml(safePhoto) +
+              '" alt="' +
+              escapeHtml(g.photoAlt || g.title) +
+              '" loading="lazy" />'
+            : "") +
+          "<h3>" +
+          escapeHtml(g.title || "Без названия") +
+          "</h3>" +
+          '<p class="adm-pub-summary">' +
+          escapeHtml(g.summary) +
+          "</p>" +
+          (g.note
+            ? '<p class="adm-pub-kw">Памятка: ' + escapeHtml(g.note) + "</p>"
+            : "") +
+          '<div class="adm-pub-actions">' +
+          '<button type="button" class="adm-btn-secondary" data-guide-action="edit" data-guide-id="' +
+          escapeHtml(g.idStr) +
+          '">Редактировать</button>' +
+          '<button type="button" class="adm-btn-secondary" data-guide-action="toggle" data-guide-id="' +
+          escapeHtml(g.idStr) +
+          '">' +
+          (g.published ? "Скрыть" : "Опубликовать") +
+          "</button>" +
+          '<button type="button" class="adm-btn-danger" data-guide-action="delete" data-guide-id="' +
+          escapeHtml(g.idStr) +
+          '">Удалить</button>' +
+          "</div></article>"
+        );
+      })
+      .join("");
+  }
+
+  function resetGuideForm(clearStatus = true) {
+    populateGuideSelects();
+    state.editingGuideId = null;
+    if ($("guideEditId")) $("guideEditId").value = "";
+    if ($("guideFormTitle")) $("guideFormTitle").textContent = "Новая карточка гида";
+    if ($("guideSubmitBtn")) $("guideSubmitBtn").textContent = "Добавить карточку";
+    if ($("guideCancelBtn")) $("guideCancelBtn").hidden = true;
+    if ($("guideLocality")) {
+      $("guideLocality").value = state.guideFilterLocality || "Нестеров";
+    }
+    if ($("guideTitle")) $("guideTitle").value = "";
+    if ($("guideSpot")) $("guideSpot").value = "";
+    if ($("guideSummary")) $("guideSummary").value = "";
+    if ($("guideNote")) $("guideNote").value = "";
+    if ($("guidePhoto")) $("guidePhoto").value = "";
+    if ($("guidePhotoAlt")) $("guidePhotoAlt").value = "";
+    if ($("guideIsPrimary")) $("guideIsPrimary").checked = false;
+    if ($("guidePublished")) $("guidePublished").checked = true;
+    if (clearStatus && $("guideFormStatus")) setStatusMessage($("guideFormStatus"), "");
+    renderGuides();
+  }
+
+  function startEditGuide(guideId) {
+    populateGuideSelects();
+    const g = state.guides.find((item) => item.idStr === String(guideId));
+    if (!g) return;
+    state.editingGuideId = g.idStr;
+    $("guideEditId").value = g.idStr;
+    $("guideFormTitle").textContent = "Редактирование карточки гида";
+    $("guideSubmitBtn").textContent = "Сохранить карточку";
+    $("guideCancelBtn").hidden = false;
+    const locSel = $("guideLocality");
+    if (!Array.from(locSel.options).some((o) => o.value === g.locality)) {
+      const opt = document.createElement("option");
+      opt.value = g.locality;
+      opt.textContent = g.locality;
+      locSel.appendChild(opt);
+    }
+    locSel.value = g.locality;
+    $("guideTitle").value = g.title;
+    $("guideSpot").value = g.spot;
+    $("guideSummary").value = g.summary;
+    $("guideNote").value = g.note;
+    $("guidePhoto").value = g.photo || "";
+    $("guidePhotoAlt").value = g.photoAlt || "";
+    $("guideIsPrimary").checked = Boolean(g.isPrimary);
+    $("guidePublished").checked = Boolean(g.published);
+    setStatusMessage($("guideFormStatus"), "");
+    renderGuides();
+    const card = $("guideEditorCard");
+    if (card) {
+      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      card.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "nearest" });
+    }
+    $("guideTitle").focus();
+  }
+
+  async function handleGuideSubmit(e) {
+    e.preventDefault();
+    const statusEl = $("guideFormStatus");
+    const submitBtn = $("guideSubmitBtn");
+    const payload = {
+      locality: $("guideLocality").value.trim(),
+      title: $("guideTitle").value.trim(),
+      spot: $("guideSpot").value.trim(),
+      summary: $("guideSummary").value.trim(),
+      note: $("guideNote").value.trim(),
+      photo: $("guidePhoto").value.trim(),
+      photoAlt: $("guidePhotoAlt").value.trim(),
+      isPrimary: $("guideIsPrimary").checked,
+      published: $("guidePublished").checked,
+    };
+    if (!payload.locality) {
+      setStatusMessage(statusEl, "Выберите населённый пункт.", true);
+      $("guideLocality").focus();
+      return;
+    }
+    if (payload.title.length < 2) {
+      setStatusMessage(statusEl, "Укажите название места (минимум 2 символа).", true);
+      $("guideTitle").focus();
+      return;
+    }
+    if (payload.summary.length < 3) {
+      setStatusMessage(statusEl, "Добавьте описание (минимум 3 символа).", true);
+      $("guideSummary").focus();
+      return;
+    }
+    submitBtn.disabled = true;
+    const isEdit = Boolean(state.editingGuideId);
+    setStatusMessage(statusEl, isEdit ? "Сохранение карточки…" : "Добавление карточки…");
+    try {
+      if (isEdit) {
+        await apiRequest(
+          "/api/admin/guides/" + encodeURIComponent(state.editingGuideId),
+          { method: "PATCH", body: payload },
+        );
+      } else {
+        await apiRequest("/api/admin/guides", { method: "POST", body: payload });
+      }
+      await loadContent({ silent: true });
+      resetGuideForm(false);
+      setStatusMessage(
+        statusEl,
+        isEdit
+          ? "Карточка гида «" + payload.title + "» сохранена."
+          : "Карточка гида «" + payload.title + "» (" + payload.locality + ") добавлена.",
+      );
+    } catch (err) {
+      if (err instanceof AuthError) return;
+      setStatusMessage(statusEl, err.message || "Не удалось сохранить карточку гида.", true);
+    } finally {
+      submitBtn.disabled = false;
+    }
+  }
+
+  async function handleToggleGuide(guideId) {
+    const g = state.guides.find((item) => item.idStr === String(guideId));
+    if (!g) return;
+    const statusEl = $("guideActionStatus");
+    setStatusMessage(statusEl, "Обновление статуса…");
+    try {
+      await apiRequest("/api/admin/guides/" + encodeURIComponent(g.idStr), {
+        method: "PATCH",
+        body: { published: !g.published },
+      });
+      await loadContent({ silent: true });
+      setStatusMessage(
+        statusEl,
+        !g.published
+          ? "Карточка «" + g.title + "» опубликована."
+          : "Карточка «" + g.title + "» скрыта.",
+      );
+    } catch (err) {
+      if (err instanceof AuthError) return;
+      setStatusMessage(statusEl, err.message || "Не удалось изменить статус.", true);
+    }
+  }
+
+  async function handleDeleteGuide(guideId) {
+    const g = state.guides.find((item) => item.idStr === String(guideId));
+    if (!g) return;
+    const statusEl = $("guideActionStatus");
+    setStatusMessage(statusEl, "Удаление карточки…");
+    try {
+      await apiRequest("/api/admin/guides/" + encodeURIComponent(g.idStr), {
+        method: "DELETE",
+      });
+      if (state.editingGuideId === g.idStr) {
+        resetGuideForm(true);
+      }
+      await loadContent({ silent: true });
+      setStatusMessage(statusEl, "Карточка гида «" + g.title + "» удалена.");
+    } catch (err) {
+      if (err instanceof AuthError) return;
+      setStatusMessage(statusEl, err.message || "Не удалось удалить карточку.", true);
+    }
+  }
+
   /* ---------- Отрисовка CMS («Документы и отделы») ---------- */
 
   function renderDocuments() {
@@ -2241,11 +2628,6 @@
           '<span class="adm-entity-meta">' +
           escapeHtml(doc.docDate || "") +
           "</span></div>" +
-          (safeLink
-            ? '<a class="adm-inline-link" href="' +
-              escapeHtml(safeLink) +
-              '" target="_blank" rel="noopener noreferrer">Официальный источник на admnesterov.ru ↗</a>'
-            : "") +
           '<form class="adm-form" data-doc-form="' +
           key +
           '" novalidate>' +
@@ -2293,7 +2675,7 @@
           key +
           '" name="sourceUrl" type="url" required value="' +
           escapeHtml(doc.sourceUrl) +
-          '" placeholder="https://admnesterov.ru/..." /></div>' +
+          '" placeholder="https://..." /></div>' +
           '<div class="adm-btn-row">' +
           '<button type="submit" class="adm-btn-primary">Сохранить постановление</button>' +
           "</div>" +
@@ -2679,7 +3061,10 @@
       state.publications = [];
       state.documents = [];
       state.departments = [];
+      state.guides = [];
       state.auditLog = [];
+      state.editingGuideId = null;
+      state.guideFilterLocality = "";
       state.selectedTicketId = null;
       state.selectedTicketSnapshot = null;
       state.ticketPage = 1;
@@ -3031,6 +3416,55 @@
       else if (action === "toggle") handleTogglePublication(pubId);
       else if (action === "delete") handleDeletePublication(pubId);
     });
+
+    // CMS: Гид по округу
+    if ($("newGuideBtn")) {
+      $("newGuideBtn").addEventListener("click", () => {
+        resetGuideForm(true);
+        const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        $("guideEditorCard").scrollIntoView({
+          behavior: reduced ? "auto" : "smooth",
+          block: "nearest",
+        });
+        $("guideTitle").focus();
+      });
+    }
+    if ($("guideCancelBtn")) {
+      $("guideCancelBtn").addEventListener("click", () => resetGuideForm(true));
+    }
+    if ($("refreshGuidesBtn")) {
+      $("refreshGuidesBtn").addEventListener("click", async () => {
+        setStatusMessage($("guideActionStatus"), "");
+        try {
+          await loadContent();
+          setStatusMessage($("guideActionStatus"), "Карточки гида обновлены.");
+        } catch (err) {
+          if (!(err instanceof AuthError)) {
+            setStatusMessage($("guideActionStatus"), err.message, true);
+          }
+        }
+      });
+    }
+    if ($("guideFilterLocality")) {
+      $("guideFilterLocality").addEventListener("change", (e) => {
+        state.guideFilterLocality = e.target.value;
+        renderGuides();
+      });
+    }
+    if ($("guideForm")) {
+      $("guideForm").addEventListener("submit", handleGuideSubmit);
+    }
+    if ($("guideList")) {
+      $("guideList").addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-guide-action]");
+        if (!btn) return;
+        const action = btn.dataset.guideAction;
+        const guideId = btn.dataset.guideId;
+        if (action === "edit") startEditGuide(guideId);
+        else if (action === "toggle") handleToggleGuide(guideId);
+        else if (action === "delete") handleDeleteGuide(guideId);
+      });
+    }
 
     // CMS: Документы и отделы
     $("refreshDirectoryBtn").addEventListener("click", async () => {

@@ -80,6 +80,81 @@ SEED_UPDATED_AT = "2026-12-15T00:00:00Z"
 IMPORT_16_UPDATED_AT = "2026-12-16T00:00:00Z"
 IMPORT_16_MIGRATION_ID = "import_2026_12_16"
 IMPORT_16_PUB_IDS = ("56157", "56119", "55956", "55947", "55840")
+GUIDES_MIGRATION_ID = "seed_guides_2026_12_16"
+SEED_GUIDES: tuple[dict[str, Any], ...] = (
+    {
+        "locality": "Весь округ",
+        "title": "Железнодорожный мост у посёлка Токаревка",
+        "spot": "Гид по округу · Токаревка",
+        "summary": "Арочный мост начала XX века через реку Красную. Действующий ж/д путь; подход и доступность маршрута не проверялись.",
+        "note": "",
+        "hero_hint": "Документы и контакты отделов доступны без регистрации.",
+        "photo": "assets/tokarevka.jpg",
+        "photo_alt": "Токаревский мост в осеннем лесу, вид сверху",
+        "is_primary": 1,
+        "sort_order": 0,
+    },
+    {
+        "locality": "Нестеров",
+        "title": "Исторический центр Нестерова",
+        "spot": "г. Нестеров · центр округа",
+        "summary": "Начните со сквера С. К. Нестерова, исторической застройки, пожарного депо и центра «ПлатФорма».",
+        "note": "",
+        "hero_hint": "Приёмная на ул. Черняховского, 20 · +7 (40144) 2-22-35. Постановление № 1526 по домам и ЖКХ.",
+        "photo": "assets/photo-heritage.jpg",
+        "photo_alt": "Историческое здание в центре Нестерова",
+        "is_primary": 1,
+        "sort_order": 1,
+    },
+    {
+        "locality": "Краснолесье",
+        "title": "Краснолесье и Роминтская пуща",
+        "spot": "п. Краснолесье · река Красная",
+        "summary": "Для прогулки по лесу заранее уточните открытые маршруты и правила посещения национального парка «Виштынецкий».",
+        "note": "",
+        "hero_hint": "Вопросы по дорогам и уличному освещению: отдел ЖКХ +7 (40144) 2-11-22.",
+        "photo": "",
+        "photo_alt": "",
+        "is_primary": 1,
+        "sort_order": 2,
+    },
+    {
+        "locality": "Ясная Поляна",
+        "title": "Ясная Поляна",
+        "spot": "п. Ясная Поляна · юг округа",
+        "summary": "Для прогулки по посёлку уточните расположение и доступность местных природных и исторических памятников.",
+        "note": "",
+        "hero_hint": "Земельные вопросы — +7 (40144) 2-28-98. Благоустройство — постановление № 1495.",
+        "photo": "",
+        "photo_alt": "",
+        "is_primary": 1,
+        "sort_order": 3,
+    },
+    {
+        "locality": "Токаревка",
+        "title": "Железнодорожный мост у посёлка Токаревка",
+        "spot": "п. Токаревка · река Красная",
+        "summary": "Арочный мост начала XX века через реку Красную. Действующий ж/д путь; подход и доступность маршрута не проверялись.",
+        "note": "",
+        "hero_hint": "Управление по культуре и туризму: +7 (40144) 2-26-86. Условия подхода и доступность уточняйте заранее.",
+        "photo": "assets/tokarevka.jpg",
+        "photo_alt": "Арочный мост через Красную среди осеннего леса у Токаревки, вид сверху",
+        "is_primary": 1,
+        "sort_order": 4,
+    },
+    {
+        "locality": "Чистые Пруды",
+        "title": "Литературный музей в посёлке Чистые Пруды",
+        "spot": "п. Чистые Пруды · Нестеровский округ",
+        "summary": "Филиал КОИХМ в здании бывшей лютеранской кирхи и пасторском доме (ранее — музей К. Донелайтиса). Перед поездкой уточняйте режим работы и условия доступности.",
+        "note": "",
+        "hero_hint": "Музей: +7 (40144) 9-32-27 · Культура и туризм: +7 (40144) 2-26-86.",
+        "photo": "",
+        "photo_alt": "",
+        "is_primary": 1,
+        "sort_order": 5,
+    },
+)
 _RUSSIAN_MONTH_TO_NUM = {name: idx for idx, name in enumerate(RUSSIAN_MONTHS_GENITIVE) if idx > 0}
 
 # 9 проверенных отделов из public/app.js (id 0..8)
@@ -1004,6 +1079,22 @@ CREATE TABLE IF NOT EXISTS publications (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS guides (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    locality TEXT NOT NULL,
+    title TEXT NOT NULL,
+    spot TEXT NOT NULL DEFAULT '',
+    summary TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    hero_hint TEXT NOT NULL DEFAULT '',
+    photo TEXT NOT NULL DEFAULT '',
+    photo_alt TEXT NOT NULL DEFAULT '',
+    is_primary INTEGER NOT NULL DEFAULT 0,
+    published INTEGER NOT NULL DEFAULT 1,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS tickets (
     id TEXT PRIMARY KEY,
     track_token TEXT NOT NULL,
@@ -1055,6 +1146,7 @@ CREATE INDEX IF NOT EXISTS idx_ticket_history_ticket_id ON ticket_history(ticket
 CREATE INDEX IF NOT EXISTS idx_ticket_attachments_ticket_id ON ticket_attachments(ticket_id, id);
 CREATE INDEX IF NOT EXISTS idx_tickets_status ON tickets(status);
 CREATE INDEX IF NOT EXISTS idx_publications_order ON publications(published, sort_order, updated_at);
+CREATE INDEX IF NOT EXISTS idx_guides_locality ON guides(locality, published, is_primary DESC, sort_order, id);
 CREATE INDEX IF NOT EXISTS idx_audit_log_id ON audit_log(id DESC);
 """
 
@@ -1135,6 +1227,56 @@ class Database:
             if dept_count == 0:
                 self._seed_initial_data(conn)
             self._ensure_import_16_publications(conn)
+            self._ensure_seed_guides(conn)
+
+    def _ensure_seed_guides(self, conn: sqlite3.Connection) -> None:
+        """Однократно заполняет стартовые 6 карточек гида без перезаписи правок CMS."""
+        done = conn.execute(
+            """
+            SELECT 1 FROM audit_log
+            WHERE entity_type = 'migration' AND entity_id = ?
+            LIMIT 1
+            """,
+            (GUIDES_MIGRATION_ID,),
+        ).fetchone()
+        if done is not None:
+            return
+        existing = conn.execute("SELECT COUNT(*) FROM guides").fetchone()[0]
+        added = 0
+        if existing == 0:
+            for item in SEED_GUIDES:
+                conn.execute(
+                    """
+                    INSERT INTO guides (
+                        locality, title, spot, summary, note, hero_hint,
+                        photo, photo_alt, is_primary, published, sort_order, updated_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+                    """,
+                    (
+                        item["locality"],
+                        item["title"],
+                        item["spot"],
+                        item["summary"],
+                        item["note"],
+                        item["hero_hint"],
+                        item["photo"],
+                        item["photo_alt"],
+                        item["is_primary"],
+                        item["sort_order"],
+                        SEED_UPDATED_AT,
+                    ),
+                )
+                added += 1
+        self._write_audit(
+            conn,
+            actor="system",
+            entity_type="migration",
+            entity_id=GUIDES_MIGRATION_ID,
+            action="seed",
+            details=f"Инициализация карточек гида по округу (добавлено записей: {added}).",
+            created_at=IMPORT_16_UPDATED_AT,
+        )
 
     def _ensure_import_16_publications(self, conn: sqlite3.Connection) -> None:
         """Однократно добавляет 5 публикаций из docs/IMPORT-16.md без перезаписи правок CMS."""
@@ -1385,6 +1527,24 @@ class Database:
         }
 
     @staticmethod
+    def _serialize_guide(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "id": int(row["id"]),
+            "locality": row["locality"],
+            "title": row["title"],
+            "spot": row["spot"],
+            "summary": row["summary"],
+            "note": row["note"],
+            "heroHint": row["hero_hint"],
+            "photo": row["photo"],
+            "photoAlt": row["photo_alt"],
+            "isPrimary": bool(row["is_primary"]),
+            "published": bool(row["published"]),
+            "sortOrder": int(row["sort_order"]),
+            "updatedAt": row["updated_at"],
+        }
+
+    @staticmethod
     def _serialize_audit_entry(row: sqlite3.Row) -> dict[str, Any]:
         return {
             "id": int(row["id"]),
@@ -1432,6 +1592,13 @@ class Database:
                 ORDER BY sort_order ASC, updated_at DESC, CAST(id AS INTEGER) DESC, id DESC
                 """
             ).fetchall()
+            guide_rows = conn.execute(
+                """
+                SELECT * FROM guides
+                WHERE published = 1
+                ORDER BY is_primary DESC, sort_order ASC, id ASC
+                """
+            ).fetchall()
 
         pub_rows.sort(
             key=lambda r: (
@@ -1444,17 +1611,20 @@ class Database:
         departments = [self._serialize_department(r) for r in dept_rows]
         documents = [self._serialize_document(r) for r in doc_rows]
         publications = [self._serialize_publication(r, today) for r in pub_rows]
+        guides = [self._serialize_guide(r) for r in guide_rows]
 
         all_timestamps = (
             [d["updatedAt"] for d in departments]
             + [d["updatedAt"] for d in documents]
             + [p["updatedAt"] for p in publications]
+            + [g["updatedAt"] for g in guides]
         )
         updated_at = max(all_timestamps) if all_timestamps else SEED_UPDATED_AT
         return {
             "departments": departments,
             "documents": documents,
             "publications": publications,
+            "guides": guides,
             "updatedAt": updated_at,
         }
 
@@ -2716,6 +2886,17 @@ class Database:
                 "SELECT * FROM documents ORDER BY CAST(num AS INTEGER) DESC, num DESC"
             ).fetchall()
             dept_rows = conn.execute("SELECT * FROM departments ORDER BY id ASC").fetchall()
+            guide_rows = conn.execute(
+                """
+                SELECT * FROM guides
+                ORDER BY
+                    CASE WHEN locality = 'Весь округ' THEN 0 ELSE 1 END,
+                    locality COLLATE NOCASE ASC,
+                    is_primary DESC,
+                    sort_order ASC,
+                    id ASC
+                """
+            ).fetchall()
             audit_rows = conn.execute(
                 "SELECT * FROM audit_log ORDER BY id DESC LIMIT 50"
             ).fetchall()
@@ -2732,6 +2913,7 @@ class Database:
             "publications": [self._serialize_publication(r, today) for r in pub_rows],
             "documents": [self._serialize_document(r) for r in doc_rows],
             "departments": [self._serialize_department(r) for r in dept_rows],
+            "guides": [self._serialize_guide(r) for r in guide_rows],
             "auditLog": [self._serialize_audit_entry(r) for r in audit_rows],
         }
 
@@ -3224,3 +3406,278 @@ class Database:
             )
             row = conn.execute("SELECT * FROM departments WHERE id = ?", (dept_id,)).fetchone()
         return self._serialize_department(row)
+
+    @staticmethod
+    def _validate_guide_photo(val: Any) -> str:
+        if val is None or val == "":
+            return ""
+        if not isinstance(val, str):
+            raise ValidationError("Поле photo должно быть строкой вида assets/<файл>.")
+        clean = val.strip()
+        if not clean:
+            return ""
+        if ".." in clean or not re.fullmatch(r"assets/[A-Za-z0-9._-]+\.(?:jpg|jpeg|png|webp)", clean):
+            raise ValidationError("Разрешены только локальные изображения из папки assets/ (jpg, png, webp).")
+        return clean
+
+    def create_guide(self, data: dict[str, Any], actor: str = "staff") -> dict[str, Any]:
+        locality = data.get("locality")
+        if not isinstance(locality, str) or not locality.strip() or len(locality.strip()) > 120:
+            raise ValidationError("Укажите населённый пункт (1–120 символов).")
+        locality = locality.strip()
+
+        title = data.get("title")
+        if not isinstance(title, str) or len(title.strip()) < 2 or len(title.strip()) > 200:
+            raise ValidationError("Заголовок карточки гида обязателен (2–200 символов).")
+        title = title.strip()
+
+        summary = data.get("summary")
+        if not isinstance(summary, str) or len(summary.strip()) < 3 or len(summary.strip()) > 2000:
+            raise ValidationError("Описание карточки гида обязательно (3–2000 символов).")
+        summary = summary.strip()
+
+        spot = data.get("spot", "")
+        if spot is None:
+            spot = ""
+        if not isinstance(spot, str) or len(spot.strip()) > 160:
+            raise ValidationError("Подпись места должна быть строкой до 160 символов.")
+        spot = spot.strip() or (f"Гид по округу · {locality}" if locality != "Весь округ" else "Гид по округу")
+
+        note = data.get("note", "")
+        if note is None:
+            note = ""
+        if not isinstance(note, str) or len(note.strip()) > 600:
+            raise ValidationError("Памятка должна быть строкой до 600 символов.")
+        note = note.strip()
+
+        hero_hint = data.get("heroHint", data.get("hero_hint", ""))
+        if hero_hint is None:
+            hero_hint = ""
+        if not isinstance(hero_hint, str) or len(hero_hint.strip()) > 300:
+            raise ValidationError("Краткая подсказка на главной должна быть строкой до 300 символов.")
+        hero_hint = hero_hint.strip()
+
+        photo = self._validate_guide_photo(data.get("photo", ""))
+        photo_alt = data.get("photoAlt", data.get("photo_alt", ""))
+        if photo_alt is None:
+            photo_alt = ""
+        if not isinstance(photo_alt, str) or len(photo_alt.strip()) > 220:
+            raise ValidationError("Описание фото (alt) должно быть строкой до 220 символов.")
+        photo_alt = photo_alt.strip() if photo else ""
+        if photo and not photo_alt:
+            photo_alt = title
+
+        is_primary = self._validate_published(data.get("isPrimary", data.get("is_primary", 0)))
+        published = self._validate_published(data.get("published", 1))
+        sort_order = data.get("sortOrder", data.get("sort_order", 10))
+        if isinstance(sort_order, bool) or not isinstance(sort_order, int):
+            raise ValidationError("Поле sortOrder должно быть целым числом.")
+
+        now = now_utc_iso()
+        with self._lock, self.connect() as conn:
+            if is_primary:
+                conn.execute("UPDATE guides SET is_primary = 0 WHERE locality = ?", (locality,))
+            cur = conn.execute(
+                """
+                INSERT INTO guides (
+                    locality, title, spot, summary, note, hero_hint,
+                    photo, photo_alt, is_primary, published, sort_order, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    locality, title, spot, summary, note, hero_hint,
+                    photo, photo_alt, is_primary, published, sort_order, now,
+                ),
+            )
+            guide_id = int(cur.lastrowid)
+            self._write_audit(
+                conn,
+                actor=actor,
+                entity_type="guide",
+                entity_id=str(guide_id),
+                action="create",
+                details=f"Добавлена карточка гида «{title}» ({locality}, primary={is_primary}, published={published}).",
+                created_at=now,
+            )
+            row = conn.execute("SELECT * FROM guides WHERE id = ?", (guide_id,)).fetchone()
+        return self._serialize_guide(row)
+
+    def update_guide(self, guide_id: int, updates: dict[str, Any], actor: str = "staff") -> dict[str, Any]:
+        with self._lock, self.connect() as conn:
+            existing = conn.execute("SELECT * FROM guides WHERE id = ?", (guide_id,)).fetchone()
+            if existing is None:
+                raise NotFoundError(f"Карточка гида #{guide_id} не найдена.")
+
+            new_locality = existing["locality"]
+            new_title = existing["title"]
+            new_spot = existing["spot"]
+            new_summary = existing["summary"]
+            new_note = existing["note"]
+            new_hero_hint = existing["hero_hint"]
+            new_photo = existing["photo"]
+            new_photo_alt = existing["photo_alt"]
+            new_is_primary = int(existing["is_primary"])
+            new_published = int(existing["published"])
+            new_sort_order = int(existing["sort_order"])
+            touched = False
+            changes: list[str] = []
+
+            if "locality" in updates:
+                val = updates["locality"]
+                if not isinstance(val, str) or not val.strip() or len(val.strip()) > 120:
+                    raise ValidationError("Укажите населённый пункт (1–120 символов).")
+                touched = True
+                if val.strip() != new_locality:
+                    new_locality = val.strip()
+                    changes.append("населённый пункт")
+
+            if "title" in updates:
+                val = updates["title"]
+                if not isinstance(val, str) or len(val.strip()) < 2 or len(val.strip()) > 200:
+                    raise ValidationError("Заголовок карточки гида обязателен (2–200 символов).")
+                touched = True
+                if val.strip() != new_title:
+                    new_title = val.strip()
+                    changes.append("заголовок")
+
+            if "spot" in updates:
+                val = updates["spot"] or ""
+                if not isinstance(val, str) or len(val.strip()) > 160:
+                    raise ValidationError("Подпись места должна быть строкой до 160 символов.")
+                touched = True
+                clean = val.strip() or (f"Гид по округу · {new_locality}" if new_locality != "Весь округ" else "Гид по округу")
+                if clean != new_spot:
+                    new_spot = clean
+                    changes.append("подпись")
+
+            if "summary" in updates:
+                val = updates["summary"]
+                if not isinstance(val, str) or len(val.strip()) < 3 or len(val.strip()) > 2000:
+                    raise ValidationError("Описание карточки гида обязательно (3–2000 символов).")
+                touched = True
+                if val.strip() != new_summary:
+                    new_summary = val.strip()
+                    changes.append("описание")
+
+            if "note" in updates:
+                val = updates["note"] or ""
+                if not isinstance(val, str) or len(val.strip()) > 600:
+                    raise ValidationError("Памятка должна быть строкой до 600 символов.")
+                touched = True
+                if val.strip() != new_note:
+                    new_note = val.strip()
+                    changes.append("памятка")
+
+            hint_key = "heroHint" if "heroHint" in updates else ("hero_hint" if "hero_hint" in updates else None)
+            if hint_key is not None:
+                val = updates[hint_key] or ""
+                if not isinstance(val, str) or len(val.strip()) > 300:
+                    raise ValidationError("Краткая подсказка должна быть строкой до 300 символов.")
+                touched = True
+                if val.strip() != new_hero_hint:
+                    new_hero_hint = val.strip()
+                    changes.append("подсказка")
+
+            if "photo" in updates:
+                clean_photo = self._validate_guide_photo(updates["photo"])
+                touched = True
+                if clean_photo != new_photo:
+                    new_photo = clean_photo
+                    changes.append("фото")
+                if not new_photo:
+                    new_photo_alt = ""
+
+            alt_key = "photoAlt" if "photoAlt" in updates else ("photo_alt" if "photo_alt" in updates else None)
+            if alt_key is not None:
+                val = updates[alt_key] or ""
+                if not isinstance(val, str) or len(val.strip()) > 220:
+                    raise ValidationError("Описание фото (alt) должно быть строкой до 220 символов.")
+                touched = True
+                clean_alt = val.strip() if new_photo else ""
+                if clean_alt != new_photo_alt:
+                    new_photo_alt = clean_alt
+                    changes.append("подпись фото")
+
+            if new_photo and not new_photo_alt:
+                new_photo_alt = new_title
+
+            prim_key = "isPrimary" if "isPrimary" in updates else ("is_primary" if "is_primary" in updates else None)
+            if prim_key is not None:
+                clean_prim = self._validate_published(updates[prim_key])
+                touched = True
+                if clean_prim != new_is_primary:
+                    new_is_primary = clean_prim
+                    changes.append("основная" if clean_prim else "дополнительная")
+
+            if "published" in updates:
+                clean_pub = self._validate_published(updates["published"])
+                touched = True
+                if clean_pub != new_published:
+                    new_published = clean_pub
+                    changes.append("опубликована" if clean_pub else "скрыта")
+
+            sort_key = "sortOrder" if "sortOrder" in updates else ("sort_order" if "sort_order" in updates else None)
+            if sort_key is not None:
+                val = updates[sort_key]
+                if isinstance(val, bool) or not isinstance(val, int):
+                    raise ValidationError("Поле sortOrder должно быть целым числом.")
+                touched = True
+                if val != new_sort_order:
+                    new_sort_order = val
+                    changes.append("порядок")
+
+            if not touched:
+                raise ValidationError("Не переданы поля для обновления карточки гида.")
+
+            now = now_utc_iso()
+            if new_is_primary:
+                conn.execute(
+                    "UPDATE guides SET is_primary = 0 WHERE locality = ? AND id != ?",
+                    (new_locality, guide_id),
+                )
+            conn.execute(
+                """
+                UPDATE guides
+                SET locality = ?, title = ?, spot = ?, summary = ?, note = ?, hero_hint = ?,
+                    photo = ?, photo_alt = ?, is_primary = ?, published = ?, sort_order = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    new_locality, new_title, new_spot, new_summary, new_note, new_hero_hint,
+                    new_photo, new_photo_alt, new_is_primary, new_published, new_sort_order, now, guide_id,
+                ),
+            )
+            self._write_audit(
+                conn,
+                actor=actor,
+                entity_type="guide",
+                entity_id=str(guide_id),
+                action="update",
+                details=(
+                    f"Обновлена карточка гида «{new_title}» ({new_locality}: {', '.join(changes)})."
+                    if changes
+                    else f"Подтверждена карточка гида «{new_title}» ({new_locality})."
+                ),
+                created_at=now,
+            )
+            row = conn.execute("SELECT * FROM guides WHERE id = ?", (guide_id,)).fetchone()
+        return self._serialize_guide(row)
+
+    def delete_guide(self, guide_id: int, actor: str = "staff") -> int:
+        now = now_utc_iso()
+        with self._lock, self.connect() as conn:
+            existing = conn.execute("SELECT id, title, locality FROM guides WHERE id = ?", (guide_id,)).fetchone()
+            if existing is None:
+                raise NotFoundError(f"Карточка гида #{guide_id} не найдена.")
+            conn.execute("DELETE FROM guides WHERE id = ?", (guide_id,))
+            self._write_audit(
+                conn,
+                actor=actor,
+                entity_type="guide",
+                entity_id=str(guide_id),
+                action="delete",
+                details=f"Удалена карточка гида «{existing['title']}» ({existing['locality']}).",
+                created_at=now,
+            )
+        return guide_id

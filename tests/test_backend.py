@@ -1523,5 +1523,92 @@ class TestSttGuardsAndTranscript(BackendTestBase):
                 os.environ["NESTEROV_STT_DISABLED"] = old_dis
 
 
+class TestCmsGuides(BackendTestBase):
+    def test_cms_guides_crud_primary_and_photo_validation(self) -> None:
+        # Public catalog includes 6 starter guides
+        status, _, cat = self.request_json("GET", "/api/catalog")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(cat["guides"]), 6)
+
+        # Unauthenticated creation rejected
+        status, _, _ = self.request_json(
+            "POST", "/api/admin/guides", payload={"locality": "Илюшино", "title": "Тест", "summary": "Описание"}
+        )
+        self.assertEqual(status, 401)
+
+        _, _, login = self.request_json("POST", "/api/admin/login", payload={"password": self.admin_password})
+        auth = {"X-Admin-Token": login["token"]}
+
+        # Traversal / external photo rejected
+        for bad_photo in ("../secret.jpg", "https://evil.example/x.jpg", "assets/x.svg"):
+            status, _, _ = self.request_json(
+                "POST",
+                "/api/admin/guides",
+                payload={"locality": "Илюшино", "title": "Дом культуры", "summary": "Мероприятия", "photo": bad_photo},
+                headers=auth,
+            )
+            self.assertEqual(status, 400, bad_photo)
+
+        # Create primary guide for Илюшино
+        status, _, created1 = self.request_json(
+            "POST",
+            "/api/admin/guides",
+            payload={
+                "locality": "Илюшино",
+                "title": "Центр посёлка Илюшино",
+                "summary": "Парк и дом культуры в центре посёлка.",
+                "photo": "assets/photo-alley.jpg",
+                "isPrimary": True,
+                "published": True,
+            },
+            headers=auth,
+        )
+        self.assertEqual(status, 201)
+        g1 = created1["guide"]["id"]
+        self.assertTrue(created1["guide"]["isPrimary"])
+
+        # Create second primary guide for same locality -> first loses isPrimary
+        status, _, created2 = self.request_json(
+            "POST",
+            "/api/admin/guides",
+            payload={
+                "locality": "Илюшино",
+                "title": "Аллея в Илюшине",
+                "summary": "Тихая прогулочная аллея для жителей.",
+                "isPrimary": True,
+                "published": True,
+            },
+            headers=auth,
+        )
+        self.assertEqual(status, 201)
+        g2 = created2["guide"]["id"]
+
+        _, _, content = self.request_json("GET", "/api/admin/content", headers=auth)
+        by_id = {g["id"]: g for g in content["guides"]}
+        self.assertFalse(by_id[g1]["isPrimary"])
+        self.assertTrue(by_id[g2]["isPrimary"])
+
+        # Hide g2 -> disappears from public catalog, stays in admin content
+        status, _, _ = self.request_json(
+            "PATCH", f"/api/admin/guides/{g2}", payload={"published": False}, headers=auth
+        )
+        self.assertEqual(status, 200)
+        _, _, cat2 = self.request_json("GET", "/api/catalog")
+        pub_ids = {g["id"] for g in cat2["guides"]}
+        self.assertIn(g1, pub_ids)
+        self.assertNotIn(g2, pub_ids)
+
+        # Delete g1 & g2; restart DB must not re-seed if user removed a starter guide
+        for gid in (g1, g2):
+            status, _, _ = self.request_json("DELETE", f"/api/admin/guides/{gid}", headers=auth)
+            self.assertEqual(status, 200)
+        starter_id = content["guides"][0]["id"]
+        status, _, _ = self.request_json("DELETE", f"/api/admin/guides/{starter_id}", headers=auth)
+        self.assertEqual(status, 200)
+        self.server.db.init_db()
+        _, _, content_after = self.request_json("GET", "/api/admin/content", headers=auth)
+        self.assertEqual(len(content_after["guides"]), 5)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -4,6 +4,10 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Нестеровский муниципальный округ · Кабинет сотрудника</title>
+    <link rel="icon" href="favicon.ico" sizes="any" />
+    <link rel="icon" type="image/png" href="assets/favicon-32.png" sizes="32x32" />
+    <link rel="icon" type="image/png" href="assets/favicon-192.png" sizes="192x192" />
+    <link rel="apple-touch-icon" href="assets/apple-touch-icon.png" />
     <link rel="stylesheet" href="shared.css" />
     <link rel="stylesheet" href="admin.css" />
   </head>
@@ -206,6 +210,19 @@
               >
                 <span>Новости и извещения</span>
                 <span class="adm-tab-badge" id="tabPubsCount">0</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="tab-guides"
+                class="adm-tab"
+                aria-selected="false"
+                aria-controls="panel-guides"
+                data-tab="guides"
+                tabindex="-1"
+              >
+                <span>Гид по округу</span>
+                <span class="adm-tab-badge" id="tabGuidesCount">0</span>
               </button>
               <button
                 type="button"
@@ -735,6 +752,193 @@
 
                   <p
                     id="pubFormStatus"
+                    class="adm-status"
+                    role="status"
+                    aria-live="polite"
+                  ></p>
+                </form>
+              </section>
+            </div>
+          </section>
+
+          <!-- Вкладка 3: CMS Гид по округу -->
+          <section
+            id="panel-guides"
+            class="adm-panel"
+            role="tabpanel"
+            aria-labelledby="tab-guides"
+            hidden
+          >
+            <div class="adm-sec-head">
+              <div>
+                <h2>Гид по округу</h2>
+                <p class="adm-sec-sub">
+                  Карточки мест и достопримечательностей с привязкой к
+                  населённому пункту. Основная карточка отображается на главной
+                  при выборе посёлка.
+                </p>
+              </div>
+              <div class="adm-btn-row">
+                <button
+                  type="button"
+                  class="adm-btn-primary"
+                  id="newGuideBtn"
+                >
+                  + Новая карточка гида
+                </button>
+                <button
+                  type="button"
+                  class="adm-btn-secondary"
+                  id="refreshGuidesBtn"
+                >
+                  Обновить
+                </button>
+              </div>
+            </div>
+
+            <div class="adm-cms-grid">
+              <div class="adm-cms-list-col">
+                <div class="adm-guide-filter-row">
+                  <div class="adm-field">
+                    <label for="guideFilterLocality">Населённый пункт</label>
+                    <select id="guideFilterLocality">
+                      <option value="">Все населённые пункты</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="adm-list-meta" id="guideListMeta" role="status">
+                  Загрузка карточек гида…
+                </div>
+                <p
+                  id="guideActionStatus"
+                  class="adm-status"
+                  role="status"
+                  aria-live="polite"
+                ></p>
+                <div class="adm-pub-list" id="guideList"></div>
+              </div>
+
+              <section
+                class="adm-card adm-editor-card"
+                id="guideEditorCard"
+                aria-labelledby="guideFormTitle"
+              >
+                <h3 id="guideFormTitle">Новая карточка гида</h3>
+                <form id="guideForm" class="adm-form" novalidate>
+                  <input type="hidden" id="guideEditId" value="" />
+
+                  <div class="adm-field">
+                    <label for="guideLocality">Населённый пункт</label>
+                    <select id="guideLocality" name="locality" required></select>
+                  </div>
+
+                  <div class="adm-field">
+                    <label for="guideTitle">Название места или маршрута</label>
+                    <input
+                      id="guideTitle"
+                      name="title"
+                      type="text"
+                      required
+                      maxlength="200"
+                      placeholder="Например, Исторический центр Нестерова"
+                    />
+                  </div>
+
+                  <div class="adm-field">
+                    <label for="guideSpot">Короткая подпись (необязательно)</label>
+                    <input
+                      id="guideSpot"
+                      name="spot"
+                      type="text"
+                      maxlength="160"
+                      placeholder="Например, п. Илюшино · центр посёлка"
+                    />
+                  </div>
+
+                  <div class="adm-field">
+                    <label for="guideSummary">Описание</label>
+                    <textarea
+                      id="guideSummary"
+                      name="summary"
+                      rows="4"
+                      required
+                      maxlength="2000"
+                      placeholder="Что посмотреть и как добраться"
+                    ></textarea>
+                  </div>
+
+                  <div class="adm-field">
+                    <label for="guideNote">Памятка для посетителей (необязательно)</label>
+                    <textarea
+                      id="guideNote"
+                      name="note"
+                      rows="2"
+                      maxlength="600"
+                      placeholder="Режим работы, доступность, правила посещения"
+                    ></textarea>
+                  </div>
+
+                  <div class="adm-form-grid-2">
+                    <div class="adm-field">
+                      <label for="guidePhoto">Фотография из галереи</label>
+                      <select id="guidePhoto" name="photo"></select>
+                    </div>
+                    <div class="adm-field">
+                      <label for="guidePhotoAlt">Подпись к фото (alt)</label>
+                      <input
+                        id="guidePhotoAlt"
+                        name="photoAlt"
+                        type="text"
+                        maxlength="220"
+                        placeholder="Кратко: что изображено"
+                      />
+                    </div>
+                  </div>
+
+                  <div class="adm-form-grid-2">
+                    <div class="adm-field adm-field-check-wrap">
+                      <label class="adm-check" for="guideIsPrimary">
+                        <input
+                          id="guideIsPrimary"
+                          name="isPrimary"
+                          type="checkbox"
+                        />
+                        <span>Основная карточка посёлка</span>
+                      </label>
+                    </div>
+                    <div class="adm-field adm-field-check-wrap">
+                      <label class="adm-check" for="guidePublished">
+                        <input
+                          id="guidePublished"
+                          name="published"
+                          type="checkbox"
+                          checked
+                        />
+                        <span>Опубликовано</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div class="adm-btn-row">
+                    <button
+                      type="submit"
+                      class="adm-btn-primary"
+                      id="guideSubmitBtn"
+                    >
+                      Добавить карточку
+                    </button>
+                    <button
+                      type="button"
+                      class="adm-btn-secondary"
+                      id="guideCancelBtn"
+                      hidden
+                    >
+                      Отменить редактирование
+                    </button>
+                  </div>
+
+                  <p
+                    id="guideFormStatus"
                     class="adm-status"
                     role="status"
                     aria-live="polite"

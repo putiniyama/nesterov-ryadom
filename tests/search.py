@@ -52,8 +52,9 @@ def check_engine(page, engine):
         assert page.locator('dialog [data-go^="story"]').count() == 0, (engine, width, "false story")
         assert page.locator('dialog [data-go="visit"]').count() == 0, (engine, width, "false visit")
         assert (
-            page.locator('dialog a[href="https://admnesterov.ru/?p=55975"]').count() == 1
-        ), (engine, width, "missing 1526 source link")
+            page.locator('dialog a[href*="admnesterov.ru"]').count() == 0
+        ), (engine, width, "unexpected external admnesterov link")
+        assert "PDF" in page.inner_text("dialog .search-doc"), (engine, width, "missing PDF meta")
         assert (
             page.locator('dialog a[href="tel:+74014421122"]').count() == 1
         ), (engine, width, "missing gkh phone")
@@ -172,7 +173,7 @@ def check_engine(page, engine):
         ):
             submit_query(page, uk_pos_q)
             assert page.locator('dialog [data-go="doc0"]').count() == 1, (engine, width, uk_pos_q)
-            assert page.locator('dialog a[href="https://admnesterov.ru/?p=55975"]').count() == 1, (engine, width, uk_pos_q)
+            assert page.locator('dialog a[href*="admnesterov.ru"]').count() == 0, (engine, width, uk_pos_q)
             assert page.locator('dialog a[href="tel:+74014421122"]').count() == 1, (engine, width, uk_pos_q)
             page.keyboard.press("Escape")
 
@@ -191,8 +192,8 @@ def check_engine(page, engine):
             assert page.locator('dialog [data-go="doc1"]').count() == 0, (engine, num_q)
             assert page.locator('dialog [data-go="doc2"]').count() == 0, (engine, num_q)
             assert (
-                page.locator('dialog a[href="https://admnesterov.ru/?p=55975"]').count() == 1
-            ), (engine, num_q, "source link missing")
+                page.locator('dialog a[href*="admnesterov.ru"]').count() == 0
+            ), (engine, num_q, "unexpected external admnesterov link")
             assert (
                 page.locator('dialog a[href="tel:+74014421122"]').count() == 1
             ), (engine, num_q, "linked gkh dept missing")
@@ -215,16 +216,16 @@ def check_engine(page, engine):
         assert page.locator("dialog .search-doc").count() == 0
         page.keyboard.press("Escape")
 
-        # Exact 1495 / 1441 must show verified source and NOT invent a department phone
-        for doc_num, doc_go, post_id in (
-            ("1495", "doc1", "55947"),
-            ("1441", "doc2", "55961"),
+        # Exact 1495 / 1441 must show document metadata and NOT invent a department phone
+        for doc_num, doc_go in (
+            ("1495", "doc1"),
+            ("1441", "doc2"),
         ):
             submit_query(page, doc_num)
             assert page.locator(f'dialog [data-go="{doc_go}"]').count() == 1, (engine, doc_num)
             assert (
-                page.locator(f'dialog a[href="https://admnesterov.ru/?p={post_id}"]').count() == 1
-            ), (engine, doc_num, "source missing")
+                page.locator('dialog a[href*="admnesterov.ru"]').count() == 0
+            ), (engine, doc_num, "unexpected external admnesterov link")
             assert page.locator('dialog a[href^="tel:"]').count() == 0, (engine, doc_num, "invented dept")
             page.keyboard.press("Escape")
 
@@ -277,7 +278,8 @@ def check_engine(page, engine):
 
     # About / verification dialog in footer with 4 demo queries
     page.click('footer [data-go="about"]')
-    assert "admnesterov.ru" in page.inner_text("dialog")
+    assert "Прототип" in page.inner_text("dialog")
+    assert page.locator('dialog a[href*="admnesterov.ru"]').count() == 0
     assert "SQLite" not in page.inner_text("dialog")
     assert page.locator("dialog [data-qfill]").count() == 4
     page.locator("dialog [data-qfill]").nth(1).click()

@@ -10,7 +10,7 @@ files = [
     'backend/__init__.py', 'backend/db.py', 'backend/server.py', 'backend/routing.py',
     'backend/stt.py', 'data/routing.json', 'public/admin.html', 'public/admin.css',
     'public/admin.js', 'public/index.html', 'public/app.js', 'public/router.js',
-    'public/portal.css', 'public/shared.css', 'deploy/adminnesterov.service',
+    'public/portal.css', 'public/shared.css', 'public/favicon.ico', 'deploy/adminnesterov.service',
     'deploy/nginx.conf.in'
 ]
 for folder, types in [('assets', {'.png','.jpg','.svg','.webp'}), ('fonts', {'.txt','.woff2'}),
