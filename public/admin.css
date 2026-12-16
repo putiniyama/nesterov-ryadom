@@ -1741,3 +1741,45 @@ html.dark .adm-live-btn[aria-pressed="true"] {
   color: #000000 !important;
   border: 2px solid #ffe066 !important;
 }
+
+/* ---------- Расшифровка аудиовложений (Whisper) ---------- */
+.adm-att-transcript {
+  padding: 10px 12px;
+  border-radius: 6px;
+  border-left: 3px solid var(--accent);
+  background: var(--soft);
+  font-size: 0.9rem;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.adm-att-transcript strong {
+  display: block;
+  font-size: 0.8rem;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.adm-att-transcript p {
+  margin: 0;
+  color: var(--ink);
+}
+
+.adm-att-stt-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+html.contrast .adm-att-transcript {
+  background: #ffffff !important;
+  color: #000000 !important;
+  border: 2px solid #000000 !important;
+}
+
+html.dark .adm-att-transcript {
+  background: #000000 !important;
+  color: #ffffff !important;
+  border: 2px solid #ffe066 !important;
+}

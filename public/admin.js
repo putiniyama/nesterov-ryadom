@@ -68,6 +68,8 @@
     token: "",
     authenticated: false,
     defaultAdminPass: true,
+    sttAvailable: false,
+    sttEngine: "",
     activeTab: "tickets",
     tickets: [],
     allTickets: [],
@@ -664,6 +666,9 @@
       ok: true,
       data,
       defaultAdminPass: data.defaultAdminPass !== false,
+      sttAvailable: Boolean(data.stt && data.stt.available),
+      sttEngine:
+        data.stt && typeof data.stt.engine === "string" ? data.stt.engine : "",
     };
   }
 
@@ -736,7 +741,14 @@
     return (
       ticket.idStr +
       ":" +
-      atts.map((a) => String(a && a.id !== undefined ? a.id : "")).join(",")
+      atts
+        .map(
+          (a) =>
+            String(a && a.id !== undefined ? a.id : "") +
+            ":" +
+            String(a && a.transcript ? a.transcript.length : 0),
+        )
+        .join(",")
     );
   }
 
@@ -1197,11 +1209,22 @@
               }
               const cardClass =
                 a.kind === "audio" ? "adm-att-card is-audio" : "adm-att-card";
+              const transcript = String(a.transcript || "").trim();
+              const audioExtraHtml = transcript
+                ? '<div class="adm-att-transcript"><strong>Расшифровка (проверьте по аудио):</strong><p>' +
+                  escapeHtml(transcript) +
+                  "</p></div>"
+                : state.sttAvailable
+                  ? '<div class="adm-att-stt-row"><button type="button" class="adm-btn-secondary adm-att-stt-btn" data-transcribe-att="' +
+                    escapeHtml(String(a.id)) +
+                    '">Расшифровать (локально)</button><small class="adm-field-hint">Локальный Whisper, без облака.</small></div>'
+                  : '<small class="adm-field-hint">Без расшифровки речи.</small>';
               const mediaHtml =
                 a.kind === "audio"
                   ? '<audio controls preload="metadata" src="' +
                     escapeHtml(url) +
-                    '"></audio><small class="adm-field-hint">Без авторасшифровки речи.</small>'
+                    '"></audio>' +
+                    audioExtraHtml
                   : '<img src="' +
                     escapeHtml(url) +
                     '" alt="' +
@@ -2496,6 +2519,52 @@
     });
 
     $("linkDupQuickBtn").addEventListener("click", handleLinkDuplicateQuick);
+    $("detailAttachments").addEventListener("click", async (e) => {
+      const btn = e.target.closest("[data-transcribe-att]");
+      if (!btn || btn.disabled) return;
+      const attId = btn.dataset.transcribeAtt;
+      if (!attId) return;
+      const prevLabel = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "Расшифровываем…";
+      setStatusMessage(
+        $("ticketSaveStatus"),
+        "Запущена локальная расшифровка аудио (без облака)…",
+      );
+      try {
+        const resp = await apiRequest(
+          "/api/admin/attachments/" + encodeURIComponent(attId) + "/transcribe",
+          { method: "POST", body: {} },
+        );
+        const text = String((resp && resp.text) || "").trim();
+        const sec = resp && resp.elapsedMs ? (Number(resp.elapsedMs) / 1000).toFixed(1) + " с" : "";
+        if (!text) {
+          setStatusMessage(
+            $("ticketSaveStatus"),
+            "Речь в аудиозаписи не распознана" + (sec ? " (" + sec + ")" : "") + ".",
+          );
+          btn.disabled = false;
+          btn.textContent = prevLabel;
+          return;
+        }
+        state.lastRenderedAttSig = "";
+        state.lastRenderedTicketSig = "";
+        await loadTickets({ silent: true });
+        setStatusMessage(
+          $("ticketSaveStatus"),
+          "Аудио расшифровано локально" + (sec ? " за " + sec : "") + " и сохранено в БД.",
+        );
+      } catch (err) {
+        if (err instanceof AuthError) return;
+        setStatusMessage(
+          $("ticketSaveStatus"),
+          err.message || "Не удалось расшифровать аудиозапись.",
+          true,
+        );
+        btn.disabled = false;
+        btn.textContent = prevLabel;
+      }
+    });
 
     $("editTicketDept").addEventListener("change", updateDeptHint);
     $("ticketEditForm").addEventListener("input", () => {
@@ -2625,6 +2694,8 @@
       return;
     }
     state.defaultAdminPass = health.defaultAdminPass !== false;
+    state.sttAvailable = Boolean(health.sttAvailable);
+    state.sttEngine = health.sttEngine || "";
 
     try {
       const session = await apiRequest("/api/admin/session", {

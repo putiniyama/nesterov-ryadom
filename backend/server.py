@@ -36,6 +36,11 @@ if __package__ in (None, ""):
         ValidationError,
         default_db_path,
     )
+    from backend.stt import (  # type: ignore[import-not-found]
+        SttUnavailableError,
+        stt_status,
+        transcribe_audio_bytes,
+    )
 else:
     from .db import (
         ConflictError,
@@ -44,6 +49,11 @@ else:
         PROJECT_ROOT,
         ValidationError,
         default_db_path,
+    )
+    from .stt import (
+        SttUnavailableError,
+        stt_status,
+        transcribe_audio_bytes,
     )
 
 
@@ -137,6 +147,7 @@ class NesterovHTTPServer(ThreadingHTTPServer):
         rate_limiter: SlidingWindowRateLimiter,
         attachment_rate_limiter: SlidingWindowRateLimiter | None = None,
         login_rate_limiter: SlidingWindowRateLimiter | None = None,
+        stt_rate_limiter: SlidingWindowRateLimiter | None = None,
         quiet: bool = False,
     ) -> None:
         self.db = db
@@ -151,6 +162,11 @@ class NesterovHTTPServer(ThreadingHTTPServer):
         self.login_rate_limiter = (
             login_rate_limiter
             if login_rate_limiter is not None
+            else SlidingWindowRateLimiter(max_requests=15, window_seconds=60.0)
+        )
+        self.stt_rate_limiter = (
+            stt_rate_limiter
+            if stt_rate_limiter is not None
             else SlidingWindowRateLimiter(max_requests=15, window_seconds=60.0)
         )
         self.quiet = quiet
@@ -558,6 +574,7 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
                     DEFAULT_ADMIN_PASS.encode("utf-8"),
                 )
             )
+            stt_info = stt_status()
             if self.server.db.health_check():
                 self._send_json(
                     HTTPStatus.OK,
@@ -567,6 +584,7 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
                         "db": "ready",
                         "version": API_VERSION,
                         "defaultAdminPass": default_admin_pass,
+                        "stt": stt_info,
                     },
                 )
             else:
@@ -578,8 +596,44 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
                         "db": "error",
                         "version": API_VERSION,
                         "defaultAdminPass": default_admin_pass,
+                        "stt": stt_info,
                     },
                 )
+            return
+
+        # 2b. POST /api/stt (локальная офлайн-расшифровка аудио без облака)
+        if raw_path in ("/api/stt", "/api/stt/"):
+            if method != "POST":
+                self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только POST.", [("Allow", "POST")])
+                return
+            client_ip = self.client_address[0] if self.client_address else "unknown"
+            allowed, retry_after = self.server.stt_rate_limiter.allow(client_ip)
+            if not allowed:
+                self._send_error_json(
+                    HTTPStatus.TOO_MANY_REQUESTS,
+                    "Превышен лимит запросов на расшифровку (15 в минуту). Повторите попытку позже.",
+                    [("Retry-After", str(retry_after))],
+                )
+                return
+            if not stt_status()["available"]:
+                self._send_error_json(
+                    HTTPStatus.SERVICE_UNAVAILABLE,
+                    "Локальная модель расшифровки речи не подключена на сервере.",
+                )
+                return
+            body = self._read_json_body(max_bytes=MAX_MEDIA_BODY_BYTES)
+            raw_audio, clean_mime = self.server.db.decode_and_validate_audio_b64(
+                body.get("mimeType"),
+                body.get("dataBase64"),
+            )
+            try:
+                result = transcribe_audio_bytes(raw_audio, clean_mime)
+            except SttUnavailableError as exc:
+                self._send_error_json(HTTPStatus.SERVICE_UNAVAILABLE, str(exc))
+                return
+            except ValueError as exc:
+                raise ValidationError(str(exc)) from exc
+            self._send_json(HTTPStatus.OK, {"ok": True, **result})
             return
 
         # 2. GET /api/catalog
@@ -657,6 +711,7 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
                     original_size_bytes=body.get("originalSizeBytes"),
                     exif_stripped=bool(body.get("exifStripped", False)),
                     duration_sec=body.get("durationSec"),
+                    transcript=body.get("transcript"),
                     idempotency_key=idem_key,
                 )
                 self._send_json(
@@ -792,6 +847,40 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
                 )
                 self._send_json(HTTPStatus.OK, data)
                 return
+
+            # 6c. CRM: POST /api/admin/attachments/<att_id>/transcribe
+            if raw_path.startswith("/api/admin/attachments/") and raw_path.endswith("/transcribe"):
+                inner = raw_path[len("/api/admin/attachments/") : -len("/transcribe")].strip("/")
+                if inner and "/" not in inner:
+                    if method != "POST":
+                        self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только POST.", [("Allow", "POST")])
+                        return
+                    self._read_json_body(allow_empty=True)
+                    if not stt_status()["available"]:
+                        self._send_error_json(
+                            HTTPStatus.SERVICE_UNAVAILABLE,
+                            "Локальная модель расшифровки речи не подключена на сервере.",
+                        )
+                        return
+                    try:
+                        att_id = int(inner)
+                    except ValueError as exc:
+                        raise ValidationError("Некорректный идентификатор вложения.") from exc
+                    blob, mime_type, _ = self.server.db.get_attachment_blob(att_id, is_admin=True)
+                    if not mime_type.startswith("audio/"):
+                        raise ValidationError("Расшифровка доступна только для аудиовложений.")
+                    try:
+                        result = transcribe_audio_bytes(blob, mime_type)
+                    except SttUnavailableError as exc:
+                        self._send_error_json(HTTPStatus.SERVICE_UNAVAILABLE, str(exc))
+                        return
+                    except ValueError as exc:
+                        raise ValidationError(str(exc)) from exc
+                    meta = None
+                    if result["text"]:
+                        meta = self.server.db.set_attachment_transcript(att_id, result["text"], actor=actor)
+                    self._send_json(HTTPStatus.OK, {"ok": True, "attachment": meta, **result})
+                    return
 
             # 6b. CRM: GET /api/admin/attachments/<att_id>
             raw_att_id = self._extract_single_segment(raw_path, "/api/admin/attachments/")

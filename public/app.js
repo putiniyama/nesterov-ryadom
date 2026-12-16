@@ -22,6 +22,12 @@ const paths = {
   mic: "M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3ZM19 10v2a7 7 0 0 1-14 0v-2M12 19v3M8 22h8",
   camera:
     "M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2ZM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8",
+  video:
+    "M23 7l-7 5 7 5V7ZM14 5H3a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2Z",
+  upload:
+    "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12",
+  text:
+    "M4 6h16M4 12h16M4 18h10",
 };
 
 function svg(k) {
@@ -175,6 +181,10 @@ let loc = 0,
   url = "",
   lastSearchQuery = "",
   apiReady = false,
+  sttReady = false,
+  sttEngine = "",
+  isTranscribing = false,
+  voiceAutoStt = true,
   lastTicket = null,
   lastSubmitSig = "",
   lastSubmitKey = "",
@@ -700,6 +710,8 @@ async function toggleVoiceRecording() {
           originalSizeBytes: blob.size,
           exifStripped: false,
           durationSec: dur,
+          transcript: "",
+          transcriptMeta: "",
         };
         if ($("voiceStatus")) {
           $("voiceStatus").textContent =
@@ -710,6 +722,9 @@ async function toggleVoiceRecording() {
             ").";
         }
         renderMediaQueue();
+        if (sttReady && voiceAutoStt) {
+          transcribePendingAudio();
+        }
       } catch {
         if ($("voiceStatus")) {
           $("voiceStatus").textContent =
@@ -743,8 +758,150 @@ async function toggleVoiceRecording() {
   }
 }
 
+function setFileDropState(dropId, labelId, ctaId, fileName, defaultLabel) {
+  const drop = $(dropId);
+  const lbl = $(labelId);
+  const cta = $(ctaId);
+  const has = Boolean(fileName);
+  if (drop) drop.classList.toggle("has-file", has);
+  if (lbl) lbl.textContent = has ? fileName : defaultLabel;
+  if (cta) cta.textContent = has ? "Заменить" : "Обзор";
+}
+
+function syncAllFileDrops() {
+  setFileDropState(
+    "photoDrop",
+    "photoFileLabel",
+    "photoFileCta",
+    pendingMedia.photo ? pendingMedia.photo.filename : "",
+    "Выбрать фото или перетащить сюда",
+  );
+  setFileDropState(
+    "audioDrop",
+    "audioFileLabel",
+    "audioFileCta",
+    pendingMedia.audio ? pendingMedia.audio.filename : "",
+    "Выбрать аудиофайл с устройства",
+  );
+  const vInput = $("file");
+  const vName =
+    vInput && vInput.files && vInput.files[0] ? vInput.files[0].name : "";
+  setFileDropState(
+    "videoDrop",
+    "videoFileLabel",
+    "videoFileCta",
+    vName,
+    "Выбрать видео или перетащить сюда",
+  );
+}
+
+function bindFileDropZone(dropId, onFile) {
+  const drop = $(dropId);
+  if (!drop) return;
+  let depth = 0;
+  drop.addEventListener("dragenter", (e) => {
+    e.preventDefault();
+    depth += 1;
+    drop.classList.add("is-dragover");
+  });
+  drop.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+    drop.classList.add("is-dragover");
+  });
+  drop.addEventListener("dragleave", (e) => {
+    e.preventDefault();
+    depth = Math.max(0, depth - 1);
+    if (depth === 0) drop.classList.remove("is-dragover");
+  });
+  drop.addEventListener("drop", (e) => {
+    e.preventDefault();
+    depth = 0;
+    drop.classList.remove("is-dragover");
+    const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (file) onFile(file);
+  });
+}
+
+async function transcribePendingAudio() {
+  const audio = pendingMedia.audio;
+  const st = $("voiceStatus");
+  if (!audio) return;
+  if (!sttReady) {
+    if (st) st.textContent = "Локальная модель расшифровки речи не подключена.";
+    return;
+  }
+  if (isTranscribing) return;
+  isTranscribing = true;
+  renderMediaQueue();
+  if (st) {
+    st.textContent =
+      "Расшифровываем речь локально (" +
+      (sttEngine || "faster-whisper") +
+      ", без отправки в облако)…";
+  }
+  try {
+    const res = await fetch("/api/stt", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        mimeType: audio.mimeType,
+        dataBase64: audio.dataUrl,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      if (st) st.textContent = data.error || "Не удалось расшифровать аудиозапись.";
+      return;
+    }
+    const recognized = String(data.text || "").trim();
+    const secLabel = data.elapsedMs
+      ? (Number(data.elapsedMs) / 1000).toFixed(1) + " с"
+      : "";
+    const meta = [data.model || sttEngine, secLabel, "0 ₽"]
+      .filter(Boolean)
+      .join(" · ");
+    if (!recognized) {
+      if (pendingMedia.audio === audio) {
+        audio.transcript = "";
+        audio.transcriptMeta = meta;
+      }
+      if (st) {
+        st.textContent =
+          "Речь не распознана (" +
+          meta +
+          ") — запишите чуть громче или введите текст вручную.";
+      }
+      return;
+    }
+    if (pendingMedia.audio === audio) {
+      audio.transcript = recognized;
+      audio.transcriptMeta = meta;
+    }
+    if (!draft.trim()) {
+      draft = recognized;
+    } else if (!normalizeText(draft).includes(normalizeText(recognized))) {
+      draft = draft.replace(/\s+$/, "") + "\n\n" + recognized;
+    }
+    if ($("draft")) $("draft").value = draft;
+    updateDraftRouteHint();
+    if (st) {
+      st.textContent =
+        "Расшифровано (" +
+        meta +
+        ") — проверьте и при необходимости отредактируйте текст обращения выше.";
+    }
+  } catch {
+    if (st) st.textContent = "Нет связи с локальным сервером расшифровки.";
+  } finally {
+    isTranscribing = false;
+    renderMediaQueue();
+  }
+}
+
 function renderMediaQueue() {
   const wrap = $("mediaQueue");
+  syncAllFileDrops();
   if (!wrap) return;
   const slots = [
     ["photo", "Фото", "rmMediaPhoto", "dlMediaPhoto"],
@@ -782,6 +939,30 @@ function renderMediaQueue() {
               '" alt="' +
               escapeHtml(label) +
               '">';
+        const transcriptHtml =
+          k === "audio" && m.transcript
+            ? '<div class="media-transcript"><strong>Расшифровка (проверьте текст):</strong><p>' +
+              escapeHtml(m.transcript) +
+              "</p>" +
+              (m.transcriptMeta
+                ? "<small>" + escapeHtml(m.transcriptMeta) + "</small>"
+                : "") +
+              "</div>"
+            : "";
+        const sttBtnHtml =
+          k === "audio" && sttReady
+            ? '<button type="button" class="media-stt-btn" data-go="transcribeAudio"' +
+              (isTranscribing ? " disabled" : "") +
+              ">" +
+              svg("text") +
+              "<span>" +
+              (isTranscribing
+                ? "Расшифровываем…"
+                : m.transcript
+                  ? "Расшифровать снова"
+                  : "Расшифровать в текст") +
+              "</span></button>"
+            : "";
         return (
           '<div class="media-item">' +
           preview +
@@ -789,7 +970,10 @@ function renderMediaQueue() {
           escapeHtml(m.filename) +
           "</strong><small>" +
           escapeHtml(parts.join(" · ")) +
-          '</small></div><div class="media-actions">' +
+          "</small></div>" +
+          transcriptHtml +
+          '<div class="media-actions">' +
+          sttBtnHtml +
           '<button type="button" data-go="' +
           dlGo +
           '">Скачать</button>' +
@@ -2075,24 +2259,60 @@ function reportForm(prefillQuery = "") {
       '<div class="media-section">' +
       "<h4>Фотография (сжатие в JPEG и очистка EXIF)</h4>" +
       '<p class="note" id="photohint">Снимок перекодируется прямо в браузере в сжатый JPEG (до 1280 px), а метаданные EXIF и геометки удаляются. Без чужих лиц и номеров авто.</p>' +
-      '<label for="photoFile">Выбрать фото на устройстве</label><input id="photoFile" type="file" accept="image/*" aria-describedby="photohint"><div id="photoStatus" role="status" class="sub"></div>' +
+      '<div class="file-picker">' +
+      '<input id="photoFile" class="file-input-native" type="file" accept="image/*" aria-describedby="photohint">' +
+      '<label for="photoFile" id="photoDrop" class="file-drop">' +
+      '<span class="file-drop-ic" aria-hidden="true">' +
+      svg("camera") +
+      "</span>" +
+      '<span class="file-drop-copy"><strong id="photoFileLabel">Выбрать фото или перетащить сюда</strong><small>JPEG, PNG, WebP · до 20 МБ → сжатие в JPEG</small></span>' +
+      '<span class="file-drop-cta" id="photoFileCta" aria-hidden="true">Обзор</span>' +
+      "</label></div>" +
+      '<div id="photoStatus" role="status" class="sub"></div>' +
       "</div>" +
       '<div class="media-section">' +
       "<h4>Голосовое сообщение (необязательно, до 60 сек)</h4>" +
       '<p class="note" id="voicehint">' +
-      (apiReady
-        ? "Автоматической расшифровки речи нет — сотрудник прослушает запись в кабинете CRM. Если микрофона нет, прикрепите готовый аудиофайл до 750 КБ."
-        : "Автоматической расшифровки речи нет — в статическом режиме запись можно только скачать на устройство.") +
+      (sttReady
+        ? "Работает локальная офлайн-расшифровка речи (" +
+          escapeHtml(sttEngine || "faster-whisper") +
+          ") — голос не уходит в облако, текст можно отредактировать перед отправкой."
+        : apiReady
+          ? "Локальная модель расшифровки сейчас не подключена — сотрудник прослушает запись в кабинете CRM. Если микрофона нет, прикрепите готовый аудиофайл до 750 КБ."
+          : "В статическом режиме расшифровка речи не подключена — запись можно скачать на устройство.") +
       "</p>" +
       '<div class="voice-row"><button type="button" class="secondary" id="voiceBtn" data-go="toggleVoice">' +
       svg("mic") +
-      '<span>Записать голосовое</span></button><span id="voiceTimer" class="sub"></span></div>' +
-      '<label for="audioFile">Или выбрать аудиофайл</label><input id="audioFile" type="file" accept="audio/webm,audio/ogg,audio/mp4,audio/mpeg,audio/wav,.webm,.ogg,.m4a,.mp3,.wav" aria-describedby="voicehint"><div id="voiceStatus" role="status" class="sub"></div>' +
+      '<span>Записать голосовое</span></button><span id="voiceTimer" class="sub voice-timer"></span></div>' +
+      (sttReady
+        ? '<label class="voice-auto-chk"><input type="checkbox" id="voiceAutoStt"' +
+          (voiceAutoStt ? " checked" : "") +
+          "><span>Расшифровывать сразу после записи (локально, 0 ₽)</span></label>"
+        : "") +
+      '<div class="file-picker">' +
+      '<input id="audioFile" class="file-input-native" type="file" accept="audio/webm,audio/ogg,audio/mp4,audio/mpeg,audio/wav,.webm,.ogg,.m4a,.mp3,.wav" aria-describedby="voicehint">' +
+      '<label for="audioFile" id="audioDrop" class="file-drop file-drop-compact">' +
+      '<span class="file-drop-ic" aria-hidden="true">' +
+      svg("upload") +
+      "</span>" +
+      '<span class="file-drop-copy"><strong id="audioFileLabel">Выбрать аудиофайл с устройства</strong><small>WebM, OGG, M4A, MP3, WAV · до 750 КБ</small></span>' +
+      '<span class="file-drop-cta" id="audioFileCta" aria-hidden="true">Обзор</span>' +
+      "</label></div>" +
+      '<div id="voiceStatus" role="status" class="sub"></div>' +
       "</div>" +
       '<div class="media-section">' +
       "<h4>Если у вас есть видео</h4>" +
       '<p class="note" id="filehint">Приёмная принимает изображения и документы до 10 МБ, но не видео. Выберите ролик до 25 МБ, остановите его в нужном месте и сохраните сжатый кадр JPEG (само видео на сервер не загружается).</p>' +
-      '<label for="file">Выбрать видео на устройстве</label><input id="file" type="file" accept="video/*" aria-describedby="filehint"><div id="preview"></div><div id="resultFile" role="status"></div>' +
+      '<div class="file-picker">' +
+      '<input id="file" class="file-input-native" type="file" accept="video/*" aria-describedby="filehint">' +
+      '<label for="file" id="videoDrop" class="file-drop">' +
+      '<span class="file-drop-ic" aria-hidden="true">' +
+      svg("video") +
+      "</span>" +
+      '<span class="file-drop-copy"><strong id="videoFileLabel">Выбрать видео или перетащить сюда</strong><small>MP4, WebM, MOV · до 25 МБ · остаётся на устройстве</small></span>' +
+      '<span class="file-drop-cta" id="videoFileCta" aria-hidden="true">Обзор</span>' +
+      "</label></div>" +
+      '<div id="preview"></div><div id="resultFile" role="status"></div>' +
       "</div>" +
       "<h3>Как отправить обращение</h3><p>Откройте приёмную, заполните форму и вставьте текст. Если сохраняли фото или кадр, прикрепите его отдельно. Убедитесь, что на снимке нет чужих персональных данных.</p>" +
       ext(pub, "Открыть приёмную на admnesterov.ru") +
@@ -2117,11 +2337,18 @@ function reportForm(prefillQuery = "") {
   };
   if (draft.trim().length >= 5) updateDraftRouteHint();
   renderMediaQueue();
-  $("photoFile").onchange = async (e) => {
-    const file = e.target.files[0];
+  if ($("voiceAutoStt")) {
+    $("voiceAutoStt").onchange = (e) => {
+      voiceAutoStt = Boolean(e.target.checked);
+    };
+  }
+  const processPhotoFile = async (file) => {
     const st = $("photoStatus");
     if (st) st.textContent = "";
-    if (!file) return;
+    if (!file) {
+      syncAllFileDrops();
+      return;
+    }
     const rawType = String(file.type || "")
       .split(";")[0]
       .trim()
@@ -2129,7 +2356,8 @@ function reportForm(prefillQuery = "") {
     const isSvg = rawType === "image/svg+xml" || /\.svgz?$/i.test(file.name || "");
     if (file.size === 0) {
       if (st) st.textContent = "Файл пустой. Выберите другое изображение.";
-      e.target.value = "";
+      if ($("photoFile")) $("photoFile").value = "";
+      syncAllFileDrops();
       return;
     }
     if (isSvg || !rawType.startsWith("image/") || file.size > 20 * 1024 * 1024) {
@@ -2138,7 +2366,8 @@ function reportForm(prefillQuery = "") {
           ? "Формат SVG не поддерживается. Выберите растровое фото до 20 МБ."
           : "Выберите изображение до 20 МБ.";
       }
-      e.target.value = "";
+      if ($("photoFile")) $("photoFile").value = "";
+      syncAllFileDrops();
       return;
     }
     try {
@@ -2146,7 +2375,8 @@ function reportForm(prefillQuery = "") {
       const encoded = await encodeImageFileToJpeg(file);
       if (encoded.sizeBytes > 750 * 1024) {
         if (st) st.textContent = "Даже после сжатия файл больше 750 КБ. Выберите другое фото.";
-        e.target.value = "";
+        if ($("photoFile")) $("photoFile").value = "";
+        syncAllFileDrops();
         return;
       }
       const baseName = (file.name || "foto").replace(/\.[^.]+$/, "").slice(0, 40) || "foto";
@@ -2171,23 +2401,31 @@ function reportForm(prefillQuery = "") {
       renderMediaQueue();
     } catch {
       if (st) st.textContent = "Не удалось обработать фото. Попробуйте другой файл.";
-      e.target.value = "";
+      if ($("photoFile")) $("photoFile").value = "";
+      syncAllFileDrops();
     }
   };
-  $("audioFile").onchange = async (e) => {
-    const file = e.target.files[0];
+  $("photoFile").onchange = (e) => processPhotoFile(e.target.files[0]);
+  bindFileDropZone("photoDrop", processPhotoFile);
+
+  const processAudioFile = async (file) => {
     const st = $("voiceStatus");
     if (st) st.textContent = "";
-    if (!file) return;
+    if (!file) {
+      syncAllFileDrops();
+      return;
+    }
     if (file.size === 0) {
       if (st) st.textContent = "Файл пустой. Выберите другой аудиофайл.";
-      e.target.value = "";
+      if ($("audioFile")) $("audioFile").value = "";
+      syncAllFileDrops();
       return;
     }
     const normMime = resolveAudioMime(file.type, file.name);
     if (!allowedAudioMimes.has(normMime) || file.size > 750 * 1024) {
       if (st) st.textContent = "Выберите аудиофайл (WebM, OGG, M4A, MP3 или WAV) до 750 КБ.";
-      e.target.value = "";
+      if ($("audioFile")) $("audioFile").value = "";
+      syncAllFileDrops();
       return;
     }
     try {
@@ -2203,25 +2441,47 @@ function reportForm(prefillQuery = "") {
         originalSizeBytes: file.size,
         exifStripped: false,
         durationSec: null,
+        transcript: "",
+        transcriptMeta: "",
       };
-      if (st) st.textContent = "Аудиофайл добавлен (" + fmtBytes(file.size) + ").";
+      if (st) {
+        st.textContent =
+          "Аудиофайл добавлен (" +
+          fmtBytes(file.size) +
+          ")." +
+          (sttReady ? " Нажмите «Расшифровать в текст» выше, чтобы перевести в текст." : "");
+      }
       renderMediaQueue();
     } catch {
       if (st) st.textContent = "Не удалось прочитать аудиофайл.";
-      e.target.value = "";
+      if ($("audioFile")) $("audioFile").value = "";
+      syncAllFileDrops();
     }
   };
-  $("file").onchange = (e) => {
-    const file = e.target.files[0];
+  $("audioFile").onchange = (e) => processAudioFile(e.target.files[0]);
+  bindFileDropZone("audioDrop", processAudioFile);
+
+  const processVideoFile = (file) => {
     $("resultFile").textContent = "";
-    if (!file) return;
+    if (!file) {
+      syncAllFileDrops();
+      return;
+    }
     if (!file.type.startsWith("video/") || file.size > 25 * 1024 * 1024) {
       $("resultFile").textContent = "Выберите видео до 25 МБ.";
-      e.target.value = "";
+      if ($("file")) $("file").value = "";
+      syncAllFileDrops();
       return;
     }
     clearVideoUrl();
     url = URL.createObjectURL(file);
+    setFileDropState(
+      "videoDrop",
+      "videoFileLabel",
+      "videoFileCta",
+      file.name || "video",
+      "Выбрать видео или перетащить сюда",
+    );
     $("preview").innerHTML =
       '<video controls playsinline preload="auto" aria-label="Предпросмотр видео"></video><button class="primary" data-go="save">Сохранить кадр в JPG</button><button data-go="del">Убрать видео</button>';
     let video = $("preview").firstChild;
@@ -2233,6 +2493,8 @@ function reportForm(prefillQuery = "") {
     };
     video.src = url;
   };
+  $("file").onchange = (e) => processVideoFile(e.target.files[0]);
+  bindFileDropZone("videoDrop", processVideoFile);
 }
 
 function frame() {
@@ -3183,6 +3445,7 @@ function go(k, photoIndex) {
         : "Видео убрано.";
       $("file").value = "";
       $("preview").innerHTML = "";
+      syncAllFileDrops();
       $("file").focus();
       return;
     case "sample": {
@@ -3228,6 +3491,8 @@ function go(k, photoIndex) {
       return openAuthDialog();
     case "toggleVoice":
       return toggleVoiceRecording();
+    case "transcribeAudio":
+      return transcribePendingAudio();
     case "rmMediaPhoto":
       return removePendingMedia("photo");
     case "rmMediaFrame":
@@ -3760,6 +4025,7 @@ async function submitDemoReport() {
               originalSizeBytes: m.originalSizeBytes,
               exifStripped: m.exifStripped,
               durationSec: m.durationSec,
+              transcript: m.transcript || "",
               idempotencyKey: lastSubmitKey + "-" + slot,
             }),
           },
@@ -4018,6 +4284,11 @@ async function hydrateFromApi() {
     const health = await hRes.json().catch(() => ({}));
     if (!health || !health.ok) return;
     apiReady = true;
+    sttReady = Boolean(health.stt && health.stt.available);
+    sttEngine =
+      health.stt && typeof health.stt.engine === "string"
+        ? health.stt.engine
+        : "";
     if (protoNote) {
       protoNote.textContent =
         "Учебный режим (SQLite) · Официальные обращения не отправляются";

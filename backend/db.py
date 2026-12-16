@@ -909,6 +909,7 @@ CREATE TABLE IF NOT EXISTS ticket_attachments (
     original_size_bytes INTEGER,
     exif_stripped INTEGER NOT NULL DEFAULT 0,
     duration_sec INTEGER,
+    transcript TEXT NOT NULL DEFAULT '',
     data_b64 TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
@@ -997,6 +998,8 @@ class Database:
             att_cols = {row["name"] for row in conn.execute("PRAGMA table_info(ticket_attachments)").fetchall()}
             if "idempotency_key" not in att_cols:
                 conn.execute("ALTER TABLE ticket_attachments ADD COLUMN idempotency_key TEXT")
+            if "transcript" not in att_cols:
+                conn.execute("ALTER TABLE ticket_attachments ADD COLUMN transcript TEXT NOT NULL DEFAULT ''")
             conn.execute(
                 """
                 CREATE UNIQUE INDEX IF NOT EXISTS idx_ticket_attachments_idem
@@ -1350,6 +1353,7 @@ class Database:
             ),
             "exifStripped": bool(row["exif_stripped"]),
             "durationSec": int(row["duration_sec"]) if row["duration_sec"] is not None else None,
+            "transcript": str(row["transcript"] or "") if "transcript" in row.keys() else "",
             "url": url,
             "createdAt": row["created_at"],
         }
@@ -1363,7 +1367,7 @@ class Database:
             rows = conn.execute(
                 """
                 SELECT id, ticket_id, kind, filename, mime_type, size_bytes,
-                       original_size_bytes, exif_stripped, duration_sec, created_at
+                       original_size_bytes, exif_stripped, duration_sec, transcript, created_at
                 FROM ticket_attachments
                 WHERE ticket_id = ?
                 ORDER BY id ASC
@@ -1374,7 +1378,7 @@ class Database:
             rows = conn.execute(
                 """
                 SELECT id, ticket_id, kind, filename, mime_type, size_bytes,
-                       original_size_bytes, exif_stripped, duration_sec, created_at
+                       original_size_bytes, exif_stripped, duration_sec, transcript, created_at
                 FROM ticket_attachments
                 ORDER BY id ASC
                 """
@@ -1554,6 +1558,7 @@ class Database:
         original_size_bytes: Any = None,
         exif_stripped: Any = False,
         duration_sec: Any = None,
+        transcript: Any = None,
         idempotency_key: str | None = None,
     ) -> tuple[dict[str, Any], bool]:
         """Добавляет закодированное вложение (фото/кадр JPEG или голосовое) к учебной заявке.
@@ -1588,7 +1593,7 @@ class Database:
                 existing = conn.execute(
                     """
                     SELECT id, ticket_id, kind, filename, mime_type, size_bytes,
-                           original_size_bytes, exif_stripped, duration_sec, created_at
+                           original_size_bytes, exif_stripped, duration_sec, transcript, created_at
                     FROM ticket_attachments
                     WHERE ticket_id = ? AND idempotency_key = ?
                     """,
@@ -1677,7 +1682,7 @@ class Database:
                 existing = conn.execute(
                     """
                     SELECT id, ticket_id, kind, filename, mime_type, size_bytes,
-                           original_size_bytes, exif_stripped, duration_sec, created_at
+                           original_size_bytes, exif_stripped, duration_sec, transcript, created_at
                     FROM ticket_attachments
                     WHERE ticket_id = ? AND idempotency_key = ?
                     """,
@@ -1696,14 +1701,17 @@ class Database:
                 raise ValidationError(
                     f"К одной учебной заявке можно прикрепить не более {MAX_ATTACHMENTS_PER_TICKET} файлов."
                 )
+            clean_transcript = ""
+            if kind == "audio" and isinstance(transcript, str):
+                clean_transcript = re.sub(r"\s+", " ", transcript).strip()[:4000]
             try:
                 cur = conn.execute(
                     """
                     INSERT INTO ticket_attachments (
                         ticket_id, idempotency_key, kind, filename, mime_type, size_bytes,
-                        original_size_bytes, exif_stripped, duration_sec, data_b64, created_at
+                        original_size_bytes, exif_stripped, duration_sec, transcript, data_b64, created_at
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         ticket_id,
@@ -1715,6 +1723,7 @@ class Database:
                         clean_orig,
                         clean_exif,
                         clean_dur,
+                        clean_transcript,
                         canonical_b64,
                         now,
                     ),
@@ -1724,7 +1733,7 @@ class Database:
                     existing = conn.execute(
                         """
                         SELECT id, ticket_id, kind, filename, mime_type, size_bytes,
-                               original_size_bytes, exif_stripped, duration_sec, created_at
+                               original_size_bytes, exif_stripped, duration_sec, transcript, created_at
                         FROM ticket_attachments
                         WHERE ticket_id = ? AND idempotency_key = ?
                         """,
@@ -1756,13 +1765,100 @@ class Database:
             row = conn.execute(
                 """
                 SELECT id, ticket_id, kind, filename, mime_type, size_bytes,
-                       original_size_bytes, exif_stripped, duration_sec, created_at
+                       original_size_bytes, exif_stripped, duration_sec, transcript, created_at
                 FROM ticket_attachments WHERE id = ?
                 """,
                 (att_id,),
             ).fetchone()
 
         return self._serialize_attachment_meta(row, is_admin=False, track_token=provided), True
+
+    @staticmethod
+    def decode_and_validate_audio_b64(mime_type: Any, data_b64: Any) -> tuple[bytes, str]:
+        """Проверяет MIME, размер, base64 и magic bytes аудиофайла перед локальной STT."""
+        clean_mime = _normalize_mime(mime_type)
+        if clean_mime not in ALLOWED_AUDIO_MIMES:
+            raise ValidationError(
+                f"Недопустимый формат аудио ({clean_mime or 'не указан'}). "
+                f"Разрешены: {', '.join(ALLOWED_AUDIO_MIMES)}."
+            )
+        if not isinstance(data_b64, str) or not data_b64.strip():
+            raise ValidationError("Отсутствуют данные аудиофайла (dataBase64).")
+        payload_b64 = data_b64.strip()
+        if payload_b64.startswith("data:"):
+            comma = payload_b64.find(",")
+            if comma < 0:
+                raise ValidationError("Некорректный формат data URL.")
+            payload_b64 = payload_b64[comma + 1 :]
+        if len(payload_b64) > (MAX_ATTACHMENT_BYTES * 4 // 3) + 16:
+            raise ValidationError("Размер аудиофайла превышает допустимый лимит 800 КБ.")
+        try:
+            raw_bytes = base64.b64decode(payload_b64, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise ValidationError("Некорректная кодировка base64.") from exc
+        if len(raw_bytes) == 0 or len(raw_bytes) > MAX_ATTACHMENT_BYTES:
+            raise ValidationError("Размер аудиофайла должен быть от 1 байта до 800 КБ.")
+        if not _check_magic_bytes(clean_mime, raw_bytes):
+            raise ValidationError("Содержимое аудиофайла не соответствует заявленному формату.")
+        return raw_bytes, clean_mime
+
+    def set_attachment_transcript(
+        self,
+        att_id: int,
+        transcript: str,
+        *,
+        actor: str = "staff",
+    ) -> dict[str, Any]:
+        """Сохраняет расшифровку аудиовложения и пишет запись в историю и аудит."""
+        clean = re.sub(r"\s+", " ", str(transcript or "")).strip()[:4000]
+        now = now_utc_iso()
+        with self._lock, self.connect() as conn:
+            row = conn.execute(
+                "SELECT id, ticket_id, kind, filename FROM ticket_attachments WHERE id = ?",
+                (att_id,),
+            ).fetchone()
+            if row is None:
+                raise NotFoundError("Вложение не найдено.")
+            if row["kind"] != "audio":
+                raise ValidationError("Расшифровка доступна только для аудиовложений.")
+            conn.execute(
+                "UPDATE ticket_attachments SET transcript = ? WHERE id = ?",
+                (clean, att_id),
+            )
+            conn.execute(
+                "UPDATE tickets SET updated_at = ? WHERE id = ?",
+                (now, row["ticket_id"]),
+            )
+            conn.execute(
+                """
+                INSERT INTO ticket_history (ticket_id, actor, action, details, created_at)
+                VALUES (?, ?, 'attachment_transcribed', ?, ?)
+                """,
+                (
+                    row["ticket_id"],
+                    actor,
+                    f"Выполнена локальная расшифровка аудио ({row['filename']}, {len(clean)} симв.).",
+                    now,
+                ),
+            )
+            self._write_audit(
+                conn,
+                actor=actor,
+                entity_type="ticket",
+                entity_id=row["ticket_id"],
+                action="transcribe_audio",
+                details=f"Вложение #{att_id} ({row['filename']})",
+                created_at=now,
+            )
+            updated = conn.execute(
+                """
+                SELECT id, ticket_id, kind, filename, mime_type, size_bytes,
+                       original_size_bytes, exif_stripped, duration_sec, transcript, created_at
+                FROM ticket_attachments WHERE id = ?
+                """,
+                (att_id,),
+            ).fetchone()
+        return self._serialize_attachment_meta(updated, is_admin=True)
 
     def get_attachment_blob(
         self,
@@ -1826,7 +1922,7 @@ class Database:
             att_rows = conn.execute(
                 """
                 SELECT id, ticket_id, kind, filename, mime_type, size_bytes,
-                       original_size_bytes, exif_stripped, duration_sec, created_at
+                       original_size_bytes, exif_stripped, duration_sec, transcript, created_at
                 FROM ticket_attachments
                 WHERE ticket_id = ?
                 ORDER BY id ASC

@@ -229,8 +229,12 @@ class TestStaticAndCatalogEndpoints(BackendTestBase):
     def test_health_and_catalog(self) -> None:
         status, _, health = self.request_json("GET", "/api/health")
         self.assertEqual(status, 200)
+        self.assertIn("stt", health)
+        self.assertIsInstance(health["stt"].get("available"), bool)
+        self.assertTrue(health["stt"].get("offline"))
+        health_core = {k: v for k, v in health.items() if k != "stt"}
         self.assertEqual(
-            health,
+            health_core,
             {
                 "ok": True,
                 "mode": "sqlite",
@@ -1343,6 +1347,95 @@ class TestSecurityHardening(BackendTestBase):
         self.assertEqual(status, 200)
         locs = [t["locality"] for t in sorted_loc["tickets"] if t["locality"] in ("Янтарный", "Ёлкино", "Дворики", "Жуково")]
         self.assertEqual(locs, ["Дворики", "Ёлкино", "Жуково", "Янтарный"])
+
+
+class TestSttGuardsAndTranscript(BackendTestBase):
+    @staticmethod
+    def _tiny_wav() -> bytes:
+        import struct
+        data = b"\x00\x00\x00\x00"
+        return (
+            b"RIFF"
+            + struct.pack("<I", 36 + len(data))
+            + b"WAVEfmt "
+            + struct.pack("<IHHIIHH", 16, 1, 1, 8000, 16000, 2, 16)
+            + b"data"
+            + struct.pack("<I", len(data))
+            + data
+        )
+
+    def test_stt_disabled_guards_and_transcript_persistence(self) -> None:
+        status, _, _ = self.request_json("GET", "/api/stt")
+        self.assertEqual(status, 405)
+
+        old_dis = os.environ.get("NESTEROV_STT_DISABLED")
+        os.environ["NESTEROV_STT_DISABLED"] = "1"
+        try:
+            status, _, health = self.request_json("GET", "/api/health")
+            self.assertEqual(status, 200)
+            self.assertFalse(health["stt"]["available"])
+
+            wav_b64 = base64.b64encode(self._tiny_wav()).decode("ascii")
+            status, _, _ = self.request_json(
+                "POST",
+                "/api/stt",
+                payload={"mimeType": "audio/wav", "dataBase64": wav_b64},
+            )
+            self.assertEqual(status, 503)
+
+            status, _, rep = self.request_json(
+                "POST",
+                "/api/reports",
+                payload={"text": "Тестовая заявка с расшифровкой"},
+            )
+            self.assertEqual(status, 201)
+            tid_enc = quote(rep["id"], safe="")
+            tok = rep["trackToken"]
+            status, _, up_audio = self.request_json(
+                "POST",
+                f"/api/reports/{tid_enc}/attachments",
+                payload={
+                    "kind": "audio",
+                    "filename": "v.wav",
+                    "mimeType": "audio/wav",
+                    "dataBase64": wav_b64,
+                    "transcript": "  В Краснолесье   не горит фонарь  ",
+                },
+                headers={"X-Track-Token": tok},
+            )
+            self.assertEqual(status, 201)
+            self.assertEqual(
+                up_audio["attachment"]["transcript"],
+                "В Краснолесье не горит фонарь",
+            )
+            att_id = up_audio["attachment"]["id"]
+
+            status, _, _ = self.request_json("POST", f"/api/admin/attachments/{att_id}/transcribe", payload={})
+            self.assertEqual(status, 401)
+
+            status, _, login = self.request_json(
+                "POST", "/api/admin/login", payload={"password": self.admin_password}
+            )
+            self.assertEqual(status, 200)
+            auth = {"X-Admin-Token": login["token"]}
+            status, _, _ = self.request_json(
+                "GET", f"/api/admin/attachments/{att_id}/transcribe", headers=auth
+            )
+            self.assertEqual(status, 405)
+            status, _, _ = self.request_json(
+                "POST", f"/api/admin/attachments/{att_id}/transcribe", payload={}, headers=auth
+            )
+            self.assertEqual(status, 503)
+
+            status, _, tickets = self.request_json("GET", "/api/admin/tickets", headers=auth)
+            self.assertEqual(status, 200)
+            found = next(t for t in tickets["tickets"] if t["id"] == rep["id"])
+            self.assertEqual(found["attachments"][0]["transcript"], "В Краснолесье не горит фонарь")
+        finally:
+            if old_dis is None:
+                os.environ.pop("NESTEROV_STT_DISABLED", None)
+            else:
+                os.environ["NESTEROV_STT_DISABLED"] = old_dis
 
 
 if __name__ == "__main__":
