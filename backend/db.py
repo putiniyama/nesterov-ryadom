@@ -39,13 +39,18 @@ AUTH_STUB_LABELS = {
     "max_stub": "MAX (демо-заглушка)",
 }
 
-VALID_ATTACHMENT_KINDS = ("photo", "video_frame", "audio")
+VALID_ATTACHMENT_KINDS = ("photo", "video_frame", "audio", "video")
 ALLOWED_IMAGE_MIMES = ("image/jpeg", "image/webp", "image/png")
+MAX_VIDEO_BYTES = 10 * 1024 * 1024
+ALLOWED_VIDEO_MIMES = ("video/mp4", "video/webm", "video/quicktime")
 ALLOWED_AUDIO_MIMES = ("audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg", "audio/wav")
 MIME_TO_EXT = {
     "image/jpeg": ".jpg",
     "image/webp": ".webp",
     "image/png": ".png",
+    "video/webm": ".webm",
+    "video/mp4": ".mp4",
+    "video/quicktime": ".mov",
     "audio/webm": ".webm",
     "audio/ogg": ".ogg",
     "audio/mp4": ".m4a",
@@ -440,17 +445,6 @@ def parse_display_date(raw: Any) -> int:
         return 0
 
 
-def _publication_sort_key(row: sqlite3.Row) -> tuple[int, int, str, int]:
-    raw_id = str(row["id"])
-    id_num = int(raw_id) if raw_id.isdigit() else 0
-    return (
-        -parse_display_date(row["pub_date"]),
-        int(row["sort_order"]),
-        str(row["updated_at"] or ""),
-        -id_num,
-    )
-
-
 def default_db_path() -> Path:
     env_path = os.environ.get("NESTEROV_DB", "").strip()
     if env_path:
@@ -471,6 +465,12 @@ def _check_magic_bytes(mime_type: str, raw: bytes) -> bool:
         return raw.startswith(b"\x89PNG\r\n\x1a\n")
     if mime_type == "image/webp":
         return len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP"
+    if mime_type in ("video/mp4", "video/quicktime"):
+        return (len(raw) >= 16 and raw[4:8] == b"ftyp"
+                and raw[8:12] in (b"qt  ", b"isom", b"avc1", b"mp41", b"mp42", b"M4V ", b"MSNV",
+                                  b"iso2", b"iso4", b"iso5", b"iso6", b"iso8", b"dash"))
+    if mime_type == "video/webm":
+        return raw.startswith(b"\x1a\x45\xdf\xa3") and b"webm" in raw[:128]
     if mime_type == "audio/webm":
         return raw.startswith(b"\x1a\x45\xdf\xa3")
     if mime_type == "audio/ogg":
@@ -511,13 +511,13 @@ def _safe_display_filename(raw_name: Any, kind: str, mime_type: str) -> str:
         stripped = Path(raw_name.replace("\\", "/")).stem
         base_name = re.sub(r"[^0-9A-Za-zА-Яа-яЁё._ -]+", "", stripped).strip(" ._")[:60]
     if not base_name:
-        base_name = {"photo": "photo", "video_frame": "video-frame", "audio": "voice"}[kind]
+        base_name = {"photo": "photo", "video_frame": "video-frame", "audio": "voice", "video": "video"}[kind]
     return base_name + ext
 
 
 def _ascii_download_filename(att_id: int, kind: str, mime_type: str) -> str:
     ext = MIME_TO_EXT.get(mime_type, ".bin")
-    prefix = {"photo": "photo", "video_frame": "frame", "audio": "voice"}.get(kind, "file")
+    prefix = {"photo": "photo", "video_frame": "frame", "audio": "voice", "video": "video"}.get(kind, "file")
     return f"nesterov-{prefix}-{att_id}{ext}"
 
 
@@ -949,6 +949,22 @@ def route_report(text: str, *, use_model: bool = True) -> dict[str, Any]:
 # Слой работы с SQLite
 # ---------------------------------------------------------------------------
 
+ATTACHMENTS_SQL = """CREATE TABLE IF NOT EXISTS ticket_attachments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticket_id TEXT NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+    idempotency_key TEXT,
+    kind TEXT NOT NULL CHECK (kind IN ('photo', 'video_frame', 'audio', 'video')),
+    filename TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    original_size_bytes INTEGER,
+    exif_stripped INTEGER NOT NULL DEFAULT 0,
+    duration_sec INTEGER,
+    transcript TEXT NOT NULL DEFAULT '',
+    data_b64 TEXT NOT NULL,
+    created_at TEXT NOT NULL
+)"""
+
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS departments (
     id INTEGER PRIMARY KEY,
@@ -1007,21 +1023,7 @@ CREATE TABLE IF NOT EXISTS tickets (
     updated_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS ticket_attachments (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    ticket_id TEXT NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
-    idempotency_key TEXT,
-    kind TEXT NOT NULL CHECK (kind IN ('photo', 'video_frame', 'audio')),
-    filename TEXT NOT NULL,
-    mime_type TEXT NOT NULL,
-    size_bytes INTEGER NOT NULL,
-    original_size_bytes INTEGER,
-    exif_stripped INTEGER NOT NULL DEFAULT 0,
-    duration_sec INTEGER,
-    transcript TEXT NOT NULL DEFAULT '',
-    data_b64 TEXT NOT NULL,
-    created_at TEXT NOT NULL
-);
+""" + ATTACHMENTS_SQL + """;
 
 CREATE TABLE IF NOT EXISTS ticket_history (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1100,15 +1102,28 @@ class Database:
     def init_db(self) -> None:
         with self._lock, self.connect() as conn:
             conn.executescript(SCHEMA_SQL)
+            conn.execute("BEGIN IMMEDIATE")
             # Мягкая миграция существующей БД без потери записей
             cols = {row["name"] for row in conn.execute("PRAGMA table_info(tickets)").fetchall()}
             if "auth_stub" not in cols:
                 conn.execute("ALTER TABLE tickets ADD COLUMN auth_stub TEXT NOT NULL DEFAULT ''")
+            for coord in ("latitude", "longitude"):
+                if coord not in cols:
+                    conn.execute(f"ALTER TABLE tickets ADD COLUMN {coord} REAL")
             att_cols = {row["name"] for row in conn.execute("PRAGMA table_info(ticket_attachments)").fetchall()}
             if "idempotency_key" not in att_cols:
                 conn.execute("ALTER TABLE ticket_attachments ADD COLUMN idempotency_key TEXT")
             if "transcript" not in att_cols:
                 conn.execute("ALTER TABLE ticket_attachments ADD COLUMN transcript TEXT NOT NULL DEFAULT ''")
+            # SQLite требует пересоздания таблицы для расширения CHECK(kind).
+            schema = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='ticket_attachments'").fetchone()[0]
+            if "'video'" not in schema:
+                conn.execute("ALTER TABLE ticket_attachments RENAME TO old_attachments")
+                conn.execute(ATTACHMENTS_SQL)
+                names = ", ".join(r["name"] for r in conn.execute("PRAGMA table_info(ticket_attachments)"))
+                conn.execute(f"INSERT INTO ticket_attachments ({names}) SELECT {names} FROM old_attachments")
+                conn.execute("DROP TABLE old_attachments")
+                conn.execute("CREATE INDEX idx_ticket_attachments_ticket_id ON ticket_attachments(ticket_id, id)")
             conn.execute(
                 """
                 CREATE UNIQUE INDEX IF NOT EXISTS idx_ticket_attachments_idem
@@ -1562,6 +1577,7 @@ class Database:
         *,
         text: str,
         locality: str | None = None,
+        location: dict | None = None,
         idempotency_key: str | None = None,
         auth_stub: str | None = None,
     ) -> tuple[dict[str, Any], bool]:
@@ -1575,6 +1591,15 @@ class Database:
         if len(clean_text) < 5 or len(clean_text) > 2000:
             raise ValidationError("Текст обращения должен содержать от 5 до 2000 символов.")
 
+        lat = lon = None
+        if location is not None:
+            if not isinstance(location, dict):
+                raise ValidationError("Ожидались координаты места.")
+            lat, lon = location.get("lat"), location.get("lon")
+            if not all(type(n) in (float, int) and -limit <= n <= limit
+                       for n, limit in ((lat, 90), (lon, 180))):
+                raise ValidationError("Проверьте широту и долготу.")
+            lat, lon = round(lat, 6), round(lon, 6)
         clean_locality = "Весь округ"
         if locality is not None:
             if not isinstance(locality, str):
@@ -1660,9 +1685,9 @@ class Database:
                     id, track_token, idempotency_key, text, locality,
                     status, topic, department_id, routing_reason,
                     linked_to_id, staff_note, public_reply, auth_stub, is_demo,
-                    created_at, updated_at
+                    latitude, longitude, created_at, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, 'new', ?, ?, ?, NULL, '', '', ?, 1, ?, ?)
+                VALUES (?, ?, ?, ?, ?, 'new', ?, ?, ?, NULL, '', '', ?, 1, ?, ?, ?, ?)
                 """,
                 (
                     ticket_id,
@@ -1674,6 +1699,7 @@ class Database:
                     department_id,
                     routing_reason,
                     clean_auth_stub,
+                    lat, lon,
                     now,
                     now,
                 ),
@@ -1728,7 +1754,7 @@ class Database:
         transcript: Any = None,
         idempotency_key: str | None = None,
     ) -> tuple[dict[str, Any], bool]:
-        """Добавляет закодированное вложение (фото/кадр JPEG или голосовое) к учебной заявке.
+        """Добавляет закодированное вложение (фото, видео, кадр или голосовое) к учебной заявке.
 
         Возвращает `(meta, created)`, где `created=True` → HTTP 201, `False` → HTTP 200.
         """
@@ -1775,15 +1801,21 @@ class Database:
                 "SELECT COUNT(*) FROM ticket_attachments WHERE ticket_id = ?",
                 (ticket_id,),
             ).fetchone()[0]
+            if kind == "video" and conn.execute(
+                "SELECT 1 FROM ticket_attachments WHERE ticket_id=? AND kind='video'", (ticket_id,)
+            ).fetchone():
+                raise ValidationError("Видео уже прикреплено.")
             if count >= MAX_ATTACHMENTS_PER_TICKET:
                 raise ValidationError(
                     f"К одной учебной заявке можно прикрепить не более {MAX_ATTACHMENTS_PER_TICKET} файлов."
                 )
 
         if not isinstance(kind, str) or kind not in VALID_ATTACHMENT_KINDS:
-            raise ValidationError("Допустимые типы вложений: photo, video_frame, audio.")
+            raise ValidationError("Допустимые типы вложений: photo, video_frame, audio, video.")
         clean_mime = _normalize_mime(mime_type)
-        allowed = ALLOWED_AUDIO_MIMES if kind == "audio" else ALLOWED_IMAGE_MIMES
+        allowed = {"audio": ALLOWED_AUDIO_MIMES, "video": ALLOWED_VIDEO_MIMES}.get(kind, ALLOWED_IMAGE_MIMES)
+        limit = MAX_VIDEO_BYTES if kind == "video" else MAX_ATTACHMENT_BYTES
+        limit_text = "10 МБ" if kind == "video" else "800 КБ"
         if clean_mime not in allowed:
             raise ValidationError(
                 f"Недопустимый формат файла ({clean_mime or 'не указан'}). "
@@ -1797,14 +1829,14 @@ class Database:
             if comma < 0:
                 raise ValidationError("Некорректный формат data URL.")
             payload_b64 = payload_b64[comma + 1 :]
-        if len(payload_b64) > (MAX_ATTACHMENT_BYTES * 4 // 3) + 16:
-            raise ValidationError("Размер файла превышает допустимый лимит 800 КБ.")
+        if len(payload_b64) > (limit * 4 // 3) + 16:
+            raise ValidationError(f"Размер файла превышает допустимый лимит {limit_text}.")
         try:
             raw_bytes = base64.b64decode(payload_b64, validate=True)
         except (binascii.Error, ValueError) as exc:
             raise ValidationError("Некорректная кодировка base64.") from exc
-        if len(raw_bytes) == 0 or len(raw_bytes) > MAX_ATTACHMENT_BYTES:
-            raise ValidationError("Размер файла должен быть от 1 байта до 800 КБ.")
+        if len(raw_bytes) == 0 or len(raw_bytes) > limit:
+            raise ValidationError(f"Размер файла должен быть от 1 байта до {limit_text}.")
         if not _check_magic_bytes(clean_mime, raw_bytes):
             raise ValidationError("Содержимое файла не соответствует заявленному формату.")
 
@@ -1828,7 +1860,7 @@ class Database:
                         clean_dur = val
             except (TypeError, ValueError, OverflowError):
                 pass
-        clean_exif = 1 if (exif_stripped and kind != "audio") else 0
+        clean_exif = 1 if (exif_stripped and kind in ("photo", "video_frame")) else 0
         clean_name = _safe_display_filename(filename, kind, clean_mime)
         canonical_b64 = base64.b64encode(raw_bytes).decode("ascii")
         now = now_utc_iso()
@@ -1864,6 +1896,10 @@ class Database:
                 "SELECT COUNT(*) FROM ticket_attachments WHERE ticket_id = ?",
                 (ticket_id,),
             ).fetchone()[0]
+            if kind == "video" and conn.execute(
+                "SELECT 1 FROM ticket_attachments WHERE ticket_id=? AND kind='video'", (ticket_id,)
+            ).fetchone():
+                raise ValidationError("Видео уже прикреплено.")
             if count >= MAX_ATTACHMENTS_PER_TICKET:
                 raise ValidationError(
                     f"К одной учебной заявке можно прикрепить не более {MAX_ATTACHMENTS_PER_TICKET} файлов."
@@ -1913,7 +1949,7 @@ class Database:
                         )
                 raise
             att_id = int(cur.lastrowid)
-            kind_label = {"photo": "фото", "video_frame": "кадр из видео", "audio": "голосовое"}[kind]
+            kind_label = {"photo": "фото", "video_frame": "кадр из видео", "audio": "голосовое", "video": "видео"}[kind]
             size_kb = max(1, round(len(raw_bytes) / 1024))
             details = f"Добавлено вложение ({kind_label}): {clean_name} ({size_kb} КБ)."
             if clean_exif:
@@ -2102,6 +2138,8 @@ class Database:
             "status": row["status"],
             "topic": row["topic"],
             "locality": row["locality"],
+            "location": ({"lat": row["latitude"], "lon": row["longitude"]}
+                         if row["latitude"] is not None else None),
             "departmentId": row["department_id"],
             "department": dept,
             "publicReply": row["public_reply"],
@@ -2219,6 +2257,8 @@ class Database:
             "id": row["id"],
             "text": row["text"],
             "locality": row["locality"],
+            "location": ({"lat": row["latitude"], "lon": row["longitude"]}
+                         if row["latitude"] is not None else None),
             "status": row["status"],
             "topic": row["topic"],
             "departmentId": dept_id,

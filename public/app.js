@@ -191,7 +191,8 @@ let loc = 0,
   isSubmittingReport = false,
   demoAuth = null,
   sessionTickets = [],
-  pendingMedia = { photo: null, video_frame: null, audio: null },
+  reportPoint = null,
+  pendingMedia = { video: null, photo: null, video_frame: null, audio: null },
   voiceRecorder = null,
   voiceStream = null,
   voiceTimerId = null,
@@ -783,9 +784,7 @@ function syncAllFileDrops() {
     pendingMedia.audio ? pendingMedia.audio.filename : "",
     "Выбрать аудиофайл с устройства",
   );
-  const vInput = $("file");
-  const vName =
-    vInput && vInput.files && vInput.files[0] ? vInput.files[0].name : "";
+  const vName = pendingMedia.video?.filename || "";
   setFileDropState(
     "videoDrop",
     "videoFileLabel",
@@ -896,6 +895,7 @@ function renderMediaQueue() {
   if (!wrap) return;
   const slots = [
     ["photo", "Фото", "rmMediaPhoto", "dlMediaPhoto"],
+    ["video", "Видео", "del", "dlMediaVideo"],
     ["video_frame", "Кадр из видео", "rmMediaFrame", "dlMediaFrame"],
     ["audio", "Голосовое", "rmMediaAudio", "dlMediaAudio"],
   ];
@@ -923,6 +923,7 @@ function renderMediaQueue() {
         if (m.exifStripped) parts.push("EXIF удалён");
         if (k === "audio" && m.durationSec) parts.push(fmtSec(m.durationSec));
         const preview =
+          k === "video" ? svg("video") :
           k === "audio"
             ? '<audio controls src="' + escapeHtml(m.dataUrl) + '"></audio>'
             : '<img class="media-thumb" src="' +
@@ -977,7 +978,7 @@ function downloadPendingMedia(slot) {
   const m = pendingMedia[slot];
   if (!m) return;
   const link = document.createElement("a");
-  link.href = m.dataUrl;
+  link.href = slot === "video" ? url : m.dataUrl;
   link.download = m.filename;
   link.click();
 }
@@ -2401,6 +2402,12 @@ function reportForm(prefillQuery = "") {
       '<p id="draftRouteAnnounce" class="sr-only" aria-live="polite" aria-atomic="true"></p>' +
       '<div id="draftActions"><button data-go="sample"><u>Добавить пример</u></button><button data-go="clear"><u>Очистить текст</u></button></div>' +
       '<button class="primary" data-go="copy">Скопировать текст</button><div id="notice" role="status"></div>' +
+      (apiReady ? '<section class="media-section"><h4>Место происшествия</h4>' +
+        '<p class="note">Если вы на месте, добавьте геопозицию. Координаты получит сотрудник при отправке заявки. Можно просто указать адрес в тексте.</p>' +
+        '<button type="button" class="secondary" id="locateReport">Добавить мою геопозицию</button>' +
+        '<p id="pointStatus" class="sub" role="status"></p>' +
+        '<a id="pointMap" target="_blank" rel="noopener noreferrer" hidden>Проверить на Яндекс Картах ↗</a> ' +
+        '<button type="button" id="pointRemove" hidden>Убрать метку</button></section>' : "") +
       '<div id="mediaQueue" class="media-queue"></div>' +
       '<h3>Вложения по желанию</h3>' +
       '<div class="media-section">' +
@@ -2444,15 +2451,18 @@ function reportForm(prefillQuery = "") {
       '<div id="voiceStatus" role="status" class="sub"></div>' +
       "</div>" +
       '<div class="media-section">' +
-      "<h4>Кадр из видео</h4>" +
-      '<p class="note" id="filehint">Приёмная не принимает видео. Выберите ролик до 25 МБ и сохраните нужный кадр — само видео не отправляется.</p>' +
+      "<h4>Видео</h4>" +
+      '<p class="note" id="filehint">' +
+      (apiReady
+        ? "Ролик прикрепится целиком, включая звук и метаданные. Чтобы оставить только кадр, сохраните его и уберите видео."
+        : "Видео останется на устройстве. Можно сохранить кадр в JPG.") + '</p>' +
       '<div class="file-picker">' +
-      '<input id="file" class="file-input-native" type="file" accept="video/*" aria-describedby="filehint">' +
+      '<input id="file" class="file-input-native" type="file" accept="video/mp4,video/quicktime,video/webm,.mov,.mp4,.webm" aria-describedby="filehint">' +
       '<label for="file" id="videoDrop" class="file-drop">' +
       '<span class="file-drop-ic" aria-hidden="true">' +
       svg("video") +
       "</span>" +
-      '<span class="file-drop-copy"><strong id="videoFileLabel">Выбрать видео или перетащить сюда</strong><small>MP4, WebM, MOV · до 25 МБ · не загружается на сервер</small></span>' +
+      '<span class="file-drop-copy"><strong id="videoFileLabel">Выбрать видео или перетащить сюда</strong><small>MP4, WebM, MOV · до 10 МБ</small></span>' +
       '<span class="file-drop-cta" id="videoFileCta" aria-hidden="true">Обзор</span>' +
       "</label></div>" +
       '<div id="preview"></div><div id="resultFile" role="status"></div>' +
@@ -2484,6 +2494,15 @@ function reportForm(prefillQuery = "") {
       row("people", "Связаться по телефону") +
       row("staff", "Карточка для сотрудника", "Учебный пример без отправки"),
   );
+  if ($("locateReport")) {
+    renderReportPoint();
+    $("locateReport").onclick = locateReport;
+    $("pointRemove").onclick = () => {
+      reportPoint = null;
+      renderReportPoint();
+      $("locateReport").focus();
+    };
+  }
   $("draft").value = draft;
   $("draft").oninput = (e) => {
     draft = e.target.value;
@@ -2627,14 +2646,20 @@ function reportForm(prefillQuery = "") {
       syncAllFileDrops();
       return;
     }
-    if (!file.type.startsWith("video/") || file.size > 25 * 1024 * 1024) {
-      $("resultFile").textContent = "Выберите видео до 25 МБ.";
+    const ext = file.name.split(".").pop().toLowerCase();
+    const mimeType = file.type || ({ mov: "video/quicktime", mp4: "video/mp4", webm: "video/webm" })[ext];
+    if (!["video/mp4", "video/quicktime", "video/webm"].includes(mimeType) ||
+        !file.size || file.size > 10 * 1024 * 1024) {
+      $("resultFile").textContent = "Видео не добавлено. Выберите MP4, MOV или WebM до 10 МБ.";
       if ($("file")) $("file").value = "";
       syncAllFileDrops();
       return;
     }
     clearVideoUrl();
     url = URL.createObjectURL(file);
+    pendingMedia.video = { kind: "video", filename: file.name, file, mimeType, sizeBytes: file.size, dataUrl: url };
+    renderMediaQueue();
+    if (apiReady) $("resultFile").textContent = "Видео добавлено во вложения.";
     setFileDropState(
       "videoDrop",
       "videoFileLabel",
@@ -2649,12 +2674,13 @@ function reportForm(prefillQuery = "") {
       if (!video.isConnected) return;
       $("preview").querySelector('[data-go="save"]').disabled = true;
       $("resultFile").textContent =
-        "Не удалось прочитать видео. Попробуйте другой файл или продолжите без него.";
+        "Не удалось прочитать видео для предпросмотра. Проверьте файл перед отправкой.";
     };
     video.src = url;
   };
   $("file").onchange = (e) => processVideoFile(e.target.files[0]);
   bindFileDropZone("videoDrop", processVideoFile);
+  if (pendingMedia.video) processVideoFile(pendingMedia.video.file);
 }
 
 function frame() {
@@ -2693,7 +2719,7 @@ function frame() {
     $("resultFile").textContent = apiReady
       ? "Кадр сохранён (" +
         fmtBytes(encoded.sizeBytes) +
-        ") и добавлен к учебной заявке. Видео не загружается."
+        ") и добавлен во вложения вместе с видео."
       : "Кадр сохранён в загрузки браузера.";
   } catch {
     $("resultFile").textContent =
@@ -3203,7 +3229,7 @@ function staffDemo(statusMsg = "") {
       "»</p>" +
       '<p class="note">Населённый пункт: ' +
       escapeHtml(placeLabel) +
-      " · Видео остаётся на устройстве и автоматически не анализируется.</p>" +
+      " · Видео можно приложить к учебной заявке. Содержание автоматически не анализируется.</p>" +
       '<div class="info' +
       (auto.source === "model" ? " is-model" : "") +
       '"><b>' +
@@ -3921,7 +3947,11 @@ function go(k, photoIndex) {
       return;
     case "save":
       return frame();
+    case "dlMediaVideo":
+      return downloadPendingMedia("video");
     case "del":
+      pendingMedia.video = null;
+      renderMediaQueue();
       clearVideoUrl();
       $("resultFile").textContent = pendingMedia.video_frame
         ? "Видео убрано. Сохранённый кадр остался во вложениях."
@@ -4410,8 +4440,41 @@ const ticketStatusLabels = {
   resolved: "Решена",
 };
 
+function renderReportPoint() {
+  if (!$("locateReport")) return;
+  $("pointMap").hidden = $("pointRemove").hidden = !reportPoint;
+  $("pointMap").removeAttribute("href");
+  $("pointStatus").textContent = "";
+  $("locateReport").textContent = reportPoint ? "Уточнить геопозицию" : "Добавить мою геопозицию";
+  if (!reportPoint) return;
+  const { lat, lon, accuracy } = reportPoint;
+  $("pointStatus").textContent = "Метка добавлена · " + lat + ", " + lon + " · точность около " + accuracy + " м";
+  $("pointMap").href = "https://yandex.ru/maps/?pt=" + lon + "," + lat + ",pm2rdm&z=17";
+}
+
+function locateReport() {
+  const btn = $("locateReport");
+  const onError = () => {
+    if (!btn.isConnected) return;
+    btn.disabled = false;
+    $("pointRemove").disabled = false;
+    renderReportPoint();
+    $("pointStatus").textContent += " Не удалось определить место. Проверьте разрешение браузера или укажите адрес в тексте.";
+  };
+  if (!navigator.geolocation) return onError();
+  btn.disabled = $("pointRemove").disabled = true;
+  $("pointStatus").textContent = "Определяем местоположение…";
+  navigator.geolocation.getCurrentPosition(({ coords }) => {
+    if (!btn.isConnected) return;
+    reportPoint = { lat: +coords.latitude.toFixed(6), lon: +coords.longitude.toFixed(6),
+      accuracy: Math.ceil(coords.accuracy) };
+    btn.disabled = $("pointRemove").disabled = false;
+    renderReportPoint();
+  }, onError, { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 });
+}
+
 function pendingMediaSignature() {
-  return ["photo", "video_frame", "audio"]
+  return ["video", "photo", "video_frame", "audio"]
     .map((s) =>
       pendingMedia[s]
         ? s +
@@ -4430,10 +4493,22 @@ async function submitDemoReport() {
   if (isSubmittingReport) return;
   const out = $("crmResult");
   if (!out) return;
+  if ($("locateReport")?.disabled) {
+    out.textContent = "Дождитесь определения геопозиции.";
+    return;
+  }
+  const media = { ...pendingMedia };
+  if (Object.values(media).filter(Boolean).length > 3) {
+    out.textContent = "Можно прикрепить до трёх файлов. Уберите одно вложение.";
+    $("mediaQueue").scrollIntoView({ block: "center" });
+    return;
+  }
   let text = (draft || "").trim();
   if (text.length < 5) {
     if (pendingMedia.audio) {
       text = "Голосовое обращение (см. аудиовложение).";
+    } else if (media.video && !text) {
+      text = "Видеообращение (см. видео).";
     } else {
       out.textContent = "Опишите ситуацию подробнее (не менее 5 символов).";
       if ($("draft")) $("draft").focus();
@@ -4446,7 +4521,8 @@ async function submitDemoReport() {
 
   const locality = currentPlaceName();
   const authStub = demoAuth ? demoAuth.provider : "";
-  const sig = locality + "||" + authStub + "||" + text + "||" + pendingMediaSignature();
+  const location = reportPoint && { lat: reportPoint.lat, lon: reportPoint.lon };
+  const sig = locality + "||" + authStub + "||" + text + "||" + JSON.stringify(location) + "||" + pendingMediaSignature();
   if (sig !== lastSubmitSig) {
     lastSubmitSig = sig;
     lastSubmitKey =
@@ -4460,6 +4536,7 @@ async function submitDemoReport() {
       body: JSON.stringify({
         text,
         locality,
+        location,
         authStub,
         idempotencyKey: lastSubmitKey,
       }),
@@ -4483,8 +4560,8 @@ async function submitDemoReport() {
 
     let uploadedCount = 0;
     const uploadErrors = [];
-    for (const slot of ["photo", "video_frame", "audio"]) {
-      const m = pendingMedia[slot];
+    for (const slot of ["video", "photo", "video_frame", "audio"]) {
+      const m = media[slot];
       if (!m) continue;
       out.textContent = "Загружаем вложение: " + m.filename + "…";
       try {
@@ -4495,12 +4572,13 @@ async function submitDemoReport() {
             headers: {
               "Content-Type": "application/json",
               "X-Track-Token": String(data.trackToken || ""),
+              "X-Attachment-Kind": m.kind,
             },
             body: JSON.stringify({
               kind: m.kind,
               filename: m.filename,
               mimeType: m.mimeType,
-              dataBase64: m.dataUrl,
+              dataBase64: m.file ? await blobToDataUrl(m.file) : m.dataUrl,
               originalSizeBytes: m.originalSizeBytes,
               exifStripped: m.exifStripped,
               durationSec: m.durationSec,
@@ -4511,7 +4589,7 @@ async function submitDemoReport() {
         );
         if (upRes.ok) {
           uploadedCount += 1;
-          pendingMedia[slot] = null;
+          if (pendingMedia[slot] === m) pendingMedia[slot] = null;
         } else {
           const upErr = await upRes.json().catch(() => ({}));
           uploadErrors.push(m.filename + ": " + (upErr.error || "ошибка загрузки"));
@@ -4525,19 +4603,24 @@ async function submitDemoReport() {
       if (!pendingMedia.audio && $("audioFile")) $("audioFile").value = "";
       renderMediaQueue();
     }
-    if (uploadErrors.length === 0) {
-      lastSubmitSig = "";
-      lastSubmitKey = "";
+    if (!pendingMedia.video) {
       if ($("preview")) $("preview").innerHTML = "";
       if ($("file")) $("file").value = "";
       clearVideoUrl();
+    }
+    if (!uploadErrors.length) {
+      lastSubmitSig = "";
+      lastSubmitKey = "";
+      reportPoint = null;
+      renderReportPoint();
     } else {
       lastSubmitSig =
-        locality + "||" + authStub + "||" + text + "||" + pendingMediaSignature();
+        locality + "||" + authStub + "||" + text + "||" + JSON.stringify(location) + "||" + pendingMediaSignature();
     }
 
     out.innerHTML =
-      '<div class="info"><b>Учебная заявка сохранена: ' +
+      '<div class="info"><b>' +
+      (uploadErrors.length ? "Не все вложения загружены. Заявка " : "Учебная заявка сохранена: ") +
       escapeHtml(data.id) +
       "</b><br>Код проверки статуса: <code>" +
       escapeHtml(data.trackToken) +
@@ -4552,7 +4635,7 @@ async function submitDemoReport() {
         ? "<br>Прикреплено файлов: <b>" + uploadedCount + "</b>"
         : "") +
       (uploadErrors.length
-        ? "<br>Не удалось загрузить: " + escapeHtml(uploadErrors.join("; "))
+        ? "<br>Не удалось загрузить: " + escapeHtml(uploadErrors.join("; ")) + "<br>Повторите отправку без изменения заявки, чтобы догрузить файлы."
         : "") +
       (data.duplicateCandidateId
         ? "<br>Найдена похожая учебная заявка: <b>" +

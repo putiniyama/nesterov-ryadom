@@ -153,6 +153,7 @@ class TestDatabaseAndRouting(unittest.TestCase):
                 # Повторная инициализация не дублирует данные
                 Database(db_path)
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM departments").fetchone()[0], 9)
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM publications").fetchone()[0], 11)
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM tickets").fetchone()[0], 2)
             finally:
                 conn.close()
@@ -164,6 +165,39 @@ class TestDatabaseAndRouting(unittest.TestCase):
                         "INSERT INTO ticket_history (ticket_id, actor, action, details, created_at) "
                         "VALUES ('NO-SUCH-ID', 'test', 'x', 'x', '2026-12-15T00:00:00Z')"
                     )
+
+    def test_import_16_migration_preserves_cms_edits_and_deletions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "legacy6.db"
+            db = Database(db_path)
+            # Имитируем старую БД (только 6 исходных публикаций + правка CMS в 56185)
+            with db.connect() as conn:
+                conn.execute(
+                    "DELETE FROM publications WHERE id IN ('56157','56119','55956','55947','55840')"
+                )
+                conn.execute(
+                    "DELETE FROM audit_log WHERE entity_type = 'migration' AND entity_id = 'import_2026_12_16'"
+                )
+                conn.execute(
+                    "UPDATE publications SET title = 'Правка CMS: Уварово' WHERE id = '56185'"
+                )
+
+            db2 = Database(db_path)
+            cat = db2.get_catalog()
+            by_id = {p["id"]: p for p in cat["publications"]}
+            self.assertEqual(len(cat["publications"]), 11)
+            self.assertEqual(by_id["56185"]["title"], "Правка CMS: Уварово")
+            self.assertIsNone(by_id["56157"]["validUntil"])
+
+            # Удаление и правка импортированных записей не откатываются при повторном запуске
+            db2.delete_publication("55840", actor="staff")
+            db2.update_publication("56157", {"title": "Правка CMS: Вознесенское"}, actor="staff")
+            db3 = Database(db_path)
+            cat3 = db3.get_catalog()
+            by_id3 = {p["id"]: p for p in cat3["publications"]}
+            self.assertEqual(len(cat3["publications"]), 10)
+            self.assertNotIn("55840", by_id3)
+            self.assertEqual(by_id3["56157"]["title"], "Правка CMS: Вознесенское")
 
     def test_deterministic_routing_rules(self) -> None:
         r_light = route_report("В Краснолесье у остановки третий вечер темно")

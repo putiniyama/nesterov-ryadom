@@ -297,6 +297,7 @@
       id: raw.id,
       idStr: String(raw.id ?? ""),
       text: String(raw.text ?? raw.message ?? ""),
+      location: raw.location,
       locality: String(raw.locality ?? raw.place ?? ""),
       status: String(raw.status ?? "new"),
       topic: String(raw.topic ?? ""),
@@ -1141,6 +1142,15 @@
     }
     $("detailMeta").textContent = metaParts.join(" · ");
     $("detailText").textContent = ticket.text || "—";
+    const point = $("detailPoint");
+    const { lat, lon } = ticket.location || {};
+    point.hidden = !Number.isFinite(lat) || !Number.isFinite(lon);
+    point.removeAttribute("href");
+    point.textContent = "";
+    if (!point.hidden) {
+      point.textContent = "Открыть место на Яндекс Картах · " + lat + ", " + lon + " ↗";
+      point.href = "https://yandex.ru/maps/?pt=" + lon + "," + lat + ",pm2rdm&z=17";
+    }
 
     const routingBox = $("detailRoutingBox");
     if (ticket.routingReason) {
@@ -1186,7 +1196,7 @@
     let attachmentsDeferred = false;
     if (attBox && attGrid) {
       if (attSig !== state.lastRenderedAttSig) {
-        const hasPlayingAudio = Array.from(attGrid.querySelectorAll("audio")).some(
+        const hasPlayingAudio = Array.from(attGrid.querySelectorAll("audio, video")).some(
           (a) => !a.paused && !a.ended,
         );
         const focusInsideAtts = Boolean(
@@ -1207,6 +1217,7 @@
               const kindLabel =
                 a.kind === "audio"
                   ? "Голосовое"
+                  : a.kind === "video" ? "Видео"
                   : a.kind === "video_frame"
                     ? "Кадр из видео"
                     : "Фото";
@@ -1220,7 +1231,7 @@
                 extras.push(fmtDuration(a.durationSec));
               }
               const cardClass =
-                a.kind === "audio" ? "adm-att-card is-audio" : "adm-att-card";
+                ["audio", "video"].includes(a.kind) ? "adm-att-card is-audio" : "adm-att-card";
               const transcript = String(a.transcript || "").trim();
               const audioExtraHtml = transcript
                 ? '<div class="adm-att-transcript"><strong>Расшифровка (проверьте по аудио):</strong><p>' +
@@ -1230,13 +1241,16 @@
                   ? '<div class="adm-att-stt-row"><button type="button" class="adm-btn-secondary adm-att-stt-btn" data-transcribe-att="' +
                     escapeHtml(String(a.id)) +
                     '">Расшифровать в текст</button><small class="adm-field-hint">Автоматическая расшифровка речи.</small></div>'
-                  : '<small class="adm-field-hint">Без расшифровки речи.</small>';
+                  : '<small class="adm-field-hint">Распознавание речи сейчас недоступно. Запись можно прослушать или скачать.</small>';
               const mediaHtml =
                 a.kind === "audio"
                   ? '<audio controls preload="metadata" src="' +
                     escapeHtml(url) +
                     '"></audio>' +
                     audioExtraHtml
+                  : a.kind === "video"
+                    ? '<video controls playsinline preload="metadata" width="100%" style="max-height:24rem" aria-label="Видео обращения" src="' +
+                      escapeHtml(url) + '"></video>'
                   : '<img src="' +
                     escapeHtml(url) +
                     '" alt="' +
@@ -2347,7 +2361,7 @@
       if ($("filterQuery")) $("filterQuery").value = "";
       const attGrid = $("detailAttachments");
       if (attGrid) {
-        attGrid.querySelectorAll("audio").forEach((a) => a.pause());
+        attGrid.querySelectorAll("audio, video").forEach((a) => a.pause());
         attGrid.innerHTML = "";
       }
       if ($("detailAttachmentsBox")) $("detailAttachmentsBox").hidden = true;
@@ -2492,7 +2506,7 @@
       if (state.selectedTicketId !== found.idStr) {
         const attGrid = $("detailAttachments");
         if (attGrid) {
-          attGrid.querySelectorAll("audio").forEach((a) => a.pause());
+          attGrid.querySelectorAll("audio, video").forEach((a) => a.pause());
           if (
             document.activeElement &&
             attGrid.contains(document.activeElement) &&

@@ -395,6 +395,58 @@ def check_engine(page, engine):
     page.keyboard.press("Escape")
     page.click('[data-place-chip="0"]')
 
+    # 10. Reference documents group ("Устав, бюджет и бланки"), 5 new publications, display-date order & clean copy
+    assert page.locator('footer a[href*="variants"]').count() == 0, (engine, "variants link left in footer")
+    assert "Прототип" in page.inner_text("footer")
+    page.locator('[data-go="docs"]:visible').first.click()
+    docs_txt = page.inner_text("#content")
+    assert "Постановления" in docs_txt and "Устав, бюджет и бланки" in docs_txt
+    assert page.locator('dialog [data-go^="doc"]').count() == 3
+    assert page.locator('dialog [data-go^="ref"]').count() == 3
+    for fq, expected_go in (("устав", "ref0"), ("бюджет", "ref1"), ("бланк", "ref2"), ("1526", "doc0")):
+        page.fill("#filter", fq)
+        assert page.locator(f'dialog [data-go="{expected_go}"]').count() == 1, (engine, "docs filter", fq)
+    page.fill("#filter", "")
+    assert page.evaluate("panel.scrollWidth <= panel.clientWidth + 1"), (engine, "docs 320px overflow")
+    page.keyboard.press("Escape")
+
+    for sq, expected_go, forbidden in (
+        ("устав", "ref0", "последняя редакция"),
+        ("бюджет", "ref1", "приём предложений открыт"),
+        ("бланк аукциона", "ref2", ""),
+        ("Вознесенское", "story6", ""),
+        ("39:08:010003:247", "story7", ""),
+        ("55947", "story8", ""),
+        ("Эффективные финансы", "story9", ""),
+        ("публичные слушания", "story10", "приём предложений открыт"),
+    ):
+        submit_query(page, sq)
+        assert page.locator(f'dialog [data-go="{expected_go}"]').count() == 1, (engine, "main search", sq)
+        page.click(f'dialog [data-go="{expected_go}"]')
+        txt = page.inner_text("dialog").lower()
+        if forbidden:
+            assert forbidden not in txt, (engine, sq, forbidden)
+        if expected_go == "story6":
+            assert page.locator('dialog [data-go="ref2"]').count() == 1, (engine, "56157 missing form link")
+        if expected_go == "story8":
+            assert page.locator('dialog [data-go="doc1"]').count() == 1, (engine, "55947 missing doc1 link")
+        if expected_go == "ref2":
+            assert page.locator('dialog [data-go="story6"]').count() == 1, (engine, "form missing 56157 link")
+            assert page.locator('dialog a[href="tel:+74014422898"]').count() == 1, (engine, "form missing land dept")
+        assert page.evaluate("panel.scrollWidth <= panel.clientWidth + 1"), (engine, expected_go, "overflow")
+        page.keyboard.press("Escape")
+
+    # News modal sorted by display date descending while preserving canonical story0..story10 indices
+    page.locator('[data-go="news"]:visible').first.click()
+    story_order = page.locator('dialog [data-go^="story"]').evaluate_all(
+        "els => els.map(b => b.dataset.go)"
+    )
+    assert story_order == [
+        "story0", "story1", "story2", "story6", "story7",
+        "story3", "story4", "story5", "story9", "story8", "story10",
+    ], (engine, "news display order", story_order)
+    page.keyboard.press("Escape")
+
     assert not requests, f"{engine} external requests: {requests}"
     assert not errors, f"{engine} JS errors: {errors}"
     print(f"  {engine} / search: OK", flush=True)

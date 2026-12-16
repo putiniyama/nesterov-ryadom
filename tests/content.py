@@ -69,6 +69,19 @@ with sync_playwright() as pw:
      page.click('dialog a[download]')
     assert save.value.path().read_bytes()==pdf.read_bytes()
    page.keyboard.press('Escape')
+  for n, (q, fname) in enumerate([('устав', 'charter'), ('бюджет', 'budget'), ('бланк', 'form')]):
+   page.fill('#query', q)
+   page.keyboard.press('Enter')
+   page.click('dialog [data-go="ref'+str(n)+'"]')
+   pdf=base/'files'/(fname+'.pdf')
+   if page_url== (base/'index.html').as_uri():
+    assert page.locator('dialog .doc-download').evaluate('(a)=>a.href') == pdf.as_uri()
+    assert pdf.read_bytes().startswith(b'%PDF')
+   else:
+    with page.expect_download() as save:
+     page.click('dialog a.doc-download[download]')
+    assert save.value.path().read_bytes()==pdf.read_bytes()
+   page.keyboard.press('Escape')
   ctx.set_offline(False)
   page.locator('.p-reception-card').click()
   if eng=='chromium':

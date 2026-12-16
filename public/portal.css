@@ -1954,15 +1954,21 @@ html.big .p-hot-copy strong {
 }
 .p-flag-block {
   gap: 12px;
+  flex: none;
 }
 .p-flag-block img {
   height: 24px;
   width: 36px;
 }
 .nation {
+  flex: none;
+  width: min-content;
   line-height: 1.24;
   font-size: 0.95rem;
-  width: 5.25rem;
+  white-space: normal;
+  overflow-wrap: normal;
+  word-break: normal;
+  hyphens: none;
 }
 .p-nav {
   max-width: 814px;
@@ -2177,6 +2183,11 @@ html.big .p-hot-copy strong {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+@media (max-width: 74rem) {
+  .nation {
+    display: none;
+  }
+}
 @media (max-width: 1120px) {
   .nation {
     display: none;
@@ -2325,7 +2336,7 @@ html.big .p-hot-copy strong {
     gap: 10px;
   }
 }
-html.big .nation,
+html:is(.big, .xl, .maxText, .spaced) .nation,
 html.big .region {
   display: none;
 }

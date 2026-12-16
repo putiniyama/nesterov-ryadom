@@ -6,6 +6,7 @@ Set WEBKIT_BIN=/path/to/pw_run.sh or RUN_WEBKIT=1 to include WebKit.
 """
 import base64
 from pathlib import Path
+import re
 import os
 import struct
 import sys
@@ -88,12 +89,31 @@ def run_e2e(page, engine, base_url):
     page.wait_for_function(
         "() => (document.getElementById('mediaQueue')?.innerText || '').includes('2/3')"
     )
+    sample = Path(__file__).parent / "fixtures" / "sample-demo.webm"
+    page.set_input_files("#file", str(sample))
+    assert "3/3" in page.inner_text("#mediaQueue")
+    page.evaluate("""() => Object.defineProperty(navigator, 'geolocation', {configurable:true, value:{
+        getCurrentPosition: ok => ok({coords:{latitude:54.63, longitude:22.57, accuracy:11}})
+    }})""")
+    page.click("#locateReport")
+    assert "22.57,54.63" in page.get_attribute("#pointMap", "href")
+    page.click("#pointRemove")
+    assert page.is_hidden("#pointMap")
+    page.click("#locateReport")
+    # Потеря связи при первой загрузке видео не должна создать вторую заявку.
+    page.route("**/attachments", lambda route: route.abort(), times=1)
+    page.click('dialog [data-go="submitDemoReport"]')
+    page.wait_for_selector("#crmResult .info")
+    partial = page.inner_text("#crmResult")
+    assert "Не все вложения" in partial and "sample-demo.webm" in partial, partial
+    assert "1/3" in page.inner_text("#mediaQueue")
     page.click('dialog [data-go="submitDemoReport"]')
     page.wait_for_selector("#crmResult .info")
     crm_txt = page.inner_text("#crmResult")
     assert "УЧ-2026-" in crm_txt, (engine, crm_txt)
     assert "УЧ-2026-0001" in crm_txt, (engine, "expected duplicate candidate")
-    assert "Прикреплено файлов: 2" in crm_txt, (engine, crm_txt)
+    assert "Прикреплено файлов: 1" in crm_txt, (engine, crm_txt)
+    assert re.search(r"УЧ-2026-\d+", crm_txt)[0] == re.search(r"УЧ-2026-\d+", partial)[0]
     assert "Госуслуги (демо-заглушка)" in crm_txt, (engine, crm_txt)
     ticket_id = page.input_value("#trackId")
     track_token = page.input_value("#trackToken")
@@ -125,6 +145,9 @@ def run_e2e(page, engine, base_url):
     page.fill("#loginPassword", "nesterov2026")
     page.click("#loginSubmitBtn")
     page.wait_for_selector("#workspaceView:not([hidden])")
+    admin_body = page.inner_text("body")
+    for jargon in ("SQLite", "(CRM", "(CMS", "python3 backend/server.py", "faster-whisper"):
+        assert jargon not in admin_body, (engine, "admin jargon left", jargon)
 
     # Verify CRM sorting modes & auto-refresh toggle
     page.select_option("#filterSort", "oldest")
@@ -144,6 +167,11 @@ def run_e2e(page, engine, base_url):
     page.wait_for_selector("#detailAttachmentsBox:not([hidden])")
     assert page.locator("#detailAttachments img").count() == 1, engine
     assert page.locator("#detailAttachments audio").count() == 1, engine
+    assert "22.57,54.63" in page.get_attribute("#detailPoint", "href")
+    video = page.locator("#detailAttachments video")
+    assert page.request.get(video.evaluate("v => v.src")).body() == sample.read_bytes()
+    if engine == "chromium":
+        page.wait_for_function("document.querySelector('#detailAttachments video').readyState >= 1")
     assert "Госуслуги (демо-заглушка)" in page.inner_text("#detailMeta"), engine
     # Verify 1-click duplicate candidate box and CSV export button
     page.wait_for_selector("#detailDupBox:not([hidden])")

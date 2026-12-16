@@ -12,7 +12,7 @@ server {
     ssl_certificate @CERT_DIR@/fullchain.pem;
     ssl_certificate_key @CERT_DIR@/privkey.pem;
 
-    client_max_body_size 1200k;
+    client_max_body_size 14m;
     add_header X-Robots-Tag "noindex, nofollow" always;
     # Request URLs can include private ticket tracking codes.
     access_log off;

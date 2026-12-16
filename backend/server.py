@@ -58,6 +58,7 @@ else:
 
 
 MAX_BODY_BYTES = 64 * 1024  # 64 КБ для текстовых JSON-запросов
+_VIDEO_UPLOAD = threading.BoundedSemaphore(1)
 MAX_MEDIA_BODY_BYTES = 1_200_000  # ~1.2 МБ для одного закодированного вложения (base64 до 800 КБ)
 DEFAULT_ADMIN_PASS = "nesterov2026"
 ADMIN_COOKIE_NAME = "nest_admin"
@@ -671,6 +672,7 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
             result, created = self.server.db.create_report(
                 text=body.get("text"),
                 locality=body.get("locality"),
+                location=body.get("location"),
                 idempotency_key=idem_key,
                 auth_stub=body.get("authStub"),
             )
@@ -695,25 +697,35 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
                         [("Retry-After", str(retry_after))],
                     )
                     return
-                body = self._read_json_body(max_bytes=MAX_MEDIA_BODY_BYTES)
-                idem_key = body.get("idempotencyKey")
-                if idem_key is None:
-                    header_idem = (self.headers.get("Idempotency-Key") or "").strip()
-                    if header_idem:
-                        idem_key = header_idem
-                meta, created = self.server.db.add_report_attachment(
-                    parts[0],
-                    token,
-                    kind=body.get("kind"),
-                    filename=body.get("filename"),
-                    mime_type=body.get("mimeType"),
-                    data_b64=body.get("dataBase64"),
-                    original_size_bytes=body.get("originalSizeBytes"),
-                    exif_stripped=bool(body.get("exifStripped", False)),
-                    duration_sec=body.get("durationSec"),
-                    transcript=body.get("transcript"),
-                    idempotency_key=idem_key,
-                )
+                video = self.headers.get("X-Attachment-Kind") == "video"
+                if video and not _VIDEO_UPLOAD.acquire(blocking=False):
+                    self._send_error_json(HTTPStatus.SERVICE_UNAVAILABLE, "Повторите загрузку видео через минуту.")
+                    return
+                try:
+                    body = self._read_json_body(max_bytes=14 * 1024 * 1024 if video else MAX_MEDIA_BODY_BYTES)
+                    if video and body.get("kind") != "video":
+                        raise BadRequestError("Ожидалось видео.")
+                    idem_key = body.get("idempotencyKey")
+                    if idem_key is None:
+                        header_idem = (self.headers.get("Idempotency-Key") or "").strip()
+                        if header_idem:
+                            idem_key = header_idem
+                    meta, created = self.server.db.add_report_attachment(
+                        parts[0],
+                        token,
+                        kind=body.get("kind"),
+                        filename=body.get("filename"),
+                        mime_type=body.get("mimeType"),
+                        data_b64=body.get("dataBase64"),
+                        original_size_bytes=body.get("originalSizeBytes"),
+                        exif_stripped=bool(body.get("exifStripped", False)),
+                        duration_sec=body.get("durationSec"),
+                        transcript=body.get("transcript"),
+                        idempotency_key=idem_key,
+                    )
+                finally:
+                    if video:
+                        _VIDEO_UPLOAD.release()
                 self._send_json(
                     HTTPStatus.CREATED if created else HTTPStatus.OK,
                     {"ok": True, "attachment": meta},
