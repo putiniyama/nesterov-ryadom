@@ -318,6 +318,13 @@ def run_e2e(page, engine, base_url):
 def run_pagination_check(page, engine: str, base_url: str, db: Database):
     for i in range(21):
         db.create_report(text=f"Учебная заявка для проверки пагинации № {i + 1}", locality="Нестеров")
+    with db.connect() as conn:
+        for i in range(18):
+            conn.execute(
+                "INSERT INTO audit_log (actor, entity_type, entity_id, action, details, created_at) "
+                "VALUES ('staff', 'ticket', ?, 'update', 'Проверка пагинации аудита', '2026-12-16T12:00:00Z')",
+                (f"УЧ-2026-{i + 1:04d}",),
+            )
     page.set_viewport_size(dict(width=1280, height=900))
     page.goto(base_url + "/admin", wait_until="networkidle")
     page.wait_for_selector("#workspaceView:not([hidden])")
