@@ -6,6 +6,7 @@ on:
     branches:
       - feature/municipal-portal
     paths:
+      - ".github/workflows/deploy.yml"
       - "backend/**"
       - "public/**"
       - "data/**"
