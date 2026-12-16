@@ -46,6 +46,8 @@
     departments: "Отдел",
     guide: "Гид по округу",
     guides: "Гид по округу",
+    broadcast: "Эфир / ВКС",
+    broadcast_question: "Вопрос к эфиру",
     auth: "Вход",
     session: "Сессия",
     admin: "Кабинет",
@@ -90,6 +92,8 @@
     documents: [],
     departments: [],
     guides: [],
+    broadcast: null,
+    broadcastQuestions: [],
     auditLog: [],
     editingPubId: null,
     editingGuideId: null,
@@ -1010,6 +1014,11 @@
     state.guides = Array.isArray(data.guides)
       ? data.guides.map(normalizeGuide)
       : [];
+    state.broadcast =
+      data.broadcast && typeof data.broadcast === "object" ? data.broadcast : null;
+    state.broadcastQuestions = Array.isArray(data.broadcastQuestions)
+      ? data.broadcastQuestions
+      : [];
     const rawAudit = Array.isArray(data.auditLog)
       ? data.auditLog
       : Array.isArray(data.audit_log)
@@ -1020,6 +1029,7 @@
     renderDepartmentSelects();
     renderPublications();
     renderGuides();
+    renderBroadcast();
     renderDocuments();
     renderDepartments();
     renderAuditLog();
@@ -2601,6 +2611,178 @@
     }
   }
 
+  /* ---------- Отрисовка CMS («Эфиры и ВКС») ---------- */
+
+  function describeStreamUrl(raw) {
+    const clean = String(raw || "").trim();
+    if (!clean) {
+      return "Без ссылки на главной отобразится карточка анонса без кнопки плеера.";
+    }
+    try {
+      const u = new URL(clean);
+      if (u.protocol !== "https:") return "Используйте ссылку, начинающуюся с https://.";
+      const host = u.hostname.toLowerCase();
+      if (
+        ((host === "vk.com" || host === "vkvideo.ru" || host === "vk.ru") &&
+          (/^\/video-?\d+_\d+/.test(u.pathname) ||
+            (u.pathname === "/video_ext.php" && u.searchParams.get("oid") && u.searchParams.get("id")))) ||
+        (host === "rutube.ru" &&
+          /^\/(?:video|live\/video|play\/embed)\/[0-9a-f]{16,}/i.test(u.pathname)) ||
+        ((host === "ok.ru" || host === "m.ok.ru") &&
+          /^\/(?:video|live|videoembed)\/\d+/.test(u.pathname)) ||
+        host === "youtu.be" ||
+        ((host === "youtube.com" || host === "www.youtube.com" || host === "www.youtube-nocookie.com") &&
+          (u.searchParams.get("v") || /^\/(?:embed|live)\/[\w-]{6,}/.test(u.pathname))) ||
+        (host === "meet.jit.si" && u.pathname.length > 1)
+      ) {
+        return "Встраивается прямо на страницу — плеер загрузится только после клика жителя (без лишних запросов при открытии сайта).";
+      }
+      return "Откроется как кнопка перехода на внешнюю площадку («Подключиться» / «Смотреть»).";
+    } catch {
+      return "Проверьте формат ссылки (должна начинаться с https://).";
+    }
+  }
+
+  function renderBroadcast() {
+    const cfg = state.broadcast;
+    if (cfg && $("bcStatus")) {
+      $("bcStatus").value = cfg.status || "archive";
+      $("bcTitle").value = cfg.title || "";
+      $("bcSpeaker").value = cfg.speaker || "";
+      $("bcScheduledAt").value = cfg.scheduledAt || "";
+      $("bcSummary").value = cfg.summary || "";
+      $("bcStreamUrl").value = cfg.streamUrl || "";
+      $("bcPlatformLabel").value = cfg.platformLabel || "";
+      $("bcQuestionsOpen").checked = cfg.questionsOpen !== false;
+      if ($("bcUrlHint")) $("bcUrlHint").textContent = describeStreamUrl(cfg.streamUrl);
+    }
+
+    const listEl = $("bqList");
+    if (!listEl) return;
+    const items = state.broadcastQuestions;
+    const newCount = items.filter((q) => q.status === "new").length;
+    if ($("tabBroadcastCount")) $("tabBroadcastCount").textContent = String(newCount);
+    if ($("bqListMeta")) {
+      $("bqListMeta").textContent =
+        items.length === 0
+          ? "Вопросов к эфиру пока нет"
+          : "Всего вопросов: " + items.length + " · новых: " + newCount;
+    }
+    if (items.length === 0) {
+      listEl.innerHTML =
+        '<div class="adm-card adm-empty-box"><p>Входящих вопросов пока нет. Когда жители отправят вопрос из блока эфира на главной, он появится здесь.</p></div>';
+      return;
+    }
+
+    listEl.innerHTML = items
+      .map((q) => {
+        const badge =
+          q.status === "answered"
+            ? '<span class="adm-badge adm-badge-published">Отвечен</span>'
+            : q.status === "hidden"
+              ? '<span class="adm-badge adm-badge-hidden">Скрыт</span>'
+              : '<span class="adm-badge adm-badge-valid">Новый</span>';
+        const author = q.authorName ? " · " + escapeHtml(q.authorName) : "";
+        return (
+          '<article class="adm-pub-card">' +
+          '<div class="adm-pub-badges">' +
+          badge +
+          '<span class="adm-badge adm-badge-cat">' +
+          escapeHtml(q.locality || "Весь округ") +
+          "</span>" +
+          '<span class="adm-pub-date">#' +
+          escapeHtml(String(q.id)) +
+          author +
+          (q.createdAt ? " · " + escapeHtml(formatDateTime(q.createdAt)) : "") +
+          "</span></div>" +
+          '<p class="adm-pub-summary">' +
+          escapeHtml(q.question) +
+          "</p>" +
+          '<div class="adm-pub-actions">' +
+          (q.status !== "answered"
+            ? '<button type="button" class="adm-btn-secondary" data-bq-action="answered" data-bq-id="' +
+              escapeHtml(String(q.id)) +
+              '">Отвечен</button>'
+            : '<button type="button" class="adm-btn-secondary" data-bq-action="new" data-bq-id="' +
+              escapeHtml(String(q.id)) +
+              '">В новые</button>') +
+          (q.status !== "hidden"
+            ? '<button type="button" class="adm-btn-secondary" data-bq-action="hidden" data-bq-id="' +
+              escapeHtml(String(q.id)) +
+              '">Скрыть</button>'
+            : '<button type="button" class="adm-btn-secondary" data-bq-action="new" data-bq-id="' +
+              escapeHtml(String(q.id)) +
+              '">Вернуть</button>') +
+          '<button type="button" class="adm-btn-danger" data-bq-action="delete" data-bq-id="' +
+          escapeHtml(String(q.id)) +
+          '">Удалить</button>' +
+          "</div></article>"
+        );
+      })
+      .join("");
+  }
+
+  async function handleBroadcastSubmit(e) {
+    e.preventDefault();
+    const statusEl = $("bcFormStatus");
+    const submitBtn = $("bcSubmitBtn");
+    const payload = {
+      status: $("bcStatus").value,
+      title: $("bcTitle").value.trim(),
+      speaker: $("bcSpeaker").value.trim(),
+      scheduledAt: $("bcScheduledAt").value.trim(),
+      summary: $("bcSummary").value.trim(),
+      streamUrl: $("bcStreamUrl").value.trim(),
+      platformLabel: $("bcPlatformLabel").value.trim(),
+      questionsOpen: $("bcQuestionsOpen").checked,
+    };
+    if (payload.title.length < 3) {
+      setStatusMessage(statusEl, "Укажите заголовок эфира (минимум 3 символа).", true);
+      $("bcTitle").focus();
+      return;
+    }
+    submitBtn.disabled = true;
+    setStatusMessage(statusEl, "Сохранение настроек…");
+    try {
+      const resp = await apiRequest("/api/admin/broadcast", {
+        method: "PATCH",
+        body: payload,
+      });
+      if (resp && resp.broadcast) state.broadcast = resp.broadcast;
+      await loadContent({ silent: true });
+      setStatusMessage(statusEl, "Настройки трансляции сохранены и обновлены на главной.");
+    } catch (err) {
+      if (err instanceof AuthError) return;
+      setStatusMessage(statusEl, err.message || "Не удалось сохранить настройки.", true);
+    } finally {
+      submitBtn.disabled = false;
+    }
+  }
+
+  async function handleBroadcastQuestionAction(qid, action) {
+    const statusEl = $("bqActionStatus");
+    setStatusMessage(statusEl, "Обновление вопроса…");
+    try {
+      if (action === "delete") {
+        await apiRequest("/api/admin/broadcast/questions/" + encodeURIComponent(qid), {
+          method: "DELETE",
+        });
+        await loadContent({ silent: true });
+        setStatusMessage(statusEl, "Вопрос #" + qid + " удалён.");
+      } else {
+        await apiRequest("/api/admin/broadcast/questions/" + encodeURIComponent(qid), {
+          method: "PATCH",
+          body: { status: action },
+        });
+        await loadContent({ silent: true });
+        setStatusMessage(statusEl, "Статус вопроса #" + qid + " обновлён.");
+      }
+    } catch (err) {
+      if (err instanceof AuthError) return;
+      setStatusMessage(statusEl, err.message || "Не удалось обновить вопрос.", true);
+    }
+  }
+
   /* ---------- Отрисовка CMS («Документы и отделы») ---------- */
 
   function renderDocuments() {
@@ -3062,6 +3244,8 @@
       state.documents = [];
       state.departments = [];
       state.guides = [];
+      state.broadcast = null;
+      state.broadcastQuestions = [];
       state.auditLog = [];
       state.editingGuideId = null;
       state.guideFilterLocality = "";
@@ -3463,6 +3647,36 @@
         if (action === "edit") startEditGuide(guideId);
         else if (action === "toggle") handleToggleGuide(guideId);
         else if (action === "delete") handleDeleteGuide(guideId);
+      });
+    }
+
+    // CMS: Прямые эфиры и видеоконференции
+    if ($("bcStreamUrl")) {
+      $("bcStreamUrl").addEventListener("input", (e) => {
+        if ($("bcUrlHint")) $("bcUrlHint").textContent = describeStreamUrl(e.target.value);
+      });
+    }
+    if ($("broadcastForm")) {
+      $("broadcastForm").addEventListener("submit", handleBroadcastSubmit);
+    }
+    if ($("refreshBroadcastBtn")) {
+      $("refreshBroadcastBtn").addEventListener("click", async () => {
+        setStatusMessage($("bqActionStatus"), "");
+        try {
+          await loadContent();
+          setStatusMessage($("bqActionStatus"), "Данные эфира и вопросы обновлены.");
+        } catch (err) {
+          if (!(err instanceof AuthError)) {
+            setStatusMessage($("bqActionStatus"), err.message, true);
+          }
+        }
+      });
+    }
+    if ($("bqList")) {
+      $("bqList").addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-bq-action]");
+        if (!btn) return;
+        handleBroadcastQuestionAction(btn.dataset.bqId, btn.dataset.bqAction);
       });
     }
 

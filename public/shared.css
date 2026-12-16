@@ -420,6 +420,63 @@ html.dark .body::-webkit-scrollbar-thumb:hover {
   font-size: 1.02rem;
 }
 
+.live-iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #000000;
+}
+
+.live-dialog-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  margin: 12px 0 16px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #10262b;
+  border: 1px solid #355259;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 16px;
+  text-align: center;
+  color: #ffffff;
+}
+
+.live-dialog-stage.is-loaded {
+  padding: 0;
+  display: block;
+}
+
+.live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 3px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  background: #e4f0ed;
+  color: #163b34;
+  margin-bottom: 6px;
+}
+
+.live-pill.is-live {
+  background: #b42318;
+  color: #ffffff;
+}
+
+.live-pill.is-scheduled {
+  background: #fae8be;
+  color: #603800;
+}
+
 .body input[type="file"] {
   font-size: 0.92rem;
   padding: 10px;

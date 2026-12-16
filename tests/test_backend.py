@@ -1610,5 +1610,72 @@ class TestCmsGuides(BackendTestBase):
         self.assertEqual(len(content_after["guides"]), 5)
 
 
+class TestBroadcastAndQuestions(BackendTestBase):
+    def test_broadcast_config_and_questions_lifecycle(self) -> None:
+        status, _, cat = self.request_json("GET", "/api/catalog")
+        self.assertEqual(status, 200)
+        self.assertEqual(cat["broadcast"]["status"], "archive")
+        self.assertTrue(cat["broadcast"]["questionsOpen"])
+        self.assertNotIn("broadcastQuestions", cat)
+
+        # Public GET of questions is blocked
+        status, _, _ = self.request_json("GET", "/api/broadcast/questions")
+        self.assertEqual(status, 405)
+
+        # Submit a public question
+        status, _, created = self.request_json(
+            "POST",
+            "/api/broadcast/questions",
+            payload={"question": "Когда отремонтируют фонари в Токаревке?", "locality": "Токаревка", "authorName": "Иван"},
+        )
+        self.assertEqual(status, 201)
+        qid = created["id"]
+
+        # Unauthenticated PATCH blocked
+        status, _, _ = self.request_json("PATCH", "/api/admin/broadcast", payload={"status": "live"})
+        self.assertEqual(status, 401)
+
+        _, _, login = self.request_json("POST", "/api/admin/login", payload={"password": self.admin_password})
+        auth = {"X-Admin-Token": login["token"]}
+
+        # Invalid URL rejected
+        for bad in ("http://vk.com/video-1_2", "javascript:alert(1)", "https://ok.ru/a b"):
+            status, _, _ = self.request_json("PATCH", "/api/admin/broadcast", payload={"streamUrl": bad}, headers=auth)
+            self.assertEqual(status, 400, bad)
+
+        # Switch to live + close questions
+        status, _, upd = self.request_json(
+            "PATCH",
+            "/api/admin/broadcast",
+            payload={
+                "status": "live",
+                "title": "Онлайн-встреча по ЖКХ",
+                "streamUrl": "https://vkvideo.ru/video-12345_67890",
+                "questionsOpen": False,
+            },
+            headers=auth,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(upd["broadcast"]["status"], "live")
+        self.assertFalse(upd["broadcast"]["questionsOpen"])
+
+        # Closed questions rejected with 409
+        status, _, _ = self.request_json(
+            "POST", "/api/broadcast/questions", payload={"question": "Ещё один вопрос к эфиру?"}
+        )
+        self.assertEqual(status, 409)
+
+        # Moderate & delete question in admin
+        _, _, content = self.request_json("GET", "/api/admin/content", headers=auth)
+        self.assertTrue(any(q["id"] == qid and q["locality"] == "Токаревка" for q in content["broadcastQuestions"]))
+        status, _, q_upd = self.request_json(
+            "PATCH", f"/api/admin/broadcast/questions/{qid}", payload={"status": "answered"}, headers=auth
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(q_upd["question"]["status"], "answered")
+        status, _, _ = self.request_json("DELETE", f"/api/admin/broadcast/questions/{qid}", headers=auth)
+        self.assertEqual(status, 200)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -645,6 +645,33 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, self.server.db.get_catalog())
             return
 
+        # 2c. POST /api/broadcast/questions (публичная подача вопроса к эфиру; список закрыт)
+        if raw_path in ("/api/broadcast/questions", "/api/broadcast/questions/"):
+            if method != "POST":
+                self._send_error_json(
+                    HTTPStatus.METHOD_NOT_ALLOWED,
+                    "Публичный список вопросов недоступен. Используйте POST.",
+                    [("Allow", "POST")],
+                )
+                return
+            client_ip = self.client_address[0] if self.client_address else "unknown"
+            allowed, retry_after = self.server.rate_limiter.allow(client_ip)
+            if not allowed:
+                self._send_error_json(
+                    HTTPStatus.TOO_MANY_REQUESTS,
+                    f"Слишком много отправок (лимит {self.server.rate_limiter.max_requests} в минуту). Повторите через {retry_after} с.",
+                    [("Retry-After", str(retry_after))],
+                )
+                return
+            body = self._read_json_body()
+            created_q = self.server.db.create_broadcast_question(
+                question=body.get("question", ""),
+                locality=body.get("locality", "Весь округ"),
+                author_name=body.get("authorName", body.get("author_name", "")),
+            )
+            self._send_json(HTTPStatus.CREATED, {"ok": True, **created_q})
+            return
+
         # 3. POST /api/reports (публичного GET-списка чужих заявок НЕТ)
         if raw_path in ("/api/reports", "/api/reports/"):
             if method != "POST":
@@ -1010,6 +1037,41 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
                 if method == "DELETE":
                     deleted_guide_id = self.server.db.delete_guide(guide_id, actor=actor)
                     self._send_json(HTTPStatus.OK, {"ok": True, "deleted": deleted_guide_id})
+                    return
+                self._send_error_json(
+                    HTTPStatus.METHOD_NOT_ALLOWED,
+                    "Разрешены только PATCH и DELETE.",
+                    [("Allow", "PATCH, DELETE")],
+                )
+                return
+
+            # 7. CMS: PATCH /api/admin/broadcast
+            if raw_path in ("/api/admin/broadcast", "/api/admin/broadcast/"):
+                if method != "PATCH":
+                    self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только PATCH.", [("Allow", "PATCH")])
+                    return
+                body = self._read_json_body()
+                updated_bcast = self.server.db.update_broadcast(body, actor=actor)
+                self._send_json(HTTPStatus.OK, {"ok": True, "broadcast": updated_bcast})
+                return
+
+            # 7. CMS: PATCH / DELETE /api/admin/broadcast/questions/<qid>
+            raw_bq_id = self._extract_single_segment(raw_path, "/api/admin/broadcast/questions/")
+            if raw_bq_id is not None:
+                try:
+                    bq_id = int(raw_bq_id)
+                except ValueError as exc:
+                    raise ValidationError("Идентификатор вопроса должен быть целым числом.") from exc
+                if method == "PATCH":
+                    body = self._read_json_body()
+                    updated_q = self.server.db.update_broadcast_question(
+                        bq_id, body.get("status", ""), actor=actor
+                    )
+                    self._send_json(HTTPStatus.OK, {"ok": True, "question": updated_q})
+                    return
+                if method == "DELETE":
+                    deleted_q = self.server.db.delete_broadcast_question(bq_id, actor=actor)
+                    self._send_json(HTTPStatus.OK, {"ok": True, "deleted": deleted_q})
                     return
                 self._send_error_json(
                     HTTPStatus.METHOD_NOT_ALLOWED,

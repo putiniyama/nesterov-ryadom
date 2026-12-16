@@ -285,7 +285,7 @@
                 <div class="chief-links">
                   <button data-go="head">
                     Личный приём <i data-icon="arrow"></i></button
-                  ><button data-go="live">
+                  ><button data-go="live" id="chiefLiveBtn">
                     <i data-icon="radio"></i> Эфиры
                   </button>
                 </div>
@@ -348,6 +348,79 @@
         </div>
       </section>
 
+      <section
+        class="p-band-white p-border-top"
+        id="liveBand"
+        aria-labelledby="liveBandTitle"
+      >
+        <div class="p-wrap">
+          <div class="p-live-card" id="liveCard" data-live-status="archive">
+            <div class="p-live-copy">
+              <div class="p-live-kicker-row">
+                <span class="p-live-badge" id="liveStatusBadge"
+                  ><span class="p-live-dot" aria-hidden="true"></span
+                  ><span id="liveStatusText">Запись эфира</span></span
+                >
+                <span class="p-live-meta" id="liveScheduledText"
+                  >7 августа 2026 года · 32 минуты 31 секунда · ЦУР
+                  Калининградской области</span
+                >
+              </div>
+              <h2 id="liveBandTitle">Прямая линия с Алексеем Родиным</h2>
+              <p class="p-live-speaker" id="liveSpeakerText">
+                Алексей Владимирович Родин · глава администрации
+              </p>
+              <p class="p-live-summary" id="liveSummaryText">
+                Темы эфира — водоснабжение и ремонт дорог в Нестеровском
+                муниципальном округе.
+              </p>
+              <div class="p-live-actions" id="liveActions">
+                <a
+                  class="p-live-btn-primary"
+                  href="https://ok.ru/nesterovonline/topic/158157030489559"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  >Смотреть запись в Одноклассниках<span class="sr-only">
+                    (откроется в новой вкладке)</span
+                  ></a
+                >
+                <button
+                  type="button"
+                  class="p-live-btn-secondary"
+                  data-go="live"
+                >
+                  Подробнее и вопрос к эфиру
+                </button>
+              </div>
+            </div>
+            <div class="p-live-stage" id="liveStage">
+              <div class="p-live-poster">
+                <img
+                  class="p-live-avatar"
+                  src="assets/rodin.jpg"
+                  alt=""
+                  width="64"
+                  height="76"
+                />
+                <span class="p-live-stage-label" id="liveStageLabel"
+                  >Прямой эфир · Одноклассники</span
+                >
+                <a
+                  class="p-live-play-btn"
+                  href="https://ok.ru/nesterovonline/topic/158157030489559"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  ><span class="p-live-play-ic" aria-hidden="true">▶</span>
+                  Открыть запись<span class="sr-only">
+                    (откроется в новой вкладке)</span
+                  ></a
+                >
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <section class="p-band-gray" aria-labelledby="srvTitle">
         <div class="p-wrap">
           <div class="p-sec-head">
@@ -373,7 +446,7 @@
             <button class="act p-srv-card" data-go="report">
               <span class="p-srv-ic brick" data-icon="write"></span>
               <strong>Подать обращение</strong>
-              <small>Черновик, вложения и переход в приёмную</small>
+              <small>Черновик, фото, видео и голосовое</small>
               <span class="p-srv-go"
                 >Подготовить <i data-icon="right"></i
               ></span>

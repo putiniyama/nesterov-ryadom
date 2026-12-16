@@ -1842,6 +1842,13 @@ html.dark textarea::placeholder {
   max-width: 340px;
 }
 
+.adm-field-hint {
+  font-size: 0.84rem;
+  line-height: 1.4;
+  color: var(--muted);
+  margin: 4px 0 0;
+}
+
 .adm-guide-thumb {
   display: block;
   width: 100%;

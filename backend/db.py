@@ -81,6 +81,19 @@ IMPORT_16_UPDATED_AT = "2026-12-16T00:00:00Z"
 IMPORT_16_MIGRATION_ID = "import_2026_12_16"
 IMPORT_16_PUB_IDS = ("56157", "56119", "55956", "55947", "55840")
 GUIDES_MIGRATION_ID = "seed_guides_2026_12_16"
+BROADCAST_MIGRATION_ID = "seed_broadcast_2026_12_16"
+VALID_BROADCAST_STATUSES = ("live", "scheduled", "archive", "hidden")
+VALID_QUESTION_STATUSES = ("new", "answered", "hidden")
+DEFAULT_BROADCAST: dict[str, Any] = {
+    "status": "archive",
+    "title": "Прямая линия с Алексеем Родиным",
+    "speaker": "Алексей Владимирович Родин · глава администрации",
+    "scheduled_at": "7 августа 2026 года · 32 минуты 31 секунда · ЦУР Калининградской области",
+    "summary": "Темы эфира — водоснабжение и ремонт дорог в Нестеровском муниципальном округе.",
+    "stream_url": "https://ok.ru/nesterovonline/topic/158157030489559",
+    "platform_label": "Одноклассники",
+    "questions_open": 1,
+}
 SEED_GUIDES: tuple[dict[str, Any], ...] = (
     {
         "locality": "Весь округ",
@@ -1095,6 +1108,28 @@ CREATE TABLE IF NOT EXISTS guides (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS broadcast_config (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    status TEXT NOT NULL DEFAULT 'archive' CHECK (status IN ('live', 'scheduled', 'archive', 'hidden')),
+    title TEXT NOT NULL,
+    speaker TEXT NOT NULL DEFAULT '',
+    scheduled_at TEXT NOT NULL DEFAULT '',
+    summary TEXT NOT NULL DEFAULT '',
+    stream_url TEXT NOT NULL DEFAULT '',
+    platform_label TEXT NOT NULL DEFAULT '',
+    questions_open INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS broadcast_questions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    author_name TEXT NOT NULL DEFAULT '',
+    locality TEXT NOT NULL DEFAULT 'Весь округ',
+    question TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'answered', 'hidden')),
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS tickets (
     id TEXT PRIMARY KEY,
     track_token TEXT NOT NULL,
@@ -1147,6 +1182,7 @@ CREATE INDEX IF NOT EXISTS idx_ticket_attachments_ticket_id ON ticket_attachment
 CREATE INDEX IF NOT EXISTS idx_tickets_status ON tickets(status);
 CREATE INDEX IF NOT EXISTS idx_publications_order ON publications(published, sort_order, updated_at);
 CREATE INDEX IF NOT EXISTS idx_guides_locality ON guides(locality, published, is_primary DESC, sort_order, id);
+CREATE INDEX IF NOT EXISTS idx_broadcast_questions_id ON broadcast_questions(id DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_log_id ON audit_log(id DESC);
 """
 
@@ -1228,6 +1264,47 @@ class Database:
                 self._seed_initial_data(conn)
             self._ensure_import_16_publications(conn)
             self._ensure_seed_guides(conn)
+            self._ensure_seed_broadcast(conn)
+
+    def _ensure_seed_broadcast(self, conn: sqlite3.Connection) -> None:
+        """Гарантирует наличие единственной записи настроек эфира/ВКС без перезаписи правок."""
+        row = conn.execute("SELECT 1 FROM broadcast_config WHERE id = 1").fetchone()
+        if row is not None:
+            return
+        conn.execute(
+            """
+            INSERT INTO broadcast_config (
+                id, status, title, speaker, scheduled_at, summary,
+                stream_url, platform_label, questions_open, updated_at
+            )
+            VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                DEFAULT_BROADCAST["status"],
+                DEFAULT_BROADCAST["title"],
+                DEFAULT_BROADCAST["speaker"],
+                DEFAULT_BROADCAST["scheduled_at"],
+                DEFAULT_BROADCAST["summary"],
+                DEFAULT_BROADCAST["stream_url"],
+                DEFAULT_BROADCAST["platform_label"],
+                DEFAULT_BROADCAST["questions_open"],
+                SEED_UPDATED_AT,
+            ),
+        )
+        done = conn.execute(
+            "SELECT 1 FROM audit_log WHERE entity_type = 'migration' AND entity_id = ? LIMIT 1",
+            (BROADCAST_MIGRATION_ID,),
+        ).fetchone()
+        if done is None:
+            self._write_audit(
+                conn,
+                actor="system",
+                entity_type="migration",
+                entity_id=BROADCAST_MIGRATION_ID,
+                action="seed",
+                details="Инициализация блока прямых эфиров и видеоконференций.",
+                created_at=IMPORT_16_UPDATED_AT,
+            )
 
     def _ensure_seed_guides(self, conn: sqlite3.Connection) -> None:
         """Однократно заполняет стартовые 6 карточек гида без перезаписи правок CMS."""
@@ -1545,6 +1622,43 @@ class Database:
         }
 
     @staticmethod
+    def _serialize_broadcast(row: sqlite3.Row | None) -> dict[str, Any]:
+        if row is None:
+            return {
+                "status": DEFAULT_BROADCAST["status"],
+                "title": DEFAULT_BROADCAST["title"],
+                "speaker": DEFAULT_BROADCAST["speaker"],
+                "scheduledAt": DEFAULT_BROADCAST["scheduled_at"],
+                "summary": DEFAULT_BROADCAST["summary"],
+                "streamUrl": DEFAULT_BROADCAST["stream_url"],
+                "platformLabel": DEFAULT_BROADCAST["platform_label"],
+                "questionsOpen": bool(DEFAULT_BROADCAST["questions_open"]),
+                "updatedAt": SEED_UPDATED_AT,
+            }
+        return {
+            "status": row["status"],
+            "title": row["title"],
+            "speaker": row["speaker"],
+            "scheduledAt": row["scheduled_at"],
+            "summary": row["summary"],
+            "streamUrl": row["stream_url"],
+            "platformLabel": row["platform_label"],
+            "questionsOpen": bool(row["questions_open"]),
+            "updatedAt": row["updated_at"],
+        }
+
+    @staticmethod
+    def _serialize_broadcast_question(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "id": int(row["id"]),
+            "authorName": row["author_name"],
+            "locality": row["locality"],
+            "question": row["question"],
+            "status": row["status"],
+            "createdAt": row["created_at"],
+        }
+
+    @staticmethod
     def _serialize_audit_entry(row: sqlite3.Row) -> dict[str, Any]:
         return {
             "id": int(row["id"]),
@@ -1599,6 +1713,7 @@ class Database:
                 ORDER BY is_primary DESC, sort_order ASC, id ASC
                 """
             ).fetchall()
+            bcast_row = conn.execute("SELECT * FROM broadcast_config WHERE id = 1").fetchone()
 
         pub_rows.sort(
             key=lambda r: (
@@ -1612,12 +1727,14 @@ class Database:
         documents = [self._serialize_document(r) for r in doc_rows]
         publications = [self._serialize_publication(r, today) for r in pub_rows]
         guides = [self._serialize_guide(r) for r in guide_rows]
+        broadcast = self._serialize_broadcast(bcast_row)
 
         all_timestamps = (
             [d["updatedAt"] for d in departments]
             + [d["updatedAt"] for d in documents]
             + [p["updatedAt"] for p in publications]
             + [g["updatedAt"] for g in guides]
+            + [broadcast["updatedAt"]]
         )
         updated_at = max(all_timestamps) if all_timestamps else SEED_UPDATED_AT
         return {
@@ -1625,6 +1742,7 @@ class Database:
             "documents": documents,
             "publications": publications,
             "guides": guides,
+            "broadcast": broadcast,
             "updatedAt": updated_at,
         }
 
@@ -2897,6 +3015,10 @@ class Database:
                     id ASC
                 """
             ).fetchall()
+            bcast_row = conn.execute("SELECT * FROM broadcast_config WHERE id = 1").fetchone()
+            bq_rows = conn.execute(
+                "SELECT * FROM broadcast_questions ORDER BY id DESC LIMIT 200"
+            ).fetchall()
             audit_rows = conn.execute(
                 "SELECT * FROM audit_log ORDER BY id DESC LIMIT 50"
             ).fetchall()
@@ -2914,6 +3036,8 @@ class Database:
             "documents": [self._serialize_document(r) for r in doc_rows],
             "departments": [self._serialize_department(r) for r in dept_rows],
             "guides": [self._serialize_guide(r) for r in guide_rows],
+            "broadcast": self._serialize_broadcast(bcast_row),
+            "broadcastQuestions": [self._serialize_broadcast_question(r) for r in bq_rows],
             "auditLog": [self._serialize_audit_entry(r) for r in audit_rows],
         }
 
@@ -3681,3 +3805,225 @@ class Database:
                 created_at=now,
             )
         return guide_id
+
+    # ------------------------------------------------------------------
+    # Прямые эфиры, видеоконференции и вопросы жителей
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _validate_stream_url(val: Any) -> str:
+        if val is None or val == "":
+            return ""
+        if not isinstance(val, str):
+            raise ValidationError("Ссылка на эфир должна быть строкой https:// или пустой.")
+        if any(ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F for ch in val):
+            raise ValidationError("Ссылка на эфир содержит недопустимые символы.")
+        clean = val.strip()
+        if not clean:
+            return ""
+        if len(clean) > 2000 or any(ch in "\"'<>" or ch.isspace() for ch in clean):
+            raise ValidationError("Некорректная ссылка на эфир (используйте https:// без пробелов и кавычек).")
+        parts = urlsplit(clean)
+        if parts.scheme.lower() != "https" or not parts.netloc:
+            raise ValidationError("Ссылка на эфир должна начинаться с https://.")
+        return clean
+
+    def update_broadcast(self, updates: dict[str, Any], actor: str = "staff") -> dict[str, Any]:
+        with self._lock, self.connect() as conn:
+            self._ensure_seed_broadcast(conn)
+            cur = conn.execute("SELECT * FROM broadcast_config WHERE id = 1").fetchone()
+            new_status = cur["status"]
+            new_title = cur["title"]
+            new_speaker = cur["speaker"]
+            new_scheduled = cur["scheduled_at"]
+            new_summary = cur["summary"]
+            new_url = cur["stream_url"]
+            new_platform = cur["platform_label"]
+            new_q_open = int(cur["questions_open"])
+            touched = False
+            changes: list[str] = []
+
+            if "status" in updates:
+                val = str(updates["status"] or "").strip()
+                if val not in VALID_BROADCAST_STATUSES:
+                    raise ValidationError("Недопустимый статус эфира (live, scheduled, archive, hidden).")
+                touched = True
+                if val != new_status:
+                    new_status = val
+                    changes.append(f"статус={val}")
+
+            if "title" in updates:
+                val = updates["title"]
+                if not isinstance(val, str) or len(val.strip()) < 3 or len(val.strip()) > 200:
+                    raise ValidationError("Заголовок эфира обязателен (3–200 символов).")
+                touched = True
+                if val.strip() != new_title:
+                    new_title = val.strip()
+                    changes.append("заголовок")
+
+            if "speaker" in updates:
+                val = updates["speaker"] or ""
+                if not isinstance(val, str) or len(val.strip()) > 200:
+                    raise ValidationError("Поле спикера должно быть строкой до 200 символов.")
+                touched = True
+                if val.strip() != new_speaker:
+                    new_speaker = val.strip()
+                    changes.append("спикер")
+
+            sched_key = "scheduledAt" if "scheduledAt" in updates else ("scheduled_at" if "scheduled_at" in updates else None)
+            if sched_key is not None:
+                val = updates[sched_key] or ""
+                if not isinstance(val, str) or len(val.strip()) > 200:
+                    raise ValidationError("Поле даты/времени должно быть строкой до 200 символов.")
+                touched = True
+                if val.strip() != new_scheduled:
+                    new_scheduled = val.strip()
+                    changes.append("дата/время")
+
+            if "summary" in updates:
+                val = updates["summary"] or ""
+                if not isinstance(val, str) or len(val.strip()) > 1000:
+                    raise ValidationError("Описание эфира должно быть строкой до 1000 символов.")
+                touched = True
+                if val.strip() != new_summary:
+                    new_summary = val.strip()
+                    changes.append("описание")
+
+            url_key = "streamUrl" if "streamUrl" in updates else ("stream_url" if "stream_url" in updates else None)
+            if url_key is not None:
+                clean_url = self._validate_stream_url(updates[url_key])
+                touched = True
+                if clean_url != new_url:
+                    new_url = clean_url
+                    changes.append("ссылка")
+
+            plat_key = "platformLabel" if "platformLabel" in updates else ("platform_label" if "platform_label" in updates else None)
+            if plat_key is not None:
+                val = updates[plat_key] or ""
+                if not isinstance(val, str) or len(val.strip()) > 80:
+                    raise ValidationError("Название площадки должно быть строкой до 80 символов.")
+                touched = True
+                if val.strip() != new_platform:
+                    new_platform = val.strip()
+                    changes.append("площадка")
+
+            q_key = "questionsOpen" if "questionsOpen" in updates else ("questions_open" if "questions_open" in updates else None)
+            if q_key is not None:
+                clean_q = self._validate_published(updates[q_key])
+                touched = True
+                if clean_q != new_q_open:
+                    new_q_open = clean_q
+                    changes.append("вопросы=" + ("открыты" if clean_q else "закрыты"))
+
+            if not touched:
+                raise ValidationError("Не переданы поля для обновления настроек эфира.")
+
+            now = now_utc_iso()
+            conn.execute(
+                """
+                UPDATE broadcast_config
+                SET status = ?, title = ?, speaker = ?, scheduled_at = ?, summary = ?,
+                    stream_url = ?, platform_label = ?, questions_open = ?, updated_at = ?
+                WHERE id = 1
+                """,
+                (
+                    new_status, new_title, new_speaker, new_scheduled, new_summary,
+                    new_url, new_platform, new_q_open, now,
+                ),
+            )
+            self._write_audit(
+                conn,
+                actor=actor,
+                entity_type="broadcast",
+                entity_id="1",
+                action="update",
+                details=(
+                    f"Обновлён блок эфира/ВКС ({', '.join(changes)})."
+                    if changes
+                    else "Подтверждены настройки блока эфира/ВКС."
+                ),
+                created_at=now,
+            )
+            row = conn.execute("SELECT * FROM broadcast_config WHERE id = 1").fetchone()
+        return self._serialize_broadcast(row)
+
+    def create_broadcast_question(
+        self,
+        *,
+        question: str,
+        locality: str = "Весь округ",
+        author_name: str = "",
+    ) -> dict[str, Any]:
+        if not isinstance(question, str):
+            raise ValidationError("Введите текст вопроса.")
+        clean_q = question.strip()
+        if len(clean_q) < 5 or len(clean_q) > 1000:
+            raise ValidationError("Текст вопроса должен содержать от 5 до 1000 символов.")
+        clean_loc = (locality or "Весь округ").strip() if isinstance(locality, str) else "Весь округ"
+        if not clean_loc:
+            clean_loc = "Весь округ"
+        if len(clean_loc) > 120:
+            raise ValidationError("Название населённого пункта слишком длинное.")
+        clean_author = (author_name or "").strip() if isinstance(author_name, str) else ""
+        if len(clean_author) > 100:
+            raise ValidationError("Имя должно быть не длиннее 100 символов.")
+
+        now = now_utc_iso()
+        with self._lock, self.connect() as conn:
+            self._ensure_seed_broadcast(conn)
+            cfg = conn.execute("SELECT questions_open, status FROM broadcast_config WHERE id = 1").fetchone()
+            if not cfg or not int(cfg["questions_open"]) or cfg["status"] == "hidden":
+                raise ConflictError("Приём вопросов к эфиру сейчас закрыт.")
+            cur = conn.execute(
+                """
+                INSERT INTO broadcast_questions (author_name, locality, question, status, created_at)
+                VALUES (?, ?, ?, 'new', ?)
+                """,
+                (clean_author, clean_loc, clean_q, now),
+            )
+            qid = int(cur.lastrowid)
+        return {
+            "id": qid,
+            "locality": clean_loc,
+            "createdAt": now,
+        }
+
+    def update_broadcast_question(self, qid: int, status: str, actor: str = "staff") -> dict[str, Any]:
+        clean = str(status or "").strip()
+        if clean not in VALID_QUESTION_STATUSES:
+            raise ValidationError("Недопустимый статус вопроса (new, answered, hidden).")
+        now = now_utc_iso()
+        with self._lock, self.connect() as conn:
+            existing = conn.execute("SELECT id, status FROM broadcast_questions WHERE id = ?", (qid,)).fetchone()
+            if existing is None:
+                raise NotFoundError(f"Вопрос #{qid} не найден.")
+            conn.execute("UPDATE broadcast_questions SET status = ? WHERE id = ?", (clean, qid))
+            self._write_audit(
+                conn,
+                actor=actor,
+                entity_type="broadcast_question",
+                entity_id=str(qid),
+                action="update",
+                details=f"Статус вопроса к эфиру #{qid}: {existing['status']} → {clean}.",
+                created_at=now,
+            )
+            row = conn.execute("SELECT * FROM broadcast_questions WHERE id = ?", (qid,)).fetchone()
+        return self._serialize_broadcast_question(row)
+
+    def delete_broadcast_question(self, qid: int, actor: str = "staff") -> int:
+        now = now_utc_iso()
+        with self._lock, self.connect() as conn:
+            existing = conn.execute("SELECT id FROM broadcast_questions WHERE id = ?", (qid,)).fetchone()
+            if existing is None:
+                raise NotFoundError(f"Вопрос #{qid} не найден.")
+            conn.execute("DELETE FROM broadcast_questions WHERE id = ?", (qid,))
+            self._write_audit(
+                conn,
+                actor=actor,
+                entity_type="broadcast_question",
+                entity_id=str(qid),
+                action="delete",
+                details=f"Удалён вопрос к эфиру #{qid}.",
+                created_at=now,
+            )
+        return qid

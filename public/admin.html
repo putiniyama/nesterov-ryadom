@@ -227,6 +227,19 @@
               <button
                 type="button"
                 role="tab"
+                id="tab-broadcast"
+                class="adm-tab"
+                aria-selected="false"
+                aria-controls="panel-broadcast"
+                data-tab="broadcast"
+                tabindex="-1"
+              >
+                <span>Эфиры и ВКС</span>
+                <span class="adm-tab-badge" id="tabBroadcastCount">0</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
                 id="tab-directory"
                 class="adm-tab"
                 aria-selected="false"
@@ -939,6 +952,166 @@
 
                   <p
                     id="guideFormStatus"
+                    class="adm-status"
+                    role="status"
+                    aria-live="polite"
+                  ></p>
+                </form>
+              </section>
+            </div>
+          </section>
+
+          <!-- Вкладка 4: Прямые эфиры и видеоконференции -->
+          <section
+            id="panel-broadcast"
+            class="adm-panel"
+            role="tabpanel"
+            aria-labelledby="tab-broadcast"
+            hidden
+          >
+            <div class="adm-sec-head">
+              <div>
+                <h2>Прямые эфиры и видеоконференции</h2>
+                <p class="adm-sec-sub">
+                  Управление блоком трансляции на главной странице и входящими
+                  вопросами жителей к эфиру.
+                </p>
+              </div>
+              <div class="adm-btn-row">
+                <button
+                  type="button"
+                  class="adm-btn-secondary"
+                  id="refreshBroadcastBtn"
+                >
+                  Обновить
+                </button>
+              </div>
+            </div>
+
+            <div class="adm-cms-grid">
+              <div class="adm-cms-list-col">
+                <div class="adm-list-meta" id="bqListMeta" role="status">
+                  Загрузка вопросов…
+                </div>
+                <p
+                  id="bqActionStatus"
+                  class="adm-status"
+                  role="status"
+                  aria-live="polite"
+                ></p>
+                <div class="adm-pub-list" id="bqList"></div>
+              </div>
+
+              <section
+                class="adm-card adm-editor-card"
+                id="broadcastEditorCard"
+                aria-labelledby="broadcastFormTitle"
+              >
+                <h3 id="broadcastFormTitle">Настройки трансляции</h3>
+                <form id="broadcastForm" class="adm-form" novalidate>
+                  <div class="adm-field">
+                    <label for="bcStatus">Статус на главной</label>
+                    <select id="bcStatus" name="status">
+                      <option value="live">В эфире (LIVE)</option>
+                      <option value="scheduled">Запланирован</option>
+                      <option value="archive">Архив (запись эфира)</option>
+                      <option value="hidden">Скрыть блок с главной</option>
+                    </select>
+                  </div>
+
+                  <div class="adm-field">
+                    <label for="bcTitle">Заголовок эфира или ВКС</label>
+                    <input
+                      id="bcTitle"
+                      name="title"
+                      type="text"
+                      required
+                      maxlength="200"
+                      placeholder="Например, Прямая линия с главой администрации"
+                    />
+                  </div>
+
+                  <div class="adm-field">
+                    <label for="bcSpeaker">Спикер / ведущий</label>
+                    <input
+                      id="bcSpeaker"
+                      name="speaker"
+                      type="text"
+                      maxlength="200"
+                      placeholder="Алексей Владимирович Родин · глава администрации"
+                    />
+                  </div>
+
+                  <div class="adm-field">
+                    <label for="bcScheduledAt">Дата, время и формат</label>
+                    <input
+                      id="bcScheduledAt"
+                      name="scheduledAt"
+                      type="text"
+                      maxlength="200"
+                      placeholder="Например, 18 декабря 2026, 15:00 · прямой эфир"
+                    />
+                  </div>
+
+                  <div class="adm-field">
+                    <label for="bcSummary">Темы и краткое описание</label>
+                    <textarea
+                      id="bcSummary"
+                      name="summary"
+                      rows="3"
+                      maxlength="1000"
+                      placeholder="О чём пойдёт речь на встрече или трансляции"
+                    ></textarea>
+                  </div>
+
+                  <div class="adm-field">
+                    <label for="bcStreamUrl">Ссылка на эфир / видеоконференцию (https://)</label>
+                    <input
+                      id="bcStreamUrl"
+                      name="streamUrl"
+                      type="url"
+                      maxlength="2000"
+                      placeholder="https://vkvideo.ru/... или https://telemost.yandex.ru/..."
+                    />
+                    <p class="adm-field-hint" id="bcUrlHint">
+                      VK Видео, Rutube, OK (видео), YouTube и Jitsi откроются плеером по клику. Телемост, Контур.Толк, Сферум и записи постов — кнопкой перехода.
+                    </p>
+                  </div>
+
+                  <div class="adm-field">
+                    <label for="bcPlatformLabel">Название площадки (необязательно)</label>
+                    <input
+                      id="bcPlatformLabel"
+                      name="platformLabel"
+                      type="text"
+                      maxlength="80"
+                      placeholder="Например, VK Видео, Одноклассники, Яндекс Телемост"
+                    />
+                  </div>
+
+                  <div class="adm-field">
+                    <label class="adm-check" for="bcQuestionsOpen">
+                      <input
+                        id="bcQuestionsOpen"
+                        name="questionsOpen"
+                        type="checkbox"
+                        checked
+                      />
+                      <span>Принимать вопросы жителей к эфиру</span>
+                    </label>
+                  </div>
+
+                  <div class="adm-btn-row">
+                    <button
+                      type="submit"
+                      class="adm-btn-primary"
+                      id="bcSubmitBtn"
+                    >
+                      Сохранить настройки
+                    </button>
+                  </div>
+                  <p
+                    id="bcFormStatus"
                     class="adm-status"
                     role="status"
                     aria-live="polite"

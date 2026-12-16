@@ -263,6 +263,18 @@ let loc = 0,
   lastSearchQuery = "",
   apiReady = false,
   catalogGuides = null,
+  broadcastConfig = {
+    status: "archive",
+    title: "Прямая линия с Алексеем Родиным",
+    speaker: "Алексей Владимирович Родин · глава администрации",
+    scheduledAt:
+      "7 августа 2026 года · 32 минуты 31 секунда · ЦУР Калининградской области",
+    summary:
+      "Темы эфира — водоснабжение и ремонт дорог в Нестеровском муниципальном округе.",
+    streamUrl: "https://ok.ru/nesterovonline/topic/158157030489559",
+    platformLabel: "Одноклассники",
+    questionsOpen: true,
+  },
   sttReady = false,
   sttEngine = "",
   isTranscribing = false,
@@ -1684,6 +1696,216 @@ function currentGuide() {
   return fallback;
 }
 
+function resolveBroadcastEmbed(rawUrl) {
+  const clean = safeLink(rawUrl);
+  if (!clean || clean === "#" || !clean.startsWith("https://")) return null;
+  try {
+    const u = new URL(clean);
+    const host = u.hostname.toLowerCase();
+    if (host === "vk.com" || host === "vkvideo.ru" || host === "vk.ru") {
+      const m = u.pathname.match(/^\/video(-?\d+)_(\d+)/);
+      if (m) {
+        return {
+          embedUrl: "https://vk.com/video_ext.php?oid=" + m[1] + "&id=" + m[2] + "&hd=2",
+          platform: "VK Видео",
+          isVks: false,
+        };
+      }
+      if (u.pathname === "/video_ext.php") {
+        const oid = u.searchParams.get("oid");
+        const id = u.searchParams.get("id");
+        if (oid && id && /^-?\d+$/.test(oid) && /^\d+$/.test(id)) {
+          return {
+            embedUrl: "https://vk.com/video_ext.php?oid=" + oid + "&id=" + id + "&hd=2",
+            platform: "VK Видео",
+            isVks: false,
+          };
+        }
+      }
+    }
+    if (host === "rutube.ru") {
+      const m = u.pathname.match(/^\/(?:video|live\/video|play\/embed)\/([0-9a-f]{16,})/i);
+      if (m) {
+        return {
+          embedUrl: "https://rutube.ru/play/embed/" + m[1] + "/",
+          platform: "Rutube",
+          isVks: false,
+        };
+      }
+    }
+    if (host === "ok.ru" || host === "m.ok.ru") {
+      const m = u.pathname.match(/^\/(?:video|live|videoembed)\/(\d+)/);
+      if (m) {
+        return {
+          embedUrl: "https://ok.ru/videoembed/" + m[1],
+          platform: "Одноклассники",
+          isVks: false,
+        };
+      }
+    }
+    if (host === "youtu.be") {
+      const vid = u.pathname.slice(1).split("/")[0];
+      if (/^[\w-]{6,20}$/.test(vid)) {
+        return {
+          embedUrl: "https://www.youtube-nocookie.com/embed/" + vid,
+          platform: "YouTube",
+          isVks: false,
+        };
+      }
+    }
+    if (host === "youtube.com" || host === "www.youtube.com" || host === "www.youtube-nocookie.com") {
+      let vid = u.searchParams.get("v") || "";
+      if (!vid) {
+        const m = u.pathname.match(/^\/(?:embed|live)\/([\w-]{6,20})/);
+        if (m) vid = m[1];
+      }
+      if (/^[\w-]{6,20}$/.test(vid)) {
+        return {
+          embedUrl: "https://www.youtube-nocookie.com/embed/" + vid,
+          platform: "YouTube",
+          isVks: false,
+        };
+      }
+    }
+    if (host === "meet.jit.si") {
+      const room = u.pathname.replace(/^\/+/, "").split("/")[0];
+      if (room && /^[A-Za-z0-9._-]{3,100}$/.test(room)) {
+        return {
+          embedUrl: "https://meet.jit.si/" + room + "#config.prejoinPageEnabled=true",
+          platform: "Jitsi Meet",
+          isVks: true,
+        };
+      }
+    }
+  } catch {}
+  return null;
+}
+
+function broadcastStatusLabel(status) {
+  if (status === "live") return "В эфире";
+  if (status === "scheduled") return "Запланирован";
+  return "Запись эфира";
+}
+
+function mountBroadcastIframe(stageEl, embed, title) {
+  if (!stageEl || !embed) return;
+  const iframe = document.createElement("iframe");
+  iframe.className = "live-iframe";
+  iframe.src = embed.embedUrl;
+  iframe.title = title || "Трансляция";
+  iframe.loading = "eager";
+  iframe.referrerPolicy = "strict-origin-when-cross-origin";
+  iframe.allowFullscreen = true;
+  iframe.setAttribute(
+    "allow",
+    embed.isVks
+      ? "camera; microphone; fullscreen; display-capture; autoplay"
+      : "autoplay; fullscreen; picture-in-picture; encrypted-media",
+  );
+  iframe.setAttribute(
+    "sandbox",
+    "allow-scripts allow-same-origin allow-presentation allow-popups allow-forms",
+  );
+  stageEl.innerHTML = "";
+  stageEl.classList.add("is-loaded");
+  stageEl.appendChild(iframe);
+}
+
+function renderHomepageBroadcast() {
+  const band = $("liveBand");
+  const card = $("liveCard");
+  if (!band || !card) return;
+  const cfg = broadcastConfig;
+  const status = cfg && cfg.status ? cfg.status : "archive";
+  const chiefBtn = $("chiefLiveBtn");
+  if (chiefBtn) chiefBtn.classList.toggle("is-live", status === "live");
+  if (status === "hidden") {
+    band.hidden = true;
+    return;
+  }
+  band.hidden = false;
+  card.setAttribute("data-live-status", status);
+  if ($("liveStatusText")) $("liveStatusText").textContent = broadcastStatusLabel(status);
+  if ($("liveScheduledText")) $("liveScheduledText").textContent = cfg.scheduledAt || "";
+  if ($("liveBandTitle")) $("liveBandTitle").textContent = cfg.title || "Прямой эфир";
+  const spEl = $("liveSpeakerText");
+  if (spEl) {
+    spEl.textContent = cfg.speaker || "";
+    spEl.hidden = !cfg.speaker;
+  }
+  const sumEl = $("liveSummaryText");
+  if (sumEl) {
+    sumEl.textContent = cfg.summary || "";
+    sumEl.hidden = !cfg.summary;
+  }
+
+  const streamUrl = safeLink(cfg.streamUrl);
+  const hasUrl = streamUrl && streamUrl !== "#" && streamUrl.startsWith("https://");
+  const embed = hasUrl ? resolveBroadcastEmbed(streamUrl) : null;
+  const platform = cfg.platformLabel || (embed ? embed.platform : "");
+  const primaryLabel = embed
+    ? embed.isVks
+      ? "Подключиться в плеере"
+      : status === "live"
+        ? "Смотреть эфир здесь"
+        : "Включить плеер"
+    : status === "live"
+      ? "Подключиться к эфиру" + (platform ? " · " + platform : "")
+      : status === "scheduled"
+        ? "Открыть страницу эфира" + (platform ? " · " + platform : "")
+        : "Смотреть запись" + (platform ? " · " + platform : "");
+
+  const actionsEl = $("liveActions");
+  if (actionsEl) {
+    const primaryHtml = embed
+      ? '<button type="button" class="p-live-btn-primary" id="livePlayBtn">' +
+        escapeHtml(primaryLabel) +
+        "</button>"
+      : hasUrl
+        ? '<a class="p-live-btn-primary" href="' +
+          escapeHtml(streamUrl) +
+          '" target="_blank" rel="noopener noreferrer">' +
+          escapeHtml(primaryLabel) +
+          '<span class="sr-only"> (откроется в новой вкладке)</span></a>'
+        : "";
+    actionsEl.innerHTML =
+      primaryHtml +
+      '<button type="button" class="p-live-btn-secondary" data-go="live">' +
+      (cfg.questionsOpen && apiReady ? "Задать вопрос к эфиру" : "Подробнее об эфире") +
+      "</button>";
+  }
+
+  const stageEl = $("liveStage");
+  if (stageEl && !stageEl.classList.contains("is-loaded")) {
+    const stageCaption =
+      (status === "live" ? "Прямой эфир" : status === "scheduled" ? "Анонс ВКС" : "Запись") +
+      (platform ? " · " + platform : "");
+    const triggerHtml = embed
+      ? '<button type="button" class="p-live-play-btn" id="liveStagePlayBtn"><span class="p-live-play-ic" aria-hidden="true">▶</span> ' +
+        escapeHtml(embed.isVks ? "Войти в конференцию" : "Загрузить плеер") +
+        "</button>"
+      : hasUrl
+        ? '<a class="p-live-play-btn" href="' +
+          escapeHtml(streamUrl) +
+          '" target="_blank" rel="noopener noreferrer"><span class="p-live-play-ic" aria-hidden="true">▶</span> ' +
+          escapeHtml(status === "live" ? "Подключиться" : status === "scheduled" ? "Открыть ссылку" : "Открыть запись") +
+          '<span class="sr-only"> (откроется в новой вкладке)</span></a>'
+        : '<button type="button" class="p-live-play-btn" data-go="live">Подробнее</button>';
+    stageEl.innerHTML =
+      '<div class="p-live-poster">' +
+      '<img class="p-live-avatar" src="assets/rodin.jpg" alt="" width="58" height="58">' +
+      '<span class="p-live-stage-label">' +
+      escapeHtml(stageCaption) +
+      "</span>" +
+      triggerHtml +
+      "</div>";
+  }
+
+  const onPlay = () => mountBroadcastIframe($("liveStage"), embed, cfg.title);
+  if ($("livePlayBtn")) $("livePlayBtn").onclick = onPlay;
+  if ($("liveStagePlayBtn")) $("liveStagePlayBtn").onclick = onPlay;
+}
+
 function extraGuidesForPlace(placeName) {
   if (!Array.isArray(catalogGuides)) return [];
   const normPlace = normalizeText(placeName);
@@ -2948,7 +3170,7 @@ function directory(initialQuery = "") {
 
   show(
     "Контакты отделов",
-    '<label for="dept">Отдел или тема</label><input id="dept" type="search" placeholder="Например, дороги"><p class="note">Администрация · Нестеров, ул. Черняховского, 20 · факс +7 (40144) 2-22-55 · <a href="mailto:admnesterov@gov39.ru">admnesterov@gov39.ru</a></p><p id="deptStatus" class="sub" role="status"></p><div id="phones">' +
+    '<label for="dept">Отдел или тема</label><input id="dept" type="search" placeholder="Например, дороги"><p class="note">Администрация · Нестеров, ул. Черняховского, 20 · факс +7 (40144) 2-22-55 · admnesterov@gov39.ru</p><p id="deptStatus" class="sub" role="status"></p><div id="phones">' +
       departments.map(contact).join("") +
       "</div>" +
       row("reception", "График личного приёма", "1-й и 3-й вторник с 14:00 · запись 2-12-35") +
@@ -4765,22 +4987,145 @@ function go(k, photoIndex) {
       return downloadPendingMedia("video_frame");
     case "dlMediaAudio":
       return downloadPendingMedia("audio");
-    case "live":
-      return show(
-        "Эфиры главы администрации",
-        '<p class="sub">7 августа 2026 года · 32 минуты 31 секунда · ЦУР Калининградской области</p>' +
-          "<h3>Прямая линия с Алексеем Родиным</h3>" +
-          "<p>Темы эфира — водоснабжение и ремонт дорог в Нестеровском округе.</p>" +
-          ext(
-            "https://ok.ru/nesterovonline/topic/158157030489559",
-            "Смотреть запись в Одноклассниках",
-          ) +
-          ext(
-            "https://ok.ru/nesterovonline",
-            "Сообщество округа в Одноклассниках",
-          ) +
+    case "live": {
+      const cfg = broadcastConfig;
+      const status = cfg && cfg.status && cfg.status !== "hidden" ? cfg.status : "archive";
+      const streamUrl = safeLink(cfg.streamUrl);
+      const hasUrl = streamUrl && streamUrl !== "#" && streamUrl.startsWith("https://");
+      const embed = hasUrl ? resolveBroadcastEmbed(streamUrl) : null;
+      const platform = cfg.platformLabel || (embed ? embed.platform : "");
+      const archiveUrl = "https://ok.ru/nesterovonline/topic/158157030489559";
+      const isArchiveActive = streamUrl === archiveUrl;
+
+      const stageHtml = embed
+        ? '<div class="live-dialog-stage" id="dialogLiveStage">' +
+          '<span class="p-live-stage-label">' +
+          escapeHtml((platform || "Плеер") + " · загружается по нажатию") +
+          "</span>" +
+          '<button type="button" class="p-live-play-btn" id="dialogLivePlayBtn"><span class="p-live-play-ic" aria-hidden="true">▶</span> ' +
+          escapeHtml(embed.isVks ? "Войти в конференцию" : "Включить плеер") +
+          "</button></div>"
+        : "";
+
+      const selectedPlace = currentPlaceName();
+      const locOpts = allSettlementNames()
+        .map(
+          (name) =>
+            '<option value="' +
+            escapeHtml(name) +
+            '"' +
+            (name === selectedPlace ? " selected" : "") +
+            ">" +
+            escapeHtml(name) +
+            "</option>",
+        )
+        .join("");
+
+      const questionFormHtml =
+        apiReady && cfg.questionsOpen !== false
+          ? '<section class="search-block search-appeal" style="margin-top:18px">' +
+            '<h3 class="search-label">Задать вопрос к эфиру</h3>' +
+            '<label for="bqLocality">Населённый пункт</label>' +
+            '<select id="bqLocality">' +
+            locOpts +
+            "</select>" +
+            '<label for="bqAuthor">Имя (необязательно)</label>' +
+            '<input id="bqAuthor" type="text" maxlength="100" placeholder="Например, Алексей">' +
+            '<label for="bqText">Ваш вопрос</label>' +
+            '<textarea id="bqText" rows="3" maxlength="1000" placeholder="Кратко сформулируйте вопрос к следующему эфиру"></textarea>' +
+            '<button type="button" class="primary" id="bqSubmitBtn">Отправить вопрос</button>' +
+            '<p class="note">Демо-режим: вопрос сохраняется на сервере прототипа и не передаётся в официальную канцелярию. Не указывайте реальные персональные данные.</p>' +
+            '<div id="bqStatus" role="status"></div>' +
+            "</section>"
+          : "";
+
+      const archiveHtml = !isArchiveActive
+        ? '<section class="dept" style="margin-top:16px"><h3>Предыдущий эфир · 7 августа 2026 года</h3>' +
+          '<p class="note">Прямая линия с Алексеем Родиным (32 минуты 31 секунда · ЦУР Калининградской области). Темы эфира — водоснабжение и ремонт дорог в Нестеровском округе.</p>' +
+          ext(archiveUrl, "Смотреть запись в Одноклассниках") +
+          "</section>"
+        : "";
+
+      show(
+        "Эфиры и видеоконференции",
+        '<span class="live-pill' +
+          (status === "live" ? " is-live" : status === "scheduled" ? " is-scheduled" : "") +
+          '">' +
+          escapeHtml(broadcastStatusLabel(status)) +
+          "</span>" +
+          (cfg.scheduledAt ? '<p class="sub">' + escapeHtml(cfg.scheduledAt) + "</p>" : "") +
+          "<h3>" +
+          escapeHtml(cfg.title || "Прямая линия с Алексеем Родиным") +
+          "</h3>" +
+          (cfg.speaker ? '<p class="note"><b>' + escapeHtml(cfg.speaker) + "</b></p>" : "") +
+          (cfg.summary ? "<p>" + escapeHtml(cfg.summary) + "</p>" : "") +
+          stageHtml +
+          (hasUrl
+            ? ext(
+                streamUrl,
+                isArchiveActive
+                  ? "Смотреть запись в Одноклассниках"
+                  : (status === "live" ? "Подключиться к эфиру" : status === "scheduled" ? "Открыть страницу эфира" : "Смотреть запись") +
+                      (platform ? " (" + platform + ")" : ""),
+              )
+            : "") +
+          ext("https://ok.ru/nesterovonline", "Сообщество округа в Одноклассниках") +
+          questionFormHtml +
+          archiveHtml +
           cards([report, people]),
       );
+
+      if (embed && $("dialogLivePlayBtn")) {
+        $("dialogLivePlayBtn").onclick = () =>
+          mountBroadcastIframe($("dialogLiveStage"), embed, cfg.title);
+      }
+      if ($("bqSubmitBtn")) {
+        $("bqSubmitBtn").onclick = async () => {
+          const btn = $("bqSubmitBtn");
+          const out = $("bqStatus");
+          const question = ($("bqText").value || "").trim();
+          if (question.length < 5) {
+            out.innerHTML = '<p class="note">Напишите вопрос (минимум 5 символов).</p>';
+            $("bqText").focus();
+            return;
+          }
+          btn.disabled = true;
+          out.innerHTML = '<p class="note">Отправка вопроса…</p>';
+          try {
+            const res = await fetch("/api/broadcast/questions", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                question,
+                locality: $("bqLocality").value || currentPlaceName(),
+                authorName: ($("bqAuthor").value || "").trim(),
+              }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+              out.innerHTML =
+                '<p class="note">' +
+                escapeHtml(data.error || "Не удалось отправить вопрос.") +
+                "</p>";
+              return;
+            }
+            $("bqText").value = "";
+            out.innerHTML =
+              '<div class="info"><b>Вопрос принят (#' +
+              escapeHtml(String(data.id)) +
+              ")</b><br>Населённый пункт: " +
+              escapeHtml(data.locality || "Весь округ") +
+              ".</div>";
+          } catch {
+            out.innerHTML =
+              '<p class="note">Не удалось связаться с сервером. Попробуйте позже.</p>';
+          } finally {
+            btn.disabled = false;
+          }
+        };
+      }
+      return;
+    }
     case "photo": {
       const card = document.querySelectorAll(".p-place-card")[photoIndex];
       if (!card) return;
@@ -5743,11 +6088,16 @@ async function hydrateFromApi() {
       catalogGuides = cat.guides.filter((g) => g && g.published !== false);
       sync();
     }
+    if (cat.broadcast && typeof cat.broadcast === "object") {
+      broadcastConfig = { ...broadcastConfig, ...cat.broadcast };
+      renderHomepageBroadcast();
+    }
   } catch {
     apiReady = false;
   }
 }
 
+renderHomepageBroadcast();
 hydrateFromApi();
 
 /* Variant B: Real-photo city gallery switcher (01 / 02 / 03) */
