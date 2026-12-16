@@ -2187,6 +2187,12 @@ html.big .p-hot-copy strong {
   .nation {
     display: none;
   }
+  .p-brand-copy strong {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    line-height: 1.12;
+  }
 }
 @media (max-width: 1120px) {
   .nation {
