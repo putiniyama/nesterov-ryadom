@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import base64
 import http.client
 import json
 import os
@@ -723,6 +724,222 @@ class TestAdminAuthCRMAndCMS(BackendTestBase):
         self.assertIn(("publication", "delete"), audit_pairs)
         self.assertIn(("document", "update"), audit_pairs)
         self.assertIn(("department", "update"), audit_pairs)
+
+
+class TestAttachmentsSortingAndAuthStub(BackendTestBase):
+    def _admin_headers(self) -> dict[str, str]:
+        status, _, data = self.request_json(
+            "POST",
+            "/api/admin/login",
+            payload={"password": self.admin_password},
+        )
+        self.assertEqual(status, 200)
+        return {"X-Admin-Token": data["token"]}
+
+    @staticmethod
+    def _tiny_wav() -> bytes:
+        # Минимальный валидный RIFF/WAVE заголовок (44 байта + 4 байта тишины)
+        import struct
+        data = b"\x00\x00\x00\x00"
+        return (
+            b"RIFF"
+            + struct.pack("<I", 36 + len(data))
+            + b"WAVEfmt "
+            + struct.pack("<IHHIIHH", 16, 1, 1, 8000, 16000, 2, 16)
+            + b"data"
+            + struct.pack("<I", len(data))
+            + data
+        )
+
+    @staticmethod
+    def _tiny_jpeg() -> bytes:
+        return b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9"
+
+    def test_auth_stub_attachments_security_and_sorting(self) -> None:
+        # Недопустимый authStub → 400
+        status, _, _ = self.request_json(
+            "POST",
+            "/api/reports",
+            payload={"text": "Тестовое обращение про дорогу", "authStub": "evil_provider"},
+        )
+        self.assertEqual(status, 400)
+
+        # Заявка с валидной заглушкой Госуслуг
+        status, _, created = self.request_json(
+            "POST",
+            "/api/reports",
+            payload={
+                "text": "В Ясной Поляне нужна справка из архива",
+                "locality": "Ясная Поляна",
+                "authStub": "gosuslugi_stub",
+            },
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(created["authStub"], "gosuslugi_stub")
+        self.assertIn("заглушка", created["authStubLabel"].lower())
+        tid = created["id"]
+        tok = created["trackToken"]
+        tid_enc = quote(tid, safe="")
+
+        jpeg_b64 = "data:image/jpeg;base64," + base64.b64encode(self._tiny_jpeg()).decode("ascii")
+        wav_b64 = base64.b64encode(self._tiny_wav()).decode("ascii")
+
+        # Неверный токен → 403
+        status, _, _ = self.request_json(
+            "POST",
+            f"/api/reports/{tid_enc}/attachments?token=wrong",
+            payload={"kind": "photo", "filename": "a.jpg", "mimeType": "image/jpeg", "dataBase64": jpeg_b64},
+        )
+        self.assertEqual(status, 403)
+
+        # Запрещённый SVG → 400
+        svg_b64 = base64.b64encode(b"<svg xmlns='http://www.w3.org/2000/svg'/>").decode("ascii")
+        status, _, _ = self.request_json(
+            "POST",
+            f"/api/reports/{tid_enc}/attachments?token={quote(tok)}",
+            payload={"kind": "photo", "filename": "x.svg", "mimeType": "image/svg+xml", "dataBase64": svg_b64},
+        )
+        self.assertEqual(status, 400)
+
+        # Подмена MIME (HTML под видом JPEG) → 400 по magic bytes
+        html_b64 = base64.b64encode(b"<html><script>alert(1)</script></html>").decode("ascii")
+        status, _, _ = self.request_json(
+            "POST",
+            f"/api/reports/{tid_enc}/attachments?token={quote(tok)}",
+            payload={"kind": "photo", "filename": "x.jpg", "mimeType": "image/jpeg", "dataBase64": html_b64},
+        )
+        self.assertEqual(status, 400)
+
+        # Превышение лимита ~1.2 МБ на вложение → 413 (сервер отклоняет сразу по Content-Length)
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.server_address[1], timeout=5.0)
+        try:
+            conn.putrequest("POST", f"/api/reports/{tid_enc}/attachments?token={quote(tok)}")
+            conn.putheader("Content-Type", "application/json")
+            conn.putheader("Content-Length", "1300000")
+            conn.endheaders()
+            resp = conn.getresponse()
+            self.assertEqual(resp.status, 413)
+        finally:
+            conn.close()
+
+        # 1) Валидное фото JPEG
+        status, _, up1 = self.request_json(
+            "POST",
+            f"/api/reports/{tid_enc}/attachments?token={quote(tok)}",
+            payload={
+                "kind": "photo",
+                "filename": "../../улица.png",
+                "mimeType": "image/jpeg",
+                "dataBase64": jpeg_b64,
+                "originalSizeBytes": 50000,
+                "exifStripped": True,
+            },
+        )
+        self.assertEqual(status, 201)
+        att_id = up1["attachment"]["id"]
+        self.assertNotIn("..", up1["attachment"]["filename"])
+        self.assertTrue(up1["attachment"]["filename"].endswith(".jpg"))
+        self.assertTrue(up1["attachment"]["exifStripped"])
+
+        # 2) Валидное голосовое WAV
+        status, _, up2 = self.request_json(
+            "POST",
+            f"/api/reports/{tid_enc}/attachments?token={quote(tok)}",
+            payload={
+                "kind": "audio",
+                "filename": "voice.wav",
+                "mimeType": "audio/wav",
+                "dataBase64": wav_b64,
+                "durationSec": 4,
+            },
+        )
+        self.assertEqual(status, 201)
+        wav_id = up2["attachment"]["id"]
+
+        # 3) Кадр из видео JPEG
+        status, _, _ = self.request_json(
+            "POST",
+            f"/api/reports/{tid_enc}/attachments?token={quote(tok)}",
+            payload={"kind": "video_frame", "filename": "f.jpg", "mimeType": "image/jpeg", "dataBase64": jpeg_b64},
+        )
+        self.assertEqual(status, 201)
+
+        # 4) Четвёртое вложение → 400 (лимит 3)
+        status, _, _ = self.request_json(
+            "POST",
+            f"/api/reports/{tid_enc}/attachments?token={quote(tok)}",
+            payload={"kind": "photo", "filename": "extra.jpg", "mimeType": "image/jpeg", "dataBase64": jpeg_b64},
+        )
+        self.assertEqual(status, 400)
+
+        # Доступ к вложению без токена админа → 401
+        status, _, _ = self.request_raw("GET", f"/api/admin/attachments/{att_id}")
+        self.assertEqual(status, 401)
+
+        # Доступ к вложению админа → 200 + nosniff
+        auth = self._admin_headers()
+        status, hdrs, raw = self.request_raw("GET", f"/api/admin/attachments/{att_id}", headers=auth)
+        self.assertEqual(status, 200)
+        self.assertEqual(raw, self._tiny_jpeg())
+        self.assertEqual(hdrs.get("X-Content-Type-Options"), "nosniff")
+
+        # Range-запрос для аудио → 206 Partial Content
+        status, hdrs, part = self.request_raw(
+            "GET",
+            f"/api/admin/attachments/{wav_id}",
+            headers={**auth, "Range": "bytes=0-11"},
+        )
+        self.assertEqual(status, 206)
+        self.assertEqual(part[:4], b"RIFF")
+        self.assertEqual(len(part), 12)
+
+        # Публичный доступ заявителя по токену
+        status, _, _ = self.request_raw("GET", f"/api/reports/{tid_enc}/attachments/{att_id}?token=bad")
+        self.assertEqual(status, 403)
+        status, _, pub_raw = self.request_raw("GET", f"/api/reports/{tid_enc}/attachments/{att_id}?token={quote(tok)}")
+        self.assertEqual(status, 200)
+        self.assertEqual(pub_raw, self._tiny_jpeg())
+
+        # Сортировки в /api/admin/tickets
+        status, _, oldest = self.request_json("GET", "/api/admin/tickets?sort=oldest", headers=auth)
+        self.assertEqual(status, 200)
+        self.assertEqual(oldest["tickets"][0]["id"], "УЧ-2026-0001")
+
+        status, _, by_att = self.request_json("GET", "/api/admin/tickets?sort=attachments", headers=auth)
+        self.assertEqual(status, 200)
+        self.assertEqual(by_att["tickets"][0]["id"], tid)
+        self.assertEqual(by_att["tickets"][0]["attachmentCount"], 3)
+
+        status, _, by_status = self.request_json("GET", "/api/admin/tickets?sort=status", headers=auth)
+        self.assertEqual(status, 200)
+        self.assertEqual(by_status["tickets"][-1]["status"], "in_progress")
+
+        for s_mode in ("newest", "department", "locality"):
+            status, _, s_res = self.request_json("GET", f"/api/admin/tickets?sort={s_mode}", headers=auth)
+            self.assertEqual(status, 200, s_mode)
+            self.assertEqual(s_res["sort"], s_mode)
+
+        status, _, _ = self.request_json("GET", "/api/admin/tickets?sort=invalid_sort", headers=auth)
+        self.assertEqual(status, 400)
+
+        # Мягкая миграция старой БД без колонки auth_stub
+        legacy_path = self.tmp_path / "legacy.db"
+        with sqlite3.connect(legacy_path) as conn:
+            conn.execute(
+                """
+                CREATE TABLE tickets (
+                    id TEXT PRIMARY KEY, track_token TEXT NOT NULL, idempotency_key TEXT UNIQUE, text TEXT NOT NULL,
+                    locality TEXT NOT NULL DEFAULT 'Весь округ', status TEXT NOT NULL DEFAULT 'new',
+                    topic TEXT NOT NULL, department_id INTEGER, routing_reason TEXT NOT NULL DEFAULT '',
+                    linked_to_id TEXT, staff_note TEXT NOT NULL DEFAULT '', public_reply TEXT NOT NULL DEFAULT '',
+                    is_demo INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+                )
+                """
+            )
+        migrated = Database(legacy_path)
+        with migrated.connect() as conn:
+            cols = {r["name"] for r in conn.execute("PRAGMA table_info(tickets)").fetchall()}
+        self.assertIn("auth_stub", cols)
 
 
 if __name__ == "__main__":

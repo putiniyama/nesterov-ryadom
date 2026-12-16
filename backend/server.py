@@ -46,7 +46,8 @@ else:
     )
 
 
-MAX_BODY_BYTES = 64 * 1024  # 64 КБ
+MAX_BODY_BYTES = 64 * 1024  # 64 КБ для текстовых JSON-запросов
+MAX_MEDIA_BODY_BYTES = 1_200_000  # ~1.2 МБ для одного закодированного вложения (base64 до 800 КБ)
 DEFAULT_ADMIN_PASS = "nesterov2026"
 ADMIN_COOKIE_NAME = "nest_admin"
 API_VERSION = "1.0"
@@ -172,7 +173,61 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
     ) -> None:
         self._send_json(status, {"error": message}, extra_headers=extra_headers)
 
-    def _read_json_body(self, *, allow_empty: bool = False) -> dict[str, Any]:
+    def _send_binary(
+        self,
+        data: bytes,
+        mime_type: str,
+        ascii_filename: str,
+    ) -> None:
+        total = len(data)
+        range_hdr = (self.headers.get("Range") or "").strip()
+        start, end = 0, total - 1
+        status = HTTPStatus.OK
+        if range_hdr.startswith("bytes=") and "," not in range_hdr and total > 0:
+            spec = range_hdr[6:].strip()
+            s_part, sep, e_part = spec.partition("-")
+            if sep:
+                try:
+                    if s_part == "" and e_part:
+                        suffix = int(e_part)
+                        if suffix > 0:
+                            start = max(0, total - suffix)
+                            end = total - 1
+                            status = HTTPStatus.PARTIAL_CONTENT
+                    elif s_part:
+                        req_start = int(s_part)
+                        req_end = int(e_part) if e_part else total - 1
+                        if 0 <= req_start <= req_end < total:
+                            start, end = req_start, req_end
+                            status = HTTPStatus.PARTIAL_CONTENT
+                        elif 0 <= req_start < total and req_end >= total:
+                            start, end = req_start, total - 1
+                            status = HTTPStatus.PARTIAL_CONTENT
+                except ValueError:
+                    pass
+        chunk = data[start : end + 1] if total > 0 else b""
+        self.send_response(int(status))
+        self._send_common_security_headers(is_api=True)
+        self.send_header("Content-Type", mime_type)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(len(chunk)))
+        if status == HTTPStatus.PARTIAL_CONTENT:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{total}")
+        self.send_header("Content-Disposition", f'inline; filename="{ascii_filename}"')
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'none'; img-src 'self'; media-src 'self'",
+        )
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(chunk)
+
+    def _read_json_body(
+        self,
+        *,
+        allow_empty: bool = False,
+        max_bytes: int = MAX_BODY_BYTES,
+    ) -> dict[str, Any]:
         raw_len = self.headers.get("Content-Length")
         transfer_encoding = (self.headers.get("Transfer-Encoding") or "").lower()
         if "chunked" in transfer_encoding:
@@ -188,18 +243,19 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
         except ValueError as exc:
             raise BadRequestError("Некорректный заголовок Content-Length.") from exc
 
+        limit_kb = max(1, round(max_bytes / 1024))
         if length < 0:
             raise BadRequestError("Некорректный заголовок Content-Length.")
-        if length > MAX_BODY_BYTES:
-            raise PayloadTooLargeError("Размер тела запроса превышает допустимый лимит 64 КБ.")
+        if length > max_bytes:
+            raise PayloadTooLargeError(f"Размер тела запроса превышает допустимый лимит {limit_kb} КБ.")
         if length == 0:
             if allow_empty:
                 return {}
             raise BadRequestError("Тело запроса не может быть пустым.")
 
         raw_bytes = self.rfile.read(length)
-        if len(raw_bytes) > MAX_BODY_BYTES:
-            raise PayloadTooLargeError("Размер тела запроса превышает допустимый лимит 64 КБ.")
+        if len(raw_bytes) > max_bytes:
+            raise PayloadTooLargeError(f"Размер тела запроса превышает допустимый лимит {limit_kb} КБ.")
 
         try:
             text = raw_bytes.decode("utf-8")
@@ -415,9 +471,59 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
                 text=body.get("text"),
                 locality=body.get("locality"),
                 idempotency_key=idem_key,
+                auth_stub=body.get("authStub"),
             )
             self._send_json(HTTPStatus.CREATED if created else HTTPStatus.OK, result)
             return
+
+        # 3b. Вложения учебной заявки: POST /api/reports/<id>/attachments и GET /api/reports/<id>/attachments/<att_id>
+        if raw_path.startswith("/api/reports/") and "/attachments" in raw_path[len("/api/reports/"):]:
+            tail = raw_path[len("/api/reports/"):]
+            parts = [unquote(p) for p in tail.split("/") if p != ""]
+            token = (query.get("token") or [""])[0] or (self.headers.get("X-Track-Token") or "").strip()
+            if len(parts) == 2 and parts[1] == "attachments":
+                if method != "POST":
+                    self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только POST.", [("Allow", "POST")])
+                    return
+                client_ip = self.client_address[0] if self.client_address else "unknown"
+                allowed, retry_after = self.server.rate_limiter.allow(client_ip)
+                if not allowed:
+                    self._send_error_json(
+                        HTTPStatus.TOO_MANY_REQUESTS,
+                        "Превышен лимит запросов. Повторите попытку позже.",
+                        [("Retry-After", str(retry_after))],
+                    )
+                    return
+                body = self._read_json_body(max_bytes=MAX_MEDIA_BODY_BYTES)
+                meta = self.server.db.add_report_attachment(
+                    parts[0],
+                    token,
+                    kind=body.get("kind"),
+                    filename=body.get("filename"),
+                    mime_type=body.get("mimeType"),
+                    data_b64=body.get("dataBase64"),
+                    original_size_bytes=body.get("originalSizeBytes"),
+                    exif_stripped=bool(body.get("exifStripped", False)),
+                    duration_sec=body.get("durationSec"),
+                )
+                self._send_json(HTTPStatus.CREATED, {"ok": True, "attachment": meta})
+                return
+            if len(parts) == 3 and parts[1] == "attachments":
+                if method not in ("GET", "HEAD"):
+                    self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только GET.", [("Allow", "GET")])
+                    return
+                try:
+                    att_id = int(parts[2])
+                except ValueError as exc:
+                    raise ValidationError("Некорректный идентификатор вложения.") from exc
+                blob, mime_type, ascii_name = self.server.db.get_attachment_blob(
+                    att_id,
+                    ticket_id=parts[0],
+                    track_token=token,
+                    is_admin=False,
+                )
+                self._send_binary(blob, mime_type, ascii_name)
+                return
 
         # 4. GET /api/reports/<ticket_id>?token=<trackToken>
         report_id = self._extract_single_segment(raw_path, "/api/reports/")
@@ -497,6 +603,7 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
                     return
                 status_filter = (query.get("status") or [None])[0]
                 q_filter = (query.get("q") or [None])[0]
+                sort_param = (query.get("sort") or [None])[0]
                 raw_dept = (query.get("department_id") or query.get("departmentId") or [None])[0]
                 dept_filter: int | None = None
                 if raw_dept is not None and raw_dept.strip() != "":
@@ -508,8 +615,26 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
                     status=status_filter,
                     department_id=dept_filter,
                     q=q_filter,
+                    sort=sort_param,
                 )
                 self._send_json(HTTPStatus.OK, data)
+                return
+
+            # 6b. CRM: GET /api/admin/attachments/<att_id>
+            raw_att_id = self._extract_single_segment(raw_path, "/api/admin/attachments/")
+            if raw_att_id is not None:
+                if method not in ("GET", "HEAD"):
+                    self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только GET.", [("Allow", "GET")])
+                    return
+                try:
+                    att_id = int(raw_att_id)
+                except ValueError as exc:
+                    raise ValidationError("Некорректный идентификатор вложения.") from exc
+                blob, mime_type, ascii_name = self.server.db.get_attachment_blob(
+                    att_id,
+                    is_admin=True,
+                )
+                self._send_binary(blob, mime_type, ascii_name)
                 return
 
             # 6. CRM: PATCH /api/admin/tickets/<ticket_id>

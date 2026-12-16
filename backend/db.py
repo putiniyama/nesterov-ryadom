@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 import hmac
@@ -16,6 +18,7 @@ import secrets
 import sqlite3
 import threading
 from typing import Any, Iterator
+from urllib.parse import quote
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -23,6 +26,31 @@ DEFAULT_DB_RELATIVE = Path("data") / "nesterov.db"
 
 VALID_TICKET_STATUSES = ("new", "in_progress", "linked", "resolved")
 OPEN_TICKET_STATUSES = ("new", "in_progress")
+STATUS_SORT_ORDER = {"new": 0, "in_progress": 1, "linked": 2, "resolved": 3}
+VALID_TICKET_SORTS = ("newest", "oldest", "status", "department", "locality", "attachments")
+
+VALID_AUTH_STUBS = ("", "gosuslugi_stub", "max_stub")
+AUTH_STUB_LABELS = {
+    "": "Без входа (гость)",
+    "gosuslugi_stub": "Госуслуги (демо-заглушка)",
+    "max_stub": "MAX (демо-заглушка)",
+}
+
+VALID_ATTACHMENT_KINDS = ("photo", "video_frame", "audio")
+ALLOWED_IMAGE_MIMES = ("image/jpeg", "image/webp", "image/png")
+ALLOWED_AUDIO_MIMES = ("audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg", "audio/wav")
+MIME_TO_EXT = {
+    "image/jpeg": ".jpg",
+    "image/webp": ".webp",
+    "image/png": ".png",
+    "audio/webm": ".webm",
+    "audio/ogg": ".ogg",
+    "audio/mp4": ".m4a",
+    "audio/mpeg": ".mp3",
+    "audio/wav": ".wav",
+}
+MAX_ATTACHMENTS_PER_TICKET = 3
+MAX_ATTACHMENT_BYTES = 800 * 1024
 
 RUSSIAN_MONTHS_GENITIVE = (
     "",
@@ -322,6 +350,49 @@ def default_db_path() -> Path:
     if env_path:
         return Path(env_path).expanduser()
     return PROJECT_ROOT / DEFAULT_DB_RELATIVE
+
+
+def _normalize_mime(raw_mime: Any) -> str:
+    if not isinstance(raw_mime, str):
+        return ""
+    return raw_mime.split(";", 1)[0].strip().lower()
+
+
+def _check_magic_bytes(mime_type: str, raw: bytes) -> bool:
+    if mime_type == "image/jpeg":
+        return raw.startswith(b"\xff\xd8\xff")
+    if mime_type == "image/png":
+        return raw.startswith(b"\x89PNG\r\n\x1a\n")
+    if mime_type == "image/webp":
+        return len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP"
+    if mime_type == "audio/webm":
+        return raw.startswith(b"\x1a\x45\xdf\xa3")
+    if mime_type == "audio/ogg":
+        return raw.startswith(b"OggS")
+    if mime_type == "audio/mp4":
+        return len(raw) >= 12 and raw[4:8] == b"ftyp"
+    if mime_type == "audio/mpeg":
+        return raw.startswith(b"ID3") or (len(raw) >= 2 and raw[0] == 0xFF and (raw[1] & 0xE0) == 0xE0)
+    if mime_type == "audio/wav":
+        return len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WAVE"
+    return False
+
+
+def _safe_display_filename(raw_name: Any, kind: str, mime_type: str) -> str:
+    ext = MIME_TO_EXT.get(mime_type, "")
+    base_name = ""
+    if isinstance(raw_name, str):
+        stripped = Path(raw_name.replace("\\", "/")).stem
+        base_name = re.sub(r"[^0-9A-Za-zА-Яа-яЁё._ -]+", "", stripped).strip(" ._")[:60]
+    if not base_name:
+        base_name = {"photo": "photo", "video_frame": "video-frame", "audio": "voice"}[kind]
+    return base_name + ext
+
+
+def _ascii_download_filename(att_id: int, kind: str, mime_type: str) -> str:
+    ext = MIME_TO_EXT.get(mime_type, ".bin")
+    prefix = {"photo": "photo", "video_frame": "frame", "audio": "voice"}.get(kind, "file")
+    return f"nesterov-{prefix}-{att_id}{ext}"
 
 
 def format_phone(phone: str) -> tuple[str, str]:
@@ -800,9 +871,24 @@ CREATE TABLE IF NOT EXISTS tickets (
     linked_to_id TEXT REFERENCES tickets(id) ON DELETE SET NULL,
     staff_note TEXT NOT NULL DEFAULT '',
     public_reply TEXT NOT NULL DEFAULT '',
+    auth_stub TEXT NOT NULL DEFAULT '',
     is_demo INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ticket_attachments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticket_id TEXT NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('photo', 'video_frame', 'audio')),
+    filename TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    original_size_bytes INTEGER,
+    exif_stripped INTEGER NOT NULL DEFAULT 0,
+    duration_sec INTEGER,
+    data_b64 TEXT NOT NULL,
+    created_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS ticket_history (
@@ -832,6 +918,7 @@ CREATE TABLE IF NOT EXISTS admin_sessions (
 );
 
 CREATE INDEX IF NOT EXISTS idx_ticket_history_ticket_id ON ticket_history(ticket_id, id);
+CREATE INDEX IF NOT EXISTS idx_ticket_attachments_ticket_id ON ticket_attachments(ticket_id, id);
 CREATE INDEX IF NOT EXISTS idx_tickets_status ON tickets(status);
 CREATE INDEX IF NOT EXISTS idx_publications_order ON publications(published, sort_order, updated_at);
 CREATE INDEX IF NOT EXISTS idx_audit_log_id ON audit_log(id DESC);
@@ -881,6 +968,10 @@ class Database:
     def init_db(self) -> None:
         with self._lock, self.connect() as conn:
             conn.executescript(SCHEMA_SQL)
+            # Мягкая миграция существующей БД без потери записей
+            cols = {row["name"] for row in conn.execute("PRAGMA table_info(tickets)").fetchall()}
+            if "auth_stub" not in cols:
+                conn.execute("ALTER TABLE tickets ADD COLUMN auth_stub TEXT NOT NULL DEFAULT ''")
             dept_count = conn.execute("SELECT COUNT(*) FROM departments").fetchone()[0]
             if dept_count == 0:
                 self._seed_initial_data(conn)
@@ -1202,12 +1293,74 @@ class Database:
         ).fetchone()
         return self._serialize_department(row) if row else None
 
+    @staticmethod
+    def _serialize_attachment_meta(
+        row: sqlite3.Row,
+        *,
+        is_admin: bool,
+        track_token: str | None = None,
+    ) -> dict[str, Any]:
+        att_id = int(row["id"])
+        if is_admin:
+            url = f"/api/admin/attachments/{att_id}"
+        else:
+            tid_enc = quote(str(row["ticket_id"]), safe="")
+            tok_enc = quote(str(track_token or ""), safe="")
+            url = f"/api/reports/{tid_enc}/attachments/{att_id}?token={tok_enc}"
+        return {
+            "id": att_id,
+            "kind": row["kind"],
+            "filename": row["filename"],
+            "mimeType": row["mime_type"],
+            "sizeBytes": int(row["size_bytes"]),
+            "originalSizeBytes": (
+                int(row["original_size_bytes"]) if row["original_size_bytes"] is not None else None
+            ),
+            "exifStripped": bool(row["exif_stripped"]),
+            "durationSec": int(row["duration_sec"]) if row["duration_sec"] is not None else None,
+            "url": url,
+            "createdAt": row["created_at"],
+        }
+
+    def _load_admin_attachments_map(
+        self,
+        conn: sqlite3.Connection,
+        ticket_id: str | None = None,
+    ) -> dict[str, list[dict[str, Any]]]:
+        if ticket_id is not None:
+            rows = conn.execute(
+                """
+                SELECT id, ticket_id, kind, filename, mime_type, size_bytes,
+                       original_size_bytes, exif_stripped, duration_sec, created_at
+                FROM ticket_attachments
+                WHERE ticket_id = ?
+                ORDER BY id ASC
+                """,
+                (ticket_id,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT id, ticket_id, kind, filename, mime_type, size_bytes,
+                       original_size_bytes, exif_stripped, duration_sec, created_at
+                FROM ticket_attachments
+                ORDER BY id ASC
+                """
+            ).fetchall()
+        result: dict[str, list[dict[str, Any]]] = {}
+        for r in rows:
+            result.setdefault(r["ticket_id"], []).append(
+                self._serialize_attachment_meta(r, is_admin=True)
+            )
+        return result
+
     def create_report(
         self,
         *,
         text: str,
         locality: str | None = None,
         idempotency_key: str | None = None,
+        auth_stub: str | None = None,
     ) -> tuple[dict[str, Any], bool]:
         """Создаёт учебную заявку или возвращает существующую при повторе idempotencyKey.
 
@@ -1238,6 +1391,14 @@ class Database:
                 raise ValidationError("Поле idempotencyKey не должно превышать 128 символов.")
             if trimmed_idem:
                 clean_idem = trimmed_idem
+
+        clean_auth_stub = ""
+        if auth_stub is not None:
+            if not isinstance(auth_stub, str):
+                raise ValidationError("Поле authStub должно быть строкой.")
+            clean_auth_stub = auth_stub.strip()
+            if clean_auth_stub not in VALID_AUTH_STUBS:
+                raise ValidationError("Недопустимое значение поля authStub.")
 
         demo_notice = (
             "Учебная заявка сохранена в локальной базе прототипа "
@@ -1270,6 +1431,8 @@ class Database:
                             "department": dept,
                             "routingReason": existing["routing_reason"],
                             "duplicateCandidateId": dup_id,
+                            "authStub": existing["auth_stub"],
+                            "authStubLabel": AUTH_STUB_LABELS.get(existing["auth_stub"], ""),
                             "demoNotice": demo_notice,
                             "idempotentReplay": True,
                             "createdAt": existing["created_at"],
@@ -1293,10 +1456,10 @@ class Database:
                 INSERT INTO tickets (
                     id, track_token, idempotency_key, text, locality,
                     status, topic, department_id, routing_reason,
-                    linked_to_id, staff_note, public_reply, is_demo,
+                    linked_to_id, staff_note, public_reply, auth_stub, is_demo,
                     created_at, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, 'new', ?, ?, ?, NULL, '', '', 1, ?, ?)
+                VALUES (?, ?, ?, ?, ?, 'new', ?, ?, ?, NULL, '', '', ?, 1, ?, ?)
                 """,
                 (
                     ticket_id,
@@ -1307,12 +1470,15 @@ class Database:
                     topic,
                     department_id,
                     routing_reason,
+                    clean_auth_stub,
                     now,
                     now,
                 ),
             )
+            auth_label = AUTH_STUB_LABELS.get(clean_auth_stub, "")
+            auth_note = f" Вход: {auth_label}." if clean_auth_stub else ""
             history_details = (
-                f"Создана учебная заявка ({clean_locality}). "
+                f"Создана учебная заявка ({clean_locality}).{auth_note} "
                 f"Тема: «{topic}». {routing_reason}"
             )
             conn.execute(
@@ -1335,12 +1501,177 @@ class Database:
                 "department": dept,
                 "routingReason": routing_reason,
                 "duplicateCandidateId": duplicate_candidate_id,
+                "authStub": clean_auth_stub,
+                "authStubLabel": auth_label,
                 "demoNotice": demo_notice,
                 "createdAt": now,
                 "updatedAt": now,
             },
             True,
         )
+
+    def add_report_attachment(
+        self,
+        ticket_id: str,
+        track_token: str | None,
+        *,
+        kind: Any,
+        filename: Any,
+        mime_type: Any,
+        data_b64: Any,
+        original_size_bytes: Any = None,
+        exif_stripped: Any = False,
+        duration_sec: Any = None,
+    ) -> dict[str, Any]:
+        """Добавляет закодированное вложение (фото/кадр JPEG или голосовое) к учебной заявке."""
+        if not isinstance(kind, str) or kind not in VALID_ATTACHMENT_KINDS:
+            raise ValidationError("Допустимые типы вложений: photo, video_frame, audio.")
+        clean_mime = _normalize_mime(mime_type)
+        allowed = ALLOWED_AUDIO_MIMES if kind == "audio" else ALLOWED_IMAGE_MIMES
+        if clean_mime not in allowed:
+            raise ValidationError(
+                f"Недопустимый формат файла ({clean_mime or 'не указан'}). "
+                f"Разрешены: {', '.join(allowed)}."
+            )
+        if not isinstance(data_b64, str) or not data_b64.strip():
+            raise ValidationError("Отсутствуют данные файла (dataBase64).")
+        payload_b64 = data_b64.strip()
+        if payload_b64.startswith("data:"):
+            comma = payload_b64.find(",")
+            if comma < 0:
+                raise ValidationError("Некорректный формат data URL.")
+            payload_b64 = payload_b64[comma + 1 :]
+        if len(payload_b64) > (MAX_ATTACHMENT_BYTES * 4 // 3) + 16:
+            raise ValidationError("Размер файла превышает допустимый лимит 800 КБ.")
+        try:
+            raw_bytes = base64.b64decode(payload_b64, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise ValidationError("Некорректная кодировка base64.") from exc
+        if len(raw_bytes) == 0 or len(raw_bytes) > MAX_ATTACHMENT_BYTES:
+            raise ValidationError("Размер файла должен быть от 1 байта до 800 КБ.")
+        if not _check_magic_bytes(clean_mime, raw_bytes):
+            raise ValidationError("Содержимое файла не соответствует заявленному формату.")
+
+        clean_orig: int | None = None
+        if original_size_bytes is not None:
+            try:
+                val = int(original_size_bytes)
+                if 0 < val <= 100 * 1024 * 1024:
+                    clean_orig = val
+            except (TypeError, ValueError):
+                pass
+        clean_dur: int | None = None
+        if duration_sec is not None:
+            try:
+                val = int(round(float(duration_sec)))
+                if 0 <= val <= 300:
+                    clean_dur = val
+            except (TypeError, ValueError):
+                pass
+        clean_exif = 1 if (exif_stripped and kind != "audio") else 0
+        clean_name = _safe_display_filename(filename, kind, clean_mime)
+        canonical_b64 = base64.b64encode(raw_bytes).decode("ascii")
+        now = now_utc_iso()
+
+        with self._lock, self.connect() as conn:
+            ticket = conn.execute(
+                "SELECT id, track_token FROM tickets WHERE id = ?",
+                (ticket_id,),
+            ).fetchone()
+            if ticket is None:
+                raise NotFoundError(f"Заявка {ticket_id} не найдена.")
+            provided = (track_token or "").strip()
+            expected = str(ticket["track_token"])
+            if not provided or not hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8")):
+                raise PermissionError("Неверный код доступа к заявке.")
+            count = conn.execute(
+                "SELECT COUNT(*) FROM ticket_attachments WHERE ticket_id = ?",
+                (ticket_id,),
+            ).fetchone()[0]
+            if count >= MAX_ATTACHMENTS_PER_TICKET:
+                raise ValidationError(
+                    f"К одной учебной заявке можно прикрепить не более {MAX_ATTACHMENTS_PER_TICKET} файлов."
+                )
+            cur = conn.execute(
+                """
+                INSERT INTO ticket_attachments (
+                    ticket_id, kind, filename, mime_type, size_bytes,
+                    original_size_bytes, exif_stripped, duration_sec, data_b64, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    ticket_id,
+                    kind,
+                    clean_name,
+                    clean_mime,
+                    len(raw_bytes),
+                    clean_orig,
+                    clean_exif,
+                    clean_dur,
+                    canonical_b64,
+                    now,
+                ),
+            )
+            att_id = int(cur.lastrowid)
+            kind_label = {"photo": "фото", "video_frame": "кадр из видео", "audio": "голосовое"}[kind]
+            size_kb = max(1, round(len(raw_bytes) / 1024))
+            details = f"Добавлено вложение ({kind_label}): {clean_name} ({size_kb} КБ)."
+            if clean_exif:
+                details += " Перекодировано, EXIF удалён."
+            conn.execute(
+                """
+                INSERT INTO ticket_history (ticket_id, actor, action, details, created_at)
+                VALUES (?, 'resident', 'attachment_added', ?, ?)
+                """,
+                (ticket_id, details, now),
+            )
+            conn.execute(
+                "UPDATE tickets SET updated_at = ? WHERE id = ?",
+                (now, ticket_id),
+            )
+            row = conn.execute(
+                """
+                SELECT id, ticket_id, kind, filename, mime_type, size_bytes,
+                       original_size_bytes, exif_stripped, duration_sec, created_at
+                FROM ticket_attachments WHERE id = ?
+                """,
+                (att_id,),
+            ).fetchone()
+
+        return self._serialize_attachment_meta(row, is_admin=False, track_token=provided)
+
+    def get_attachment_blob(
+        self,
+        att_id: int,
+        *,
+        ticket_id: str | None = None,
+        track_token: str | None = None,
+        is_admin: bool = False,
+    ) -> tuple[bytes, str, str]:
+        """Возвращает (raw_bytes, mime_type, ascii_filename) с проверкой прав доступа."""
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT a.id, a.ticket_id, a.kind, a.mime_type, a.data_b64, t.track_token
+                FROM ticket_attachments a
+                JOIN tickets t ON t.id = a.ticket_id
+                WHERE a.id = ?
+                """,
+                (att_id,),
+            ).fetchone()
+            if row is None:
+                raise NotFoundError("Вложение не найдено.")
+            if not is_admin:
+                if ticket_id is None or row["ticket_id"] != ticket_id:
+                    raise NotFoundError("Вложение не найдено.")
+                provided = (track_token or "").strip()
+                expected = str(row["track_token"])
+                if not provided or not hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8")):
+                    raise PermissionError("Неверный код доступа к вложению.")
+            raw_bytes = base64.b64decode(row["data_b64"])
+            ascii_name = _ascii_download_filename(int(row["id"]), row["kind"], row["mime_type"])
+            return raw_bytes, row["mime_type"], ascii_name
 
     def get_public_report(self, ticket_id: str, track_token: str | None) -> dict[str, Any]:
         """Возвращает безопасные публичные поля заявки при совпадении trackToken.
@@ -1369,6 +1700,16 @@ class Database:
                 """,
                 (ticket_id,),
             ).fetchall()
+            att_rows = conn.execute(
+                """
+                SELECT id, ticket_id, kind, filename, mime_type, size_bytes,
+                       original_size_bytes, exif_stripped, duration_sec, created_at
+                FROM ticket_attachments
+                WHERE ticket_id = ?
+                ORDER BY id ASC
+                """,
+                (ticket_id,),
+            ).fetchall()
 
         return {
             "id": row["id"],
@@ -1379,6 +1720,12 @@ class Database:
             "department": dept,
             "publicReply": row["public_reply"],
             "linkedToId": row["linked_to_id"],
+            "authStub": row["auth_stub"],
+            "authStubLabel": AUTH_STUB_LABELS.get(row["auth_stub"], ""),
+            "attachments": [
+                self._serialize_attachment_meta(a, is_admin=False, track_token=provided)
+                for a in att_rows
+            ],
             "createdAt": row["created_at"],
             "updatedAt": row["updated_at"],
             "history": [
@@ -1473,11 +1820,14 @@ class Database:
         row: sqlite3.Row,
         dept_map: dict[int, sqlite3.Row],
         history_map: dict[str, list[dict[str, Any]]],
+        attachments_map: dict[str, list[dict[str, Any]]] | None = None,
     ) -> dict[str, Any]:
         dept_id = row["department_id"]
         dept_row = dept_map.get(dept_id) if dept_id is not None else None
         dept_name = dept_row["name"] if dept_row is not None else ""
         dept_phone = format_phone(dept_row["phone"])[0] if dept_row is not None else ""
+        attachments = (attachments_map or {}).get(row["id"], [])
+        auth_stub = row["auth_stub"] or ""
         return {
             "id": row["id"],
             "text": row["text"],
@@ -1491,6 +1841,10 @@ class Database:
             "linkedToId": row["linked_to_id"],
             "staffNote": row["staff_note"],
             "publicReply": row["public_reply"],
+            "authStub": auth_stub,
+            "authStubLabel": AUTH_STUB_LABELS.get(auth_stub, ""),
+            "attachments": attachments,
+            "attachmentCount": len(attachments),
             "isDemo": bool(row["is_demo"]),
             "createdAt": row["created_at"],
             "updatedAt": row["updated_at"],
@@ -1503,10 +1857,16 @@ class Database:
         status: str | None = None,
         department_id: int | None = None,
         q: str | None = None,
+        sort: str | None = None,
     ) -> dict[str, Any]:
         if status and status not in VALID_TICKET_STATUSES:
             raise ValidationError(
                 f"Недопустимый статус «{status}». Допустимые: {', '.join(VALID_TICKET_STATUSES)}."
+            )
+        clean_sort = (sort or "newest").strip().lower() or "newest"
+        if clean_sort not in VALID_TICKET_SORTS:
+            raise ValidationError(
+                f"Недопустимая сортировка «{clean_sort}». Допустимые: {', '.join(VALID_TICKET_SORTS)}."
             )
 
         with self.connect() as conn:
@@ -1517,6 +1877,7 @@ class Database:
             hist_rows = conn.execute(
                 "SELECT * FROM ticket_history ORDER BY id ASC"
             ).fetchall()
+            attachments_map = self._load_admin_attachments_map(conn)
 
         dept_map = {int(r["id"]): r for r in dept_rows}
         history_map: dict[str, list[dict[str, Any]]] = {}
@@ -1561,9 +1922,31 @@ class Database:
                 )
                 if norm_q not in haystack:
                     continue
-            filtered.append(self._serialize_admin_ticket(row, dept_map, history_map))
+            filtered.append(self._serialize_admin_ticket(row, dept_map, history_map, attachments_map))
 
-        return {"tickets": filtered, "counts": counts}
+        # Сортировка (стабильная поверх базового порядка created_at DESC, id DESC)
+        if clean_sort == "oldest":
+            filtered.sort(key=lambda item: (item["createdAt"], item["id"]))
+        elif clean_sort == "status":
+            filtered.sort(key=lambda item: STATUS_SORT_ORDER.get(item["status"], 99))
+        elif clean_sort == "department":
+            filtered.sort(
+                key=lambda item: (
+                    (item["departmentName"] or "яяя").lower(),
+                    STATUS_SORT_ORDER.get(item["status"], 99),
+                )
+            )
+        elif clean_sort == "locality":
+            filtered.sort(
+                key=lambda item: (
+                    (item["locality"] or "яяя").lower(),
+                    STATUS_SORT_ORDER.get(item["status"], 99),
+                )
+            )
+        elif clean_sort == "attachments":
+            filtered.sort(key=lambda item: -int(item["attachmentCount"]))
+
+        return {"tickets": filtered, "counts": counts, "sort": clean_sort}
 
     def update_ticket(
         self,
@@ -1760,6 +2143,7 @@ class Database:
                 "SELECT * FROM ticket_history WHERE ticket_id = ? ORDER BY id ASC",
                 (ticket_id,),
             ).fetchall()
+            attachments_map = self._load_admin_attachments_map(conn, ticket_id=ticket_id)
 
         history_map = {
             ticket_id: [
@@ -1773,7 +2157,7 @@ class Database:
                 for h in hist_rows
             ]
         }
-        return self._serialize_admin_ticket(updated_row, dept_map, history_map)
+        return self._serialize_admin_ticket(updated_row, dept_map, history_map, attachments_map)
 
     # ------------------------------------------------------------------
     # CMS: управление публикациями, постановлениями и отделами

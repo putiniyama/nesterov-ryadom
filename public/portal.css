@@ -2436,3 +2436,36 @@ html.dark .p-search:focus-within {
   opacity: 0.6;
   cursor: default;
 }
+
+/* Demo auth stub button in top bar */
+.p-auth-btn.is-signed-in {
+  background: rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 -3px 0 #d9e6c3;
+}
+
+html.contrast .p-auth-btn.is-signed-in {
+  background: #ffffff;
+  color: #000000;
+  box-shadow: inset 0 -3px 0 #000000;
+}
+
+html.dark .p-auth-btn.is-signed-in {
+  background: #ffe066;
+  color: #000000;
+  box-shadow: none;
+}
+
+@media (max-width: 420px) {
+  .p-topbar-in {
+    gap: 6px;
+  }
+
+  .p-flag-block {
+    padding: 0 5px;
+  }
+
+  .p-top-btn {
+    min-width: 44px;
+    padding: 0 8px;
+  }
+}

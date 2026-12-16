@@ -18,6 +18,10 @@ const paths = {
     "M14 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0M8 7q-5 5 0 10M16 7q5 5 0 10M5 4q-8 8 0 16M19 4q8 8 0 16",
   map: "M2 5l7-3 6 3 7-3v17l-7 3-6-3-7 3ZM9 2v17m6-14v17",
   check: "M3 13l6 6L21 5",
+  user: "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8",
+  mic: "M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3ZM19 10v2a7 7 0 0 1-14 0v-2M12 19v3M8 22h8",
+  camera:
+    "M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2ZM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8",
 };
 
 function svg(k) {
@@ -172,7 +176,499 @@ let loc = 0,
   apiReady = false,
   lastTicket = null,
   lastSubmitSig = "",
-  lastSubmitKey = "";
+  lastSubmitKey = "",
+  demoAuth = null,
+  sessionTickets = [],
+  pendingMedia = { photo: null, video_frame: null, audio: null },
+  voiceRecorder = null,
+  voiceStream = null,
+  voiceChunks = [],
+  voiceTimerId = null,
+  voiceSeconds = 0;
+
+const AUTH_PROVIDERS = {
+  gosuslugi_stub: {
+    provider: "gosuslugi_stub",
+    label: "Госуслуги (демо-заглушка)",
+    shortLabel: "ГУ · заглушка",
+    mono: "ГУ",
+    monoClass: "auth-mono-gu",
+    title: "Госуслуги (ЕСИА)",
+    desc: "Реальная авторизация ЕСИА требует подключения к Единой системе идентификации и согласования по 59-ФЗ и 152-ФЗ.",
+  },
+  max_stub: {
+    provider: "max_stub",
+    label: "MAX (демо-заглушка)",
+    shortLabel: "MAX · заглушка",
+    mono: "MAX",
+    monoClass: "auth-mono-max",
+    title: "Мессенджер MAX",
+    desc: "Реальная авторизация через MAX требует официального мини-приложения/ключа партнёра и согласования обработки ПДн.",
+  },
+};
+
+function loadDemoSession() {
+  try {
+    const rawAuth = sessionStorage.getItem("nestDemoAuth");
+    if (rawAuth && AUTH_PROVIDERS[rawAuth]) {
+      demoAuth = AUTH_PROVIDERS[rawAuth];
+    }
+    const rawTickets = sessionStorage.getItem("nestSessionTickets");
+    if (rawTickets) {
+      const parsed = JSON.parse(rawTickets);
+      if (Array.isArray(parsed)) sessionTickets = parsed.slice(0, 20);
+    }
+  } catch {}
+}
+
+function saveDemoSession() {
+  try {
+    if (demoAuth) sessionStorage.setItem("nestDemoAuth", demoAuth.provider);
+    else sessionStorage.removeItem("nestDemoAuth");
+    sessionStorage.setItem(
+      "nestSessionTickets",
+      JSON.stringify(sessionTickets.slice(0, 20)),
+    );
+  } catch {}
+}
+
+function syncAuthUi() {
+  const lbl = $("authTopLabel");
+  const btns = document.querySelectorAll('.p-auth-btn');
+  if (lbl) lbl.textContent = demoAuth ? demoAuth.shortLabel : "Войти";
+  btns.forEach((btn) => {
+    btn.classList.toggle("is-signed-in", Boolean(demoAuth));
+    btn.setAttribute(
+      "aria-label",
+      demoAuth
+        ? "Личный кабинет: " + demoAuth.label
+        : "Вход в личный кабинет (демо-заглушка)",
+    );
+  });
+}
+
+function rememberSessionTicket(item) {
+  if (!item || !item.id || !item.trackToken) return;
+  sessionTickets = [
+    item,
+    ...sessionTickets.filter((t) => t.id !== item.id),
+  ].slice(0, 20);
+  saveDemoSession();
+}
+
+function openAuthDialog(previewKey = "") {
+  const warning =
+    '<div class="auth-banner"><strong>Демо-заглушка</strong>Реальной интеграции с Госуслугами (ЕСИА) и мессенджером MAX в прототипе нет. Пароли, СНИЛС, телефоны и коды из СМС не запрашиваются и никуда не передаются.</div>';
+
+  if (previewKey && AUTH_PROVIDERS[previewKey]) {
+    const p = AUTH_PROVIDERS[previewKey];
+    const confirmGo =
+      previewKey === "gosuslugi_stub" ? "authConfirmGu" : "authConfirmMax";
+    show(
+      "Вход: " + p.title + " (заглушка)",
+      warning +
+        '<div class="auth-profile-card">' +
+        '<p><span class="auth-mono ' +
+        p.monoClass +
+        '">' +
+        escapeHtml(p.mono) +
+        "</span> <b>" +
+        escapeHtml(p.title) +
+        " — имитация экрана входа</b></p>" +
+        "<p>" +
+        escapeHtml(p.desc) +
+        "</p>" +
+        '<p class="sub">Поля для ввода логина и пароля намеренно отсутствуют. После нажатия включится условный учебный профиль в этой вкладке браузера (исчезнет при закрытии).</p>' +
+        "</div>" +
+        '<button type="button" class="primary" data-go="' +
+        confirmGo +
+        '">Продолжить как демо-житель (заглушка)</button>' +
+        '<button type="button" class="secondary" data-go="auth">Назад к выбору способа</button>',
+    );
+    return;
+  }
+
+  if (demoAuth) {
+    const listHtml = sessionTickets.length
+      ? '<div id="sessionTicketsList">' +
+        sessionTickets
+          .map(
+            (t, idx) =>
+              '<button type="button" class="row" data-track-idx="' +
+              idx +
+              '"><span><b>' +
+              escapeHtml(t.id) +
+              " · " +
+              escapeHtml(t.topic || "Заявка") +
+              "</b><small>" +
+              escapeHtml(t.locality || "Весь округ") +
+              " · Код: " +
+              escapeHtml(t.trackToken) +
+              "</small></span>" +
+              svg("right") +
+              "</button>",
+          )
+          .join("") +
+        "</div>"
+      : '<p class="sub">В этой вкладке учебные заявки в CRM ещё не отправлялись.</p>';
+    show(
+      "Личный кабинет (демо-заглушка)",
+      warning +
+        '<div class="auth-profile-card">' +
+        '<p><span class="auth-mono ' +
+        demoAuth.monoClass +
+        '">' +
+        escapeHtml(demoAuth.mono) +
+        "</span> <b>Житель округа (учебный профиль)</b></p>" +
+        "<p>Способ входа: <b>" +
+        escapeHtml(demoAuth.label) +
+        "</b><br>Населённый пункт: <b>" +
+        escapeHtml(currentPlaceName()) +
+        "</b></p>" +
+        '<p class="sub">Не является идентификацией по 59-ФЗ. Сессия хранится только в этой вкладке (sessionStorage).</p>' +
+        "</div>" +
+        "<h3>Учебные заявки этой сессии</h3>" +
+        listHtml +
+        row("report", "Подготовить обращение") +
+        '<button type="button" class="secondary" data-go="authLogout">Выйти из демо-профиля</button>',
+    );
+    const listEl = $("sessionTicketsList");
+    if (listEl) {
+      listEl.onclick = (e) => {
+        const btn = e.target.closest("[data-track-idx]");
+        if (!btn) return;
+        const t = sessionTickets[Number(btn.dataset.trackIdx)];
+        if (!t) return;
+        lastTicket = { id: t.id, trackToken: t.trackToken };
+        reportForm();
+        const det = box.querySelector("details.source-check");
+        if (det) det.open = true;
+        if (apiReady) checkTicketStatus();
+      };
+    }
+    return;
+  }
+
+  show(
+    "Вход в личный кабинет (заглушка)",
+    warning +
+      "<p>Для поиска документов, телефонов и подготовки черновика вход не требуется. Выберите один из способов-заглушек, чтобы посмотреть сценарий личного кабинета и пометку способа входа в CRM:</p>" +
+      '<div class="auth-stub-grid">' +
+      '<button type="button" class="auth-stub-btn" data-go="authPreviewGu">' +
+      '<span class="auth-mono auth-mono-gu">ГУ</span>' +
+      '<span class="auth-stub-copy"><b>Войти через Госуслуги (заглушка)</b><small>Имитация входа через ЕСИА без ввода данных</small></span>' +
+      svg("right") +
+      "</button>" +
+      '<button type="button" class="auth-stub-btn" data-go="authPreviewMax">' +
+      '<span class="auth-mono auth-mono-max">MAX</span>' +
+      '<span class="auth-stub-copy"><b>Войти через MAX (заглушка)</b><small>Имитация входа через мессенджер без ввода данных</small></span>' +
+      svg("right") +
+      "</button>" +
+      "</div>" +
+      '<p class="sub">После подключения в реальном пилоте выбранный способ входа позволит видеть историю обращений и статусы без ручного ввода кода.</p>' +
+      '<button type="button" class="secondary" data-go="close">Продолжить без входа</button>',
+  );
+}
+
+function fmtBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n >= 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + " МБ";
+  return Math.max(1, Math.round(n / 1024)) + " КБ";
+}
+
+function fmtSec(sec) {
+  const total = Math.max(0, Math.round(Number(sec) || 0));
+  return (
+    String(Math.floor(total / 60)).padStart(2, "0") +
+    ":" +
+    String(total % 60).padStart(2, "0")
+  );
+}
+
+function dataUrlByteSize(dataUrl) {
+  const idx = dataUrl.indexOf(",");
+  if (idx < 0) return 0;
+  const b64 = dataUrl.slice(idx + 1);
+  const pad = b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0;
+  return Math.max(0, Math.floor((b64.length * 3) / 4) - pad);
+}
+
+function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("Не удалось прочитать файл."));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function encodeSourceToJpeg(source, srcW, srcH, maxSide = 1280, maxBytes = 380 * 1024) {
+  let side = maxSide;
+  let dataUrl = "";
+  let sizeBytes = 0;
+  for (let pass = 0; pass < 2; pass += 1) {
+    const scale = Math.min(1, side / Math.max(srcW, srcH));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(srcW * scale));
+    canvas.height = Math.max(1, Math.round(srcH * scale));
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+    for (const q of [0.82, 0.68, 0.54, 0.42]) {
+      dataUrl = canvas.toDataURL("image/jpeg", q);
+      sizeBytes = dataUrlByteSize(dataUrl);
+      if (sizeBytes <= maxBytes) {
+        return { dataUrl, sizeBytes, width: canvas.width, height: canvas.height };
+      }
+    }
+    side = 880;
+  }
+  return { dataUrl, sizeBytes };
+}
+
+function encodeImageFileToJpeg(file) {
+  return new Promise((resolve, reject) => {
+    const objUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const res = encodeSourceToJpeg(img, img.naturalWidth, img.naturalHeight);
+        URL.revokeObjectURL(objUrl);
+        resolve(res);
+      } catch (err) {
+        URL.revokeObjectURL(objUrl);
+        reject(err);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objUrl);
+      reject(new Error("Не удалось открыть изображение."));
+    };
+    img.src = objUrl;
+  });
+}
+
+function stopVoiceRecording(discard = false) {
+  if (voiceTimerId !== null) {
+    clearInterval(voiceTimerId);
+    voiceTimerId = null;
+  }
+  if (voiceRecorder && voiceRecorder.state !== "inactive") {
+    if (discard) voiceRecorder._discard = true;
+    try {
+      voiceRecorder.stop();
+    } catch {}
+  }
+  voiceRecorder = null;
+  if (voiceStream) {
+    voiceStream.getTracks().forEach((tr) => tr.stop());
+    voiceStream = null;
+  }
+  updateVoiceUi(false);
+}
+
+function updateVoiceUi(recording) {
+  const btn = $("voiceBtn");
+  const timer = $("voiceTimer");
+  if (btn) {
+    btn.classList.toggle("is-recording", recording);
+    btn.setAttribute("aria-pressed", String(recording));
+    btn.innerHTML =
+      svg("mic") +
+      "<span>" +
+      (recording ? "Остановить запись" : "Записать голосовое") +
+      "</span>";
+  }
+  if (timer) {
+    timer.textContent = recording ? fmtSec(voiceSeconds) + " / 01:00" : "";
+  }
+}
+
+async function toggleVoiceRecording() {
+  const status = $("voiceStatus");
+  if (voiceRecorder && voiceRecorder.state === "recording") {
+    stopVoiceRecording(false);
+    return;
+  }
+  if (
+    !navigator.mediaDevices ||
+    !navigator.mediaDevices.getUserMedia ||
+    typeof MediaRecorder === "undefined"
+  ) {
+    if (status) {
+      status.textContent =
+        "Запись с микрофона не поддерживается в этом браузере. Прикрепите готовый аудиофайл ниже.";
+    }
+    return;
+  }
+  try {
+    if (status) status.textContent = "Запрашиваем доступ к микрофону…";
+    voiceStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const candidates = [
+      "audio/webm;codecs=opus",
+      "audio/webm",
+      "audio/mp4",
+      "audio/ogg;codecs=opus",
+    ];
+    let mime = "";
+    for (const c of candidates) {
+      if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(c)) {
+        mime = c;
+        break;
+      }
+    }
+    const opts = mime ? { mimeType: mime, audioBitsPerSecond: 32000 } : {};
+    voiceChunks = [];
+    voiceSeconds = 0;
+    const rec = new MediaRecorder(voiceStream, opts);
+    voiceRecorder = rec;
+    rec.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) voiceChunks.push(ev.data);
+    };
+    rec.onstop = async () => {
+      const discarded = Boolean(rec._discard);
+      const chunks = voiceChunks.slice();
+      voiceChunks = [];
+      const dur = Math.max(1, voiceSeconds);
+      if (voiceStream) {
+        voiceStream.getTracks().forEach((tr) => tr.stop());
+        voiceStream = null;
+      }
+      if (voiceTimerId !== null) {
+        clearInterval(voiceTimerId);
+        voiceTimerId = null;
+      }
+      updateVoiceUi(false);
+      if (discarded || !chunks.length) return;
+      const outMime = (rec.mimeType || mime || "audio/webm").split(";")[0];
+      const blob = new Blob(chunks, { type: outMime });
+      if (blob.size > 750 * 1024) {
+        if ($("voiceStatus")) {
+          $("voiceStatus").textContent =
+            "Запись слишком большая (" +
+            fmtBytes(blob.size) +
+            "). Сделайте сообщение короче (до 750 КБ).";
+        }
+        return;
+      }
+      const extName =
+        outMime === "audio/mp4"
+          ? "m4a"
+          : outMime === "audio/ogg"
+            ? "ogg"
+            : "webm";
+      const dataUrl = await blobToDataUrl(blob);
+      pendingMedia.audio = {
+        kind: "audio",
+        filename: "golosovoe." + extName,
+        mimeType: outMime,
+        dataUrl,
+        sizeBytes: blob.size,
+        originalSizeBytes: blob.size,
+        exifStripped: false,
+        durationSec: dur,
+      };
+      if ($("voiceStatus")) {
+        $("voiceStatus").textContent =
+          "Голосовое записано (" + fmtSec(dur) + ", " + fmtBytes(blob.size) + ").";
+      }
+      renderMediaQueue();
+    };
+    rec.start(500);
+    updateVoiceUi(true);
+    if (status) status.textContent = "Идёт запись (лимит 60 сек)…";
+    voiceTimerId = setInterval(() => {
+      voiceSeconds += 1;
+      updateVoiceUi(true);
+      if (voiceSeconds >= 60) stopVoiceRecording(false);
+    }, 1000);
+  } catch {
+    stopVoiceRecording(true);
+    if (status) {
+      status.textContent =
+        "Нет доступа к микрофону. Вы можете продолжить текстом или выбрать аудиофайл ниже.";
+    }
+  }
+}
+
+function renderMediaQueue() {
+  const wrap = $("mediaQueue");
+  if (!wrap) return;
+  const slots = [
+    ["photo", "Фото", "rmMediaPhoto", "dlMediaPhoto"],
+    ["video_frame", "Кадр из видео", "rmMediaFrame", "dlMediaFrame"],
+    ["audio", "Голосовое", "rmMediaAudio", "dlMediaAudio"],
+  ];
+  const items = slots.filter(([k]) => Boolean(pendingMedia[k]));
+  if (!items.length) {
+    wrap.innerHTML = "";
+    return;
+  }
+  wrap.innerHTML =
+    '<p class="sub"><b>Подготовленные файлы (' +
+    items.length +
+    "/3):</b>" +
+    (apiReady
+      ? " прикрепятся к учебной заявке при отправке в CRM."
+      : " хранятся только на устройстве — скачайте их для приёмной.") +
+    "</p>" +
+    items
+      .map(([k, label, rmGo, dlGo]) => {
+        const m = pendingMedia[k];
+        const sizeText =
+          m.originalSizeBytes && m.originalSizeBytes > m.sizeBytes
+            ? fmtBytes(m.originalSizeBytes) + " → " + fmtBytes(m.sizeBytes)
+            : fmtBytes(m.sizeBytes);
+        const parts = [label, sizeText];
+        if (m.exifStripped) parts.push("JPEG · EXIF удалён");
+        if (k === "audio" && m.durationSec) parts.push(fmtSec(m.durationSec));
+        const preview =
+          k === "audio"
+            ? '<audio controls src="' + escapeHtml(m.dataUrl) + '"></audio>'
+            : '<img class="media-thumb" src="' +
+              escapeHtml(m.dataUrl) +
+              '" alt="' +
+              escapeHtml(label) +
+              '">';
+        return (
+          '<div class="media-item">' +
+          preview +
+          '<div class="media-meta"><strong>' +
+          escapeHtml(m.filename) +
+          "</strong><small>" +
+          escapeHtml(parts.join(" · ")) +
+          '</small></div><div class="media-actions">' +
+          '<button type="button" data-go="' +
+          dlGo +
+          '">Скачать</button>' +
+          '<button type="button" data-go="' +
+          rmGo +
+          '">Убрать</button>' +
+          "</div></div>"
+        );
+      })
+      .join("");
+}
+
+function downloadPendingMedia(slot) {
+  const m = pendingMedia[slot];
+  if (!m) return;
+  const link = document.createElement("a");
+  link.href = m.dataUrl;
+  link.download = m.filename;
+  link.click();
+}
+
+function removePendingMedia(slot) {
+  pendingMedia[slot] = null;
+  if (slot === "photo" && $("photoFile")) $("photoFile").value = "";
+  if (slot === "audio" && $("audioFile")) $("audioFile").value = "";
+  renderMediaQueue();
+}
+
+loadDemoSession();
+syncAuthUi();
 
 function currentPlaceName() {
   return customPlace !== null ? extraSettlements[customPlace][0] : places[loc];
@@ -1271,16 +1767,32 @@ function reportForm(prefillQuery = "") {
         "Запрос добавлен в конец черновика, ранее введённый текст сохранён. Сайт не отправляет обращение.";
     }
   }
+  const authBarHtml =
+    '<div class="auth-bar"><span>' +
+    (demoAuth
+      ? "Вход: <b>" + escapeHtml(demoAuth.label) + "</b>"
+      : "Вход не выполнен (гостевой режим)") +
+    '</span><button type="button" data-go="auth">' +
+    (demoAuth ? "Профиль (заглушка)" : "Войти: Госуслуги / MAX (заглушка)") +
+    "</button></div>";
+
+  const topNote = apiReady
+    ? "Это локальный прототип. Официальные обращения по 59-ФЗ здесь не отправляются. Вы можете скопировать черновик для приёмной или отправить учебную заявку (без реальных ПДн) в локальную CRM."
+    : "Это черновик. Сайт не отправляет обращение и не загружает файлы на сервер. Текст хранится до обновления страницы. Используйте вымышленные данные.";
+
   show(
     "Подготовить обращение",
-    '<p class="note">Это черновик. Сайт не отправляет обращение и не загружает файлы на сервер. Текст хранится до обновления страницы. Используйте вымышленные данные.</p>' +
+    '<p class="note">' +
+      topNote +
+      "</p>" +
+      authBarHtml +
       '<label for="draft">Что произошло и где?</label><textarea rows="4" id="draft" placeholder="Укажите населённый пункт и ориентир"></textarea>' +
       '<div id="draftActions"><button data-go="sample"><u>Добавить пример</u></button><button data-go="clear"><u>Очистить текст</u></button></div>' +
       '<button class="primary" data-go="copy">Скопировать текст</button><div id="notice" role="status"></div>' +
       (apiReady
         ? '<section class="search-block search-appeal">' +
           '<h3 class="search-label">Учебная подача в локальную CRM (SQLite)</h3>' +
-          '<p class="note">Заявка сохранится в локальной БД прототипа (без реальных ПДн и без отправки в официальную приёмную) и сразу появится в кабинете сотрудника.</p>' +
+          '<p class="note">Заявка и подготовленные ниже фото/кадр/голосовое (до 3 файлов) сохранятся в локальной БД прототипа (без реальных ПДн и без отправки в официальную приёмную) и сразу появятся в кабинете сотрудника.</p>' +
           '<button type="button" class="primary" data-go="submitDemoReport">Отправить учебную заявку в CRM</button>' +
           '<div id="crmResult" role="status"></div>' +
           '<details class="source-check"><summary>Проверить статус учебной заявки по номеру и коду</summary>' +
@@ -1295,9 +1807,27 @@ function reportForm(prefillQuery = "") {
           '<div id="trackResult" role="status"></div>' +
           "</div></details></section>"
         : "") +
-      '<h3>Если у вас есть видео</h3><p class="note" id="filehint">Приёмная принимает изображения и документы до 10 МБ. Для видео можно сохранить отдельный кадр. Выберите ролик до 25 МБ и остановите его в нужном месте.</p>' +
+      '<div id="mediaQueue" class="media-queue"></div>' +
+      '<h3>Фото, голосовое и видео</h3>' +
+      '<div class="media-section">' +
+      "<h4>Фотография (сжатие в JPEG и очистка EXIF)</h4>" +
+      '<p class="note" id="photohint">Снимок перекодируется прямо в браузере в сжатый JPEG (до 1280 px), а метаданные EXIF и геометки удаляются. Без чужих лиц и номеров авто.</p>' +
+      '<label for="photoFile">Выбрать фото на устройстве</label><input id="photoFile" type="file" accept="image/*" aria-describedby="photohint"><div id="photoStatus" role="status" class="sub"></div>' +
+      "</div>" +
+      '<div class="media-section">' +
+      "<h4>Голосовое сообщение (необязательно, до 60 сек)</h4>" +
+      '<p class="note" id="voicehint">Автоматической расшифровки речи нет — сотрудник прослушает запись в кабинете CRM. Если микрофона нет, прикрепите готовый аудиофайл до 750 КБ.</p>' +
+      '<div class="voice-row"><button type="button" class="secondary" id="voiceBtn" data-go="toggleVoice">' +
+      svg("mic") +
+      '<span>Записать голосовое</span></button><span id="voiceTimer" class="sub"></span></div>' +
+      '<label for="audioFile">Или выбрать аудиофайл</label><input id="audioFile" type="file" accept="audio/webm,audio/ogg,audio/mp4,audio/mpeg,audio/wav,.webm,.ogg,.m4a,.mp3,.wav" aria-describedby="voicehint"><div id="voiceStatus" role="status" class="sub"></div>' +
+      "</div>" +
+      '<div class="media-section">' +
+      "<h4>Если у вас есть видео</h4>" +
+      '<p class="note" id="filehint">Приёмная принимает изображения и документы до 10 МБ, но не видео. Выберите ролик до 25 МБ, остановите его в нужном месте и сохраните сжатый кадр JPEG (само видео на сервер не загружается).</p>' +
       '<label for="file">Выбрать видео на устройстве</label><input id="file" type="file" accept="video/*" aria-describedby="filehint"><div id="preview"></div><div id="resultFile" role="status"></div>' +
-      "<h3>Как отправить обращение</h3><p>Откройте приёмную, заполните форму и вставьте текст. Если сохраняли кадр, прикрепите его отдельно. Убедитесь, что на снимке нет чужих персональных данных.</p>" +
+      "</div>" +
+      "<h3>Как отправить обращение</h3><p>Откройте приёмную, заполните форму и вставьте текст. Если сохраняли фото или кадр, прикрепите его отдельно. Убедитесь, что на снимке нет чужих персональных данных.</p>" +
       ext(pub, "Открыть приёмную на admnesterov.ru") +
       ext(base + "?page_id=45916", "График личного приёма") +
       row("people", "Связаться по телефону") +
@@ -1312,6 +1842,78 @@ function reportForm(prefillQuery = "") {
   $("draft").oninput = (e) => {
     draft = e.target.value;
     $("notice").textContent = "";
+  };
+  renderMediaQueue();
+  $("photoFile").onchange = async (e) => {
+    const file = e.target.files[0];
+    const st = $("photoStatus");
+    if (st) st.textContent = "";
+    if (!file) return;
+    if (!file.type.startsWith("image/") || file.size > 20 * 1024 * 1024) {
+      if (st) st.textContent = "Выберите изображение до 20 МБ.";
+      e.target.value = "";
+      return;
+    }
+    try {
+      if (st) st.textContent = "Сжимаем фото и удаляем EXIF…";
+      const encoded = await encodeImageFileToJpeg(file);
+      if (encoded.sizeBytes > 750 * 1024) {
+        if (st) st.textContent = "Даже после сжатия файл больше 750 КБ. Выберите другое фото.";
+        e.target.value = "";
+        return;
+      }
+      const baseName = (file.name || "foto").replace(/\.[^.]+$/, "").slice(0, 40) || "foto";
+      pendingMedia.photo = {
+        kind: "photo",
+        filename: baseName + ".jpg",
+        mimeType: "image/jpeg",
+        dataUrl: encoded.dataUrl,
+        sizeBytes: encoded.sizeBytes,
+        originalSizeBytes: file.size,
+        exifStripped: true,
+        durationSec: null,
+      };
+      if (st) {
+        st.textContent =
+          "Готово: " + fmtBytes(file.size) + " → " + fmtBytes(encoded.sizeBytes) + " (JPEG, EXIF удалён).";
+      }
+      renderMediaQueue();
+    } catch {
+      if (st) st.textContent = "Не удалось обработать фото. Попробуйте другой файл.";
+      e.target.value = "";
+    }
+  };
+  $("audioFile").onchange = async (e) => {
+    const file = e.target.files[0];
+    const st = $("voiceStatus");
+    if (st) st.textContent = "";
+    if (!file) return;
+    const allowedAudio = ["audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg", "audio/wav", "audio/x-wav"];
+    const rawMime = (file.type || "").split(";")[0].toLowerCase();
+    const normMime = rawMime === "audio/x-wav" ? "audio/wav" : rawMime;
+    if (!allowedAudio.includes(rawMime) || file.size > 750 * 1024) {
+      if (st) st.textContent = "Выберите аудиофайл (WebM, OGG, M4A, MP3 или WAV) до 750 КБ.";
+      e.target.value = "";
+      return;
+    }
+    try {
+      const dataUrl = await blobToDataUrl(file);
+      pendingMedia.audio = {
+        kind: "audio",
+        filename: (file.name || "audio").slice(0, 60),
+        mimeType: normMime,
+        dataUrl,
+        sizeBytes: file.size,
+        originalSizeBytes: file.size,
+        exifStripped: false,
+        durationSec: null,
+      };
+      if (st) st.textContent = "Аудиофайл добавлен (" + fmtBytes(file.size) + ").";
+      renderMediaQueue();
+    } catch {
+      if (st) st.textContent = "Не удалось прочитать аудиофайл.";
+      e.target.value = "";
+    }
   };
   $("file").onchange = (e) => {
     const file = e.target.files[0];
@@ -1347,17 +1949,27 @@ function frame() {
   }
   try {
     video.pause();
-    const canvas = document.createElement("canvas"),
-      scale = Math.min(1, 1920 / Math.max(video.videoWidth, video.videoHeight));
-    canvas.width = Math.round(video.videoWidth * scale);
-    canvas.height = Math.round(video.videoHeight * scale);
-    canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+    const encoded = encodeSourceToJpeg(video, video.videoWidth, video.videoHeight, 1280, 380 * 1024);
     const link = document.createElement("a");
-    link.href = canvas.toDataURL("image/jpeg", 0.9);
+    link.href = encoded.dataUrl;
     link.download = "nesterov-kadr.jpg";
     link.click();
-    $("resultFile").textContent =
-      "Кадр подготовлен. Проверьте загрузки браузера. Файл в приёмную не отправлен.";
+    pendingMedia.video_frame = {
+      kind: "video_frame",
+      filename: "nesterov-kadr.jpg",
+      mimeType: "image/jpeg",
+      dataUrl: encoded.dataUrl,
+      sizeBytes: encoded.sizeBytes,
+      originalSizeBytes: null,
+      exifStripped: true,
+      durationSec: null,
+    };
+    renderMediaQueue();
+    $("resultFile").textContent = apiReady
+      ? "Кадр перекодирован в JPEG (" +
+        fmtBytes(encoded.sizeBytes) +
+        "), сохранён в загрузки и добавлен к учебной заявке. Само видео на сервер не загружается."
+      : "Кадр подготовлен. Проверьте загрузки браузера. Файл в приёмную не отправлен.";
   } catch {
     $("resultFile").textContent =
       "Не удалось сохранить кадр в этом браузере. Продолжите без кадра или сделайте снимок экрана.";
@@ -1402,6 +2014,7 @@ function list(q) {
 function clearFile() {
   if (url) URL.revokeObjectURL(url);
   url = "";
+  if (voiceRecorder) stopVoiceRecording(true);
 }
 
 if (d) {
@@ -2069,6 +2682,13 @@ function go(k, photoIndex) {
       return show(
         "Меню",
         cards([
+          [
+            "auth",
+            demoAuth
+              ? "Кабинет (" + demoAuth.shortLabel + ")"
+              : "Вход (демо-заглушка)",
+            "Госуслуги и MAX · без ввода реальных данных",
+          ],
           ["place", currentPlaceName(), "Выбрать населённый пункт"],
           ["news", "Новости и извещения"],
           [
@@ -2198,6 +2818,41 @@ function go(k, photoIndex) {
       return submitDemoReport();
     case "checkTicketStatus":
       return checkTicketStatus();
+    case "auth":
+      return openAuthDialog();
+    case "authPreviewGu":
+      return openAuthDialog("gosuslugi_stub");
+    case "authPreviewMax":
+      return openAuthDialog("max_stub");
+    case "authConfirmGu":
+      demoAuth = AUTH_PROVIDERS.gosuslugi_stub;
+      saveDemoSession();
+      syncAuthUi();
+      return openAuthDialog();
+    case "authConfirmMax":
+      demoAuth = AUTH_PROVIDERS.max_stub;
+      saveDemoSession();
+      syncAuthUi();
+      return openAuthDialog();
+    case "authLogout":
+      demoAuth = null;
+      saveDemoSession();
+      syncAuthUi();
+      return openAuthDialog();
+    case "toggleVoice":
+      return toggleVoiceRecording();
+    case "rmMediaPhoto":
+      return removePendingMedia("photo");
+    case "rmMediaFrame":
+      return removePendingMedia("video_frame");
+    case "rmMediaAudio":
+      return removePendingMedia("audio");
+    case "dlMediaPhoto":
+      return downloadPendingMedia("photo");
+    case "dlMediaFrame":
+      return downloadPendingMedia("video_frame");
+    case "dlMediaAudio":
+      return downloadPendingMedia("audio");
     case "live":
       return show(
         "Эфиры главы администрации",
@@ -2624,14 +3279,19 @@ const ticketStatusLabels = {
 async function submitDemoReport() {
   const out = $("crmResult");
   if (!out) return;
-  const text = (draft || "").trim();
+  let text = (draft || "").trim();
   if (text.length < 5) {
-    out.textContent = "Опишите ситуацию подробнее (не менее 5 символов).";
-    if ($("draft")) $("draft").focus();
-    return;
+    if (pendingMedia.audio) {
+      text = "Голосовое обращение (без автоматической расшифровки, см. аудиовложение).";
+    } else {
+      out.textContent = "Опишите ситуацию подробнее (не менее 5 символов).";
+      if ($("draft")) $("draft").focus();
+      return;
+    }
   }
   const locality = currentPlaceName();
-  const sig = locality + "||" + text;
+  const authStub = demoAuth ? demoAuth.provider : "";
+  const sig = locality + "||" + authStub + "||" + text;
   if (sig !== lastSubmitSig) {
     lastSubmitSig = sig;
     lastSubmitKey =
@@ -2645,6 +3305,7 @@ async function submitDemoReport() {
       body: JSON.stringify({
         text,
         locality,
+        authStub,
         idempotencyKey: lastSubmitKey,
       }),
     });
@@ -2654,8 +3315,60 @@ async function submitDemoReport() {
       return;
     }
     lastTicket = { id: data.id, trackToken: data.trackToken };
+    rememberSessionTicket({
+      id: data.id,
+      trackToken: data.trackToken,
+      topic: data.topic,
+      locality: data.locality,
+      status: data.status,
+      createdAt: data.createdAt,
+    });
     if ($("trackId")) $("trackId").value = data.id;
     if ($("trackToken")) $("trackToken").value = data.trackToken;
+
+    let uploadedCount = 0;
+    const uploadErrors = [];
+    for (const slot of ["photo", "video_frame", "audio"]) {
+      const m = pendingMedia[slot];
+      if (!m) continue;
+      out.textContent = "Загружаем вложение: " + m.filename + "…";
+      try {
+        const upRes = await fetch(
+          "/api/reports/" +
+            encodeURIComponent(data.id) +
+            "/attachments?token=" +
+            encodeURIComponent(data.trackToken),
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              kind: m.kind,
+              filename: m.filename,
+              mimeType: m.mimeType,
+              dataBase64: m.dataUrl,
+              originalSizeBytes: m.originalSizeBytes,
+              exifStripped: m.exifStripped,
+              durationSec: m.durationSec,
+            }),
+          },
+        );
+        if (upRes.ok) {
+          uploadedCount += 1;
+          pendingMedia[slot] = null;
+        } else {
+          const upErr = await upRes.json().catch(() => ({}));
+          uploadErrors.push(m.filename + ": " + (upErr.error || "ошибка загрузки"));
+        }
+      } catch {
+        uploadErrors.push(m.filename + ": нет связи с сервером");
+      }
+    }
+    if (uploadedCount > 0) {
+      if ($("photoFile")) $("photoFile").value = "";
+      if ($("audioFile")) $("audioFile").value = "";
+      renderMediaQueue();
+    }
+
     out.innerHTML =
       '<div class="info"><b>Учебная заявка сохранена: ' +
       escapeHtml(data.id) +
@@ -2665,6 +3378,15 @@ async function submitDemoReport() {
       escapeHtml(data.topic) +
       " · Отдел: " +
       escapeHtml(data.department ? data.department.name : "") +
+      (data.authStubLabel
+        ? "<br>Вход: " + escapeHtml(data.authStubLabel)
+        : "") +
+      (uploadedCount > 0
+        ? "<br>Прикреплено файлов: <b>" + uploadedCount + "</b>"
+        : "") +
+      (uploadErrors.length
+        ? "<br>Не удалось загрузить: " + escapeHtml(uploadErrors.join("; "))
+        : "") +
       (data.duplicateCandidateId
         ? "<br>Найдена похожая учебная заявка: <b>" +
           escapeHtml(data.duplicateCandidateId) +
@@ -2714,6 +3436,27 @@ async function checkTicketStatus() {
       escapeHtml(data.topic) +
       " · Отдел: " +
       escapeHtml(data.department ? data.department.name : "") +
+      (data.authStubLabel
+        ? "<br>Вход: " + escapeHtml(data.authStubLabel)
+        : "") +
+      (Array.isArray(data.attachments) && data.attachments.length
+        ? "<br>Файлы (" +
+          data.attachments.length +
+          "): " +
+          data.attachments
+            .map((a) => {
+              const u = String(a.url || "");
+              if (!u.startsWith("/api/reports/")) return escapeHtml(a.filename || "файл");
+              return (
+                '<a href="' +
+                escapeHtml(u) +
+                '" target="_blank" rel="noopener noreferrer">' +
+                escapeHtml(a.filename || "файл") +
+                "</a>"
+              );
+            })
+            .join(", ")
+        : "") +
       (data.linkedToId
         ? "<br>Связана с заявкой: " + escapeHtml(data.linkedToId)
         : "") +

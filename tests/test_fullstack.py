@@ -4,8 +4,10 @@ Run from the repository:
     python3 tests/test_fullstack.py
 Set WEBKIT_BIN=/path/to/pw_run.sh or RUN_WEBKIT=1 to include WebKit.
 """
+import base64
 from pathlib import Path
 import os
+import struct
 import sys
 import tempfile
 import threading
@@ -17,6 +19,26 @@ sys.path.insert(0, str(root))
 
 from backend.db import Database
 from backend.server import NesterovHTTPServer, SlidingWindowRateLimiter
+
+
+def _tiny_png_bytes() -> bytes:
+    # Валидный 1x1 RGB PNG (67 байт)
+    return base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+    )
+
+
+def _tiny_wav_bytes() -> bytes:
+    data = b"\x00\x00\x00\x00"
+    return (
+        b"RIFF"
+        + struct.pack("<I", 36 + len(data))
+        + b"WAVEfmt "
+        + struct.pack("<IHHIIHH", 16, 1, 1, 8000, 16000, 2, 16)
+        + b"data"
+        + struct.pack("<I", len(data))
+        + data
+    )
 
 
 def run_e2e(page, engine, base_url):
@@ -34,15 +56,40 @@ def run_e2e(page, engine, base_url):
     page.goto(base_url + "/", wait_until="networkidle")
     page.wait_for_function("apiReady === true")
 
-    # Submit a textbook resident ticket into SQLite CRM
+    # 1a. Check demo auth stub flow (Госуслуги заглушка — без полей пароля)
+    page.click('.p-auth-btn[data-go="auth"]')
+    assert page.locator('dialog input[type="password"]').count() == 0, "stub must not ask for password"
+    page.click('dialog [data-go="authPreviewGu"]')
+    assert "заглушка" in page.inner_text("dialog").lower()
+    page.click('dialog [data-go="authConfirmGu"]')
+    assert "ГУ · заглушка" in page.inner_text("#authTopLabel")
+    page.keyboard.press("Escape")
+
+    # Submit a textbook resident ticket with encoded photo (PNG->JPEG, EXIF stripped) + audio (WAV)
     page.click('[data-place-chip="2"]')  # Краснолесье
     page.locator('[data-go="report"]:visible').first.click()
     page.fill("#draft", "У остановки в Краснолесье не горит уличный фонарь")
+    page.set_input_files(
+        "#photoFile",
+        dict(name="fonar.png", mimeType="image/png", buffer=_tiny_png_bytes()),
+    )
+    page.wait_for_function(
+        "() => (document.getElementById('photoStatus')?.textContent || '').includes('EXIF удалён')"
+    )
+    page.set_input_files(
+        "#audioFile",
+        dict(name="golos.wav", mimeType="audio/wav", buffer=_tiny_wav_bytes()),
+    )
+    page.wait_for_function(
+        "() => (document.getElementById('mediaQueue')?.innerText || '').includes('2/3')"
+    )
     page.click('dialog [data-go="submitDemoReport"]')
     page.wait_for_selector("#crmResult .info")
     crm_txt = page.inner_text("#crmResult")
     assert "УЧ-2026-" in crm_txt, (engine, crm_txt)
     assert "УЧ-2026-0001" in crm_txt, (engine, "expected duplicate candidate")
+    assert "Прикреплено файлов: 2" in crm_txt, (engine, crm_txt)
+    assert "Госуслуги (демо-заглушка)" in crm_txt, (engine, crm_txt)
     ticket_id = page.input_value("#trackId")
     track_token = page.input_value("#trackToken")
     assert ticket_id.startswith("УЧ-2026-") and len(track_token) >= 8
@@ -55,8 +102,25 @@ def run_e2e(page, engine, base_url):
     page.click("#loginSubmitBtn")
     page.wait_for_selector("#workspaceView:not([hidden])")
 
-    # Open newly created ticket, set status -> in_progress + public reply + save
+    # Verify CRM sorting modes & auto-refresh toggle
+    page.select_option("#filterSort", "oldest")
+    page.wait_for_function(
+        "() => (document.querySelector('#ticketList button')?.innerText || '').includes('УЧ-2026-0001')"
+    )
+    page.select_option("#filterSort", "attachments")
+    page.wait_for_function(
+        "(tid) => (document.querySelector('#ticketList button')?.innerText || '').includes(tid)",
+        arg=ticket_id,
+    )
+    page.click("#autoRefreshBtn")
+    assert page.get_attribute("#autoRefreshBtn", "aria-pressed") == "false"
+
+    # Open newly created ticket, verify attachments + auth stub badge, update status + reply
     page.locator(f'#ticketList button:has-text("{ticket_id}")').first.click()
+    page.wait_for_selector("#detailAttachmentsBox:not([hidden])")
+    assert page.locator("#detailAttachments img").count() == 1, engine
+    assert page.locator("#detailAttachments audio").count() == 1, engine
+    assert "Госуслуги (демо-заглушка)" in page.inner_text("#detailMeta"), engine
     page.select_option("#editTicketStatus", "in_progress")
     reply_text = "Учебный ответ: бригада проверит фонарь 16 декабря."
     page.fill("#editTicketPublicReply", reply_text)

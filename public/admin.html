@@ -269,13 +269,23 @@
                   публичные ответы по коду отслеживания.
                 </p>
               </div>
-              <button
-                type="button"
-                class="adm-btn-secondary"
-                id="refreshTicketsBtn"
-              >
-                Обновить список
-              </button>
+              <div class="adm-sec-actions">
+                <button
+                  type="button"
+                  class="adm-btn-secondary adm-live-btn"
+                  id="autoRefreshBtn"
+                  aria-pressed="true"
+                >
+                  Автообновление: вкл.
+                </button>
+                <button
+                  type="button"
+                  class="adm-btn-secondary"
+                  id="refreshTicketsBtn"
+                >
+                  Обновить список
+                </button>
+              </div>
             </div>
 
             <!-- Счётчики статусов -->
@@ -357,6 +367,18 @@
                 </select>
               </div>
 
+              <div class="adm-filter-field">
+                <label for="filterSort">Сортировка</label>
+                <select id="filterSort" name="sort">
+                  <option value="newest">Сначала новые</option>
+                  <option value="oldest">Сначала старые</option>
+                  <option value="status">По приоритету статуса</option>
+                  <option value="department">По отделу (А–Я)</option>
+                  <option value="locality">По посёлку (А–Я)</option>
+                  <option value="attachments">С вложениями выше</option>
+                </select>
+              </div>
+
               <div class="adm-filter-field adm-filter-grow">
                 <label for="filterQuery">Поиск</label>
                 <input
@@ -422,6 +444,20 @@
                   <div class="adm-callout" id="detailRoutingBox">
                     <strong>Основание маршрутизации:</strong>
                     <span id="detailRoutingReason"></span>
+                  </div>
+
+                  <div
+                    class="adm-attachments-box"
+                    id="detailAttachmentsBox"
+                    hidden
+                  >
+                    <span class="adm-field-kicker"
+                      >Прикреплённые файлы (учебные)</span
+                    >
+                    <div
+                      class="adm-attachments-grid"
+                      id="detailAttachments"
+                    ></div>
                   </div>
 
                   <form id="ticketEditForm" class="adm-form">

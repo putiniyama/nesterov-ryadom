@@ -73,7 +73,12 @@
     counts: { new: 0, in_progress: 0, linked: 0, resolved: 0, total: 0 },
     selectedTicketId: null,
     selectedTicketSnapshot: null,
-    filters: { status: "", department_id: "", q: "" },
+    ticketDirty: false,
+    filters: { status: "", department_id: "", q: "", sort: "newest" },
+    autoRefresh: true,
+    initializedPoll: false,
+    knownTicketIds: new Set(),
+    lastRefreshedAt: "",
     publications: [],
     documents: [],
     departments: [],
@@ -82,6 +87,8 @@
   };
 
   let searchTimer = null;
+  let pollTimer = null;
+  let pollInFlight = false;
 
   class AuthError extends Error {
     constructor(message) {
@@ -262,6 +269,9 @@
       linkedToId: linked === "" ? null : linked,
       staffNote: String(raw.staffNote ?? raw.staff_note ?? ""),
       publicReply: String(raw.publicReply ?? raw.public_reply ?? ""),
+      authStub: String(raw.authStub ?? raw.auth_stub ?? ""),
+      authStubLabel: String(raw.authStubLabel ?? raw.auth_stub_label ?? ""),
+      attachments: Array.isArray(raw.attachments) ? raw.attachments : [],
       createdAt: String(raw.createdAt ?? raw.created_at ?? ""),
       updatedAt: String(raw.updatedAt ?? raw.updated_at ?? ""),
       history: Array.isArray(raw.history)
@@ -428,8 +438,65 @@
     $("logoutBtn").hidden = name !== "workspace";
   }
 
+  function fmtFileSize(bytes) {
+    const n = Number(bytes) || 0;
+    if (n >= 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + " МБ";
+    return Math.max(1, Math.round(n / 1024)) + " КБ";
+  }
+
+  function fmtDuration(sec) {
+    const total = Math.max(0, Math.round(Number(sec) || 0));
+    const m = Math.floor(total / 60);
+    const s = String(total % 60).padStart(2, "0");
+    return m + ":" + s;
+  }
+
+  function formatNowTime() {
+    const d = new Date();
+    return (
+      String(d.getHours()).padStart(2, "0") +
+      ":" +
+      String(d.getMinutes()).padStart(2, "0") +
+      ":" +
+      String(d.getSeconds()).padStart(2, "0")
+    );
+  }
+
+  function stopTicketPolling() {
+    if (pollTimer !== null) {
+      window.clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  function updateAutoRefreshBtn() {
+    const btn = $("autoRefreshBtn");
+    if (!btn) return;
+    btn.setAttribute("aria-pressed", String(state.autoRefresh));
+    btn.textContent = state.autoRefresh
+      ? "Автообновление: вкл."
+      : "Автообновление: выкл.";
+  }
+
+  function startTicketPolling() {
+    stopTicketPolling();
+    if (!state.authenticated || !state.autoRefresh) return;
+    pollTimer = window.setInterval(() => {
+      if (!state.authenticated || !state.autoRefresh || document.hidden || pollInFlight) {
+        return;
+      }
+      pollInFlight = true;
+      loadTickets({ silent: true, fromPoll: true })
+        .catch(() => {})
+        .finally(() => {
+          pollInFlight = false;
+        });
+    }, 5000);
+  }
+
   function showOfflineScreen(reasonText) {
     state.authenticated = false;
+    stopTicketPolling();
     showScreen("offline");
     $("offlineReason").textContent = reasonText || "";
     setStatusMessage($("offlineStatus"), "");
@@ -438,6 +505,7 @@
   function showLoginScreen(message = "", isError = false) {
     state.authenticated = false;
     state.token = "";
+    stopTicketPolling();
     showScreen("login");
     setStatusMessage($("loginStatus"), message, isError);
     if ($("loginPassword")) {
@@ -597,11 +665,12 @@
     }
   }
 
-  async function loadTickets({ silent = false } = {}) {
+  async function loadTickets({ silent = false, fromPoll = false } = {}) {
     const params = new URLSearchParams({
       status: state.filters.status,
       department_id: state.filters.department_id,
       q: state.filters.q,
+      sort: state.filters.sort || "newest",
     });
     if (!silent) {
       $("ticketListMeta").textContent = "Загрузка заявок…";
@@ -610,7 +679,18 @@
     const list = Array.isArray(data.tickets)
       ? data.tickets.map(normalizeTicket)
       : [];
+
+    const newlyArrived = [];
+    if (state.initializedPoll) {
+      list.forEach((t) => {
+        if (!state.knownTicketIds.has(t.idStr)) newlyArrived.push(t.idStr);
+      });
+    }
+    list.forEach((t) => state.knownTicketIds.add(t.idStr));
+    if (!state.initializedPoll) state.initializedPoll = true;
+
     state.tickets = list;
+    state.lastRefreshedAt = formatNowTime();
     mergeIntoAllTickets(list);
 
     const rawCounts = data.counts && typeof data.counts === "object"
@@ -624,11 +704,19 @@
       total: Number(rawCounts.total ?? list.length),
     };
 
+    const formEl = $("ticketEditForm");
+    const editingNow =
+      fromPoll &&
+      (state.ticketDirty ||
+        (formEl &&
+          document.activeElement &&
+          formEl.contains(document.activeElement)));
+
     if (state.selectedTicketId !== null) {
       const freshMatch =
         list.find((t) => t.idStr === state.selectedTicketId) ||
         state.allTickets.find((t) => t.idStr === state.selectedTicketId);
-      if (freshMatch) {
+      if (freshMatch && !editingNow) {
         state.selectedTicketSnapshot = freshMatch;
       }
     } else if (list.length > 0) {
@@ -638,7 +726,18 @@
 
     renderTicketCounters();
     renderTicketList();
-    renderTicketDetail();
+    if (!editingNow) {
+      renderTicketDetail();
+    }
+
+    if (fromPoll && newlyArrived.length > 0) {
+      setGlobalStatus(
+        newlyArrived.length === 1
+          ? "Поступила новая заявка: #" + newlyArrived[0]
+          : "Поступили новые заявки (+" + newlyArrived.length + ")",
+        "ok",
+      );
+    }
   }
 
   async function loadContent({ silent = false } = {}) {
@@ -674,12 +773,17 @@
 
   async function enterWorkspace() {
     state.authenticated = true;
+    state.initializedPoll = false;
+    state.knownTicketIds = new Set();
+    state.ticketDirty = false;
     showScreen("workspace");
+    updateAutoRefreshBtn();
     setGlobalStatus("");
     resetPubForm(false);
 
     try {
       await Promise.all([loadContent(), loadTickets()]);
+      startTicketPolling();
     } catch (err) {
       if (err instanceof AuthError) return;
       setGlobalStatus(err.message || "Не удалось загрузить данные кабинета.", "error");
@@ -750,13 +854,16 @@
   function renderTicketList() {
     const listEl = $("ticketList");
     const count = state.tickets.length;
+    const suffix = state.lastRefreshedAt
+      ? " · обновлено " + state.lastRefreshedAt
+      : "";
     $("ticketListMeta").textContent =
-      count === 0
+      (count === 0
         ? "Заявки по текущему фильтру не найдены"
         : "Показано: " +
           count +
           " " +
-          pluralize(count, "заявка", "заявки", "заявок");
+          pluralize(count, "заявка", "заявки", "заявок")) + suffix;
 
     if (count === 0) {
       listEl.innerHTML =
@@ -798,6 +905,25 @@
           (t.linkedToId !== null && t.linkedToId !== ""
             ? '<span class="adm-ticket-linked-tag">Связана с заявкой #' +
               escapeHtml(String(t.linkedToId)) +
+              "</span>"
+            : "") +
+          (t.attachments.length > 0 || t.authStub
+            ? '<span class="adm-ticket-tags">' +
+              (t.attachments.length > 0
+                ? '<span class="adm-ticket-tag">Файлы: ' +
+                  escapeHtml(String(t.attachments.length)) +
+                  "</span>"
+                : "") +
+              (t.authStub
+                ? '<span class="adm-ticket-tag">' +
+                  escapeHtml(
+                    t.authStubLabel ||
+                      (t.authStub === "gosuslugi_stub"
+                        ? "Госуслуги (заглушка)"
+                        : "MAX (заглушка)"),
+                  ) +
+                  "</span>"
+                : "") +
               "</span>"
             : "") +
           "</button></li>"
@@ -848,6 +974,11 @@
     if (ticket.updatedAt) {
       metaParts.push("Обновлена: " + formatDateTime(ticket.updatedAt));
     }
+    if (ticket.authStub) {
+      metaParts.push(
+        "Вход: " + (ticket.authStubLabel || ticket.authStub),
+      );
+    }
     $("detailMeta").textContent = metaParts.join(" · ");
     $("detailText").textContent = ticket.text || "—";
 
@@ -858,6 +989,63 @@
     } else {
       routingBox.hidden = true;
       $("detailRoutingReason").textContent = "";
+    }
+
+    // Прикреплённые файлы
+    const attBox = $("detailAttachmentsBox");
+    const attGrid = $("detailAttachments");
+    const atts = Array.isArray(ticket.attachments) ? ticket.attachments : [];
+    if (attBox && attGrid) {
+      if (atts.length === 0) {
+        attBox.hidden = true;
+        attGrid.innerHTML = "";
+      } else {
+        attBox.hidden = false;
+        attGrid.innerHTML = atts
+          .map((a) => {
+            const url = safeUrl(a.url);
+            if (!url.startsWith("/api/admin/attachments/")) return "";
+            const kindLabel =
+              a.kind === "audio"
+                ? "Голосовое"
+                : a.kind === "video_frame"
+                  ? "Кадр из видео"
+                  : "Фото";
+            const sizeInfo =
+              a.originalSizeBytes && a.originalSizeBytes > a.sizeBytes
+                ? fmtFileSize(a.originalSizeBytes) + " → " + fmtFileSize(a.sizeBytes)
+                : fmtFileSize(a.sizeBytes);
+            const extras = [kindLabel, sizeInfo];
+            if (a.exifStripped) extras.push("EXIF удалён");
+            if (a.kind === "audio" && a.durationSec !== null && a.durationSec !== undefined) {
+              extras.push(fmtDuration(a.durationSec));
+            }
+            const mediaHtml =
+              a.kind === "audio"
+                ? '<audio controls preload="metadata" src="' +
+                  escapeHtml(url) +
+                  '"></audio><small class="adm-field-hint">Без авторасшифровки речи.</small>'
+                : '<img src="' +
+                  escapeHtml(url) +
+                  '" alt="' +
+                  escapeHtml(kindLabel + ": " + (a.filename || "")) +
+                  '" loading="lazy" />';
+            return (
+              '<div class="adm-att-card">' +
+              mediaHtml +
+              '<div class="adm-att-meta"><strong>' +
+              escapeHtml(a.filename || kindLabel) +
+              "</strong><small>" +
+              escapeHtml(extras.join(" · ")) +
+              '</small><a class="adm-inline-link" href="' +
+              escapeHtml(url) +
+              '" download="' +
+              escapeHtml(a.filename || "file") +
+              '">Скачать файл</a></div></div>'
+            );
+          })
+          .join("");
+      }
     }
 
     // Статус
@@ -1040,6 +1228,7 @@
         state.selectedTicketId = normalized.idStr;
       }
 
+      state.ticketDirty = false;
       const refreshTasks = [loadTickets({ silent: true }), loadContent({ silent: true })];
       if (
         state.filters.status ||
@@ -1835,6 +2024,13 @@
       });
     });
 
+    $("filterSort").addEventListener("change", () => {
+      state.filters.sort = $("filterSort").value || "newest";
+      loadTickets().catch((err) => {
+        if (!(err instanceof AuthError)) setGlobalStatus(err.message, "error");
+      });
+    });
+
     $("filterQuery").addEventListener("input", () => {
       window.clearTimeout(searchTimer);
       searchTimer = window.setTimeout(() => {
@@ -1850,6 +2046,7 @@
       window.clearTimeout(searchTimer);
       state.filters.status = $("filterStatus").value;
       state.filters.department_id = $("filterDept").value;
+      state.filters.sort = $("filterSort").value || "newest";
       state.filters.q = $("filterQuery").value.trim();
       loadTickets().catch((err) => {
         if (!(err instanceof AuthError)) setGlobalStatus(err.message, "error");
@@ -1858,13 +2055,37 @@
 
     $("resetFiltersBtn").addEventListener("click", () => {
       window.clearTimeout(searchTimer);
-      state.filters = { status: "", department_id: "", q: "" };
+      state.filters = { status: "", department_id: "", q: "", sort: "newest" };
       $("filterStatus").value = "";
       $("filterDept").value = "";
+      $("filterSort").value = "newest";
       $("filterQuery").value = "";
       loadTickets().catch((err) => {
         if (!(err instanceof AuthError)) setGlobalStatus(err.message, "error");
       });
+    });
+
+    $("autoRefreshBtn").addEventListener("click", () => {
+      state.autoRefresh = !state.autoRefresh;
+      updateAutoRefreshBtn();
+      if (state.autoRefresh) {
+        startTicketPolling();
+        setGlobalStatus("Автообновление заявок включено (каждые 5 сек).", "ok");
+      } else {
+        stopTicketPolling();
+        setGlobalStatus("Автообновление заявок отключено.");
+      }
+    });
+
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && state.authenticated && state.autoRefresh && !pollInFlight) {
+        pollInFlight = true;
+        loadTickets({ silent: true, fromPoll: true })
+          .catch(() => {})
+          .finally(() => {
+            pollInFlight = false;
+          });
+      }
     });
 
     $("refreshTicketsBtn").addEventListener("click", async () => {
@@ -1886,6 +2107,7 @@
       if (!found) return;
       state.selectedTicketId = found.idStr;
       state.selectedTicketSnapshot = found;
+      state.ticketDirty = false;
       setStatusMessage($("ticketSaveStatus"), "");
       renderTicketList();
       renderTicketDetail();
@@ -1899,6 +2121,12 @@
     });
 
     $("editTicketDept").addEventListener("change", updateDeptHint);
+    $("ticketEditForm").addEventListener("input", () => {
+      state.ticketDirty = true;
+    });
+    $("ticketEditForm").addEventListener("change", () => {
+      state.ticketDirty = true;
+    });
     $("ticketEditForm").addEventListener("submit", handleSaveTicket);
 
     // CMS: Новости и извещения
