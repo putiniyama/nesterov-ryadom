@@ -1786,6 +1786,57 @@ html.dark textarea::placeholder {
   color: var(--accent-dark);
 }
 
+.adm-ticket-tag.is-dup-root {
+  background: #fef8e8;
+  border-color: #dfbc68;
+  color: #6b4506;
+}
+
+.adm-dup-group {
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-left: 3px solid #4f6876;
+  border-radius: 6px;
+  background: var(--band);
+}
+
+.adm-dup-group[hidden] {
+  display: none;
+}
+
+.adm-dup-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.adm-dup-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 4px 10px;
+  border-radius: 4px;
+  border: 1.5px solid #8a969b;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.84rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.adm-dup-chip:hover {
+  background: var(--warm);
+  border-color: var(--accent);
+}
+
+.adm-dup-chip.is-root {
+  background: var(--soft);
+  border-color: var(--accent);
+  color: var(--accent-dark);
+}
+
 .adm-attachments-box {
   margin: 14px 0;
   padding: 14px;
@@ -1900,6 +1951,8 @@ html.contrast .adm-ticket-tag,
 html.contrast .adm-attachments-box,
 html.contrast .adm-att-card,
 html.contrast .adm-dup-callout,
+html.contrast .adm-dup-group,
+html.contrast .adm-dup-chip,
 html.contrast .adm-live-btn[aria-pressed="true"] {
   background: #ffffff !important;
   color: #000000 !important;
@@ -1918,13 +1971,17 @@ html.contrast .adm-att-video {
 
 html.dark .adm-ticket-tag,
 html.dark .adm-attachments-box,
-html.dark .adm-att-card {
+html.dark .adm-att-card,
+html.dark .adm-dup-group,
+html.dark .adm-dup-chip {
   background: #121212 !important;
   color: #ffffff !important;
   border: 2px solid #ffffff !important;
 }
 
-html.dark .adm-dup-callout {
+html.dark .adm-dup-callout,
+html.dark .adm-dup-chip.is-root,
+html.dark .adm-ticket-tag.is-dup-root {
   background: #121212 !important;
   color: #ffe066 !important;
   border: 2px solid #ffe066 !important;

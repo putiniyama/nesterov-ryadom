@@ -678,6 +678,41 @@ class TestAdminAuthCRMAndCMS(BackendTestBase):
         by_id_after = {t["id"]: t for t in listing_after["tickets"]}
         self.assertIsNone(by_id_after["УЧ-2026-0001"]["duplicateCandidateId"])
         self.assertIsNone(by_id_after[new_id]["duplicateCandidateId"])
+        self.assertEqual(by_id_after["УЧ-2026-0001"]["duplicateIds"], [new_id])
+        self.assertEqual(by_id_after["УЧ-2026-0001"]["duplicateCount"], 1)
+
+        # Объединение дубля с дублем (C -> B при B -> A выравнивается к корню A) и слияние двух групп
+        _, _, c_rep = self.request_json(
+            "POST", "/api/reports", payload={"text": "Фонарь на той же остановке в Краснолесье", "locality": "Краснолесье"}
+        )
+        _, _, d_rep = self.request_json(
+            "POST", "/api/reports", payload={"text": "Темно у остановки в Краснолесье четвёртый вечер", "locality": "Краснолесье"}
+        )
+        c_id, d_id = c_rep["id"], d_rep["id"]
+        # Собираем вторую группу: D -> C
+        st, _, _ = self.request_json(
+            "PATCH", f"/api/admin/tickets/{quote(d_id, safe='')}", payload={"status": "linked", "linkedToId": c_id}, headers=auth
+        )
+        self.assertEqual(st, 200)
+        # Связываем C с дублем B (new_id -> УЧ-2026-0001): обе C и D должны выровняться к УЧ-2026-0001
+        st, _, merged = self.request_json(
+            "PATCH", f"/api/admin/tickets/{quote(c_id, safe='')}", payload={"status": "linked", "linkedToId": new_id}, headers=auth
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual(merged["ticket"]["linkedToId"], "УЧ-2026-0001")
+        _, _, after_merge = self.request_json("GET", "/api/admin/tickets", headers=auth)
+        m_map = {t["id"]: t for t in after_merge["tickets"]}
+        self.assertEqual(m_map[new_id]["linkedToId"], "УЧ-2026-0001")
+        self.assertEqual(m_map[c_id]["linkedToId"], "УЧ-2026-0001")
+        self.assertEqual(m_map[d_id]["linkedToId"], "УЧ-2026-0001")
+        self.assertEqual(m_map["УЧ-2026-0001"]["duplicateCount"], 3)
+        self.assertEqual(m_map[c_id]["duplicateCount"], 0)
+        # Попытка замкнуть цикл (A -> D) отклоняется с 400
+        st, _, cyc_err = self.request_json(
+            "PATCH", "/api/admin/tickets/" + quote("УЧ-2026-0001", safe=""), payload={"linkedToId": d_id}, headers=auth
+        )
+        self.assertEqual(st, 400)
+        self.assertIn("замкнутую", cyc_err["error"])
 
     def test_cms_mutations_reflect_in_catalog_and_audit_log(self) -> None:
         _, cookie_header = self.login_admin()

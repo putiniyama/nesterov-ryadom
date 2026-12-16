@@ -311,6 +311,12 @@
       departmentName: String(raw.departmentName ?? raw.department_name ?? ""),
       routingReason: String(raw.routingReason ?? raw.routing_reason ?? ""),
       linkedToId: linked === "" ? null : linked,
+      duplicateIds: Array.isArray(raw.duplicateIds)
+        ? raw.duplicateIds.map((x) => String(x))
+        : [],
+      duplicateCount: Number(
+        raw.duplicateCount ?? (Array.isArray(raw.duplicateIds) ? raw.duplicateIds.length : 0),
+      ),
       duplicateCandidateId: dupCandidate === "" ? null : dupCandidate,
       staffNote: String(raw.staffNote ?? raw.staff_note ?? ""),
       publicReply: String(raw.publicReply ?? raw.public_reply ?? ""),
@@ -746,6 +752,7 @@
       ticket.topic,
       ticket.departmentId ?? "",
       ticket.linkedToId ?? "",
+      (Array.isArray(ticket.duplicateIds) ? ticket.duplicateIds : []).join(","),
       ticket.duplicateCandidateId ?? "",
       ticket.publicReply,
       ticket.staffNote,
@@ -1175,8 +1182,13 @@
               escapeHtml(String(t.linkedToId)) +
               "</span>"
             : "") +
-          (t.attachments.length > 0 || t.authStub || t.location
+          (t.attachments.length > 0 || t.authStub || t.location || t.duplicateCount > 0
             ? '<span class="adm-ticket-tags">' +
+              (t.duplicateCount > 0
+                ? '<span class="adm-ticket-tag is-dup-root">Дублей: ' +
+                  escapeHtml(String(t.duplicateCount)) +
+                  "</span>"
+                : "") +
               (t.attachments.length > 0
                 ? '<span class="adm-ticket-tag">Файлы: ' +
                   escapeHtml(String(t.attachments.length)) +
@@ -1318,6 +1330,73 @@
         dupText.textContent = "";
         delete dupBtn.dataset.ticketId;
         delete dupBtn.dataset.dupId;
+      }
+    }
+
+    // Группа объединённых дублей (основная заявка и все связанные)
+    const dupGroupEl = $("detailDupGroup");
+    if (dupGroupEl) {
+      const groupPool =
+        state.allTickets.length > 0 ? state.allTickets : state.tickets;
+      const rootId =
+        ticket.linkedToId !== null && ticket.linkedToId !== ""
+          ? String(ticket.linkedToId)
+          : ticket.idStr;
+      const rootTicket =
+        rootId === ticket.idStr
+          ? ticket
+          : groupPool.find((item) => item.idStr === rootId) || null;
+      const childSet = new Set();
+      if (rootTicket && Array.isArray(rootTicket.duplicateIds)) {
+        rootTicket.duplicateIds.forEach((cid) => childSet.add(String(cid)));
+      }
+      groupPool.forEach((item) => {
+        if (item.linkedToId !== null && String(item.linkedToId) === rootId) {
+          childSet.add(item.idStr);
+        }
+      });
+      if (rootId !== ticket.idStr) childSet.add(ticket.idStr);
+      childSet.delete(rootId);
+      const childIds = Array.from(childSet);
+      if (childIds.length > 0) {
+        dupGroupEl.hidden = false;
+        const totalInGroup = 1 + childIds.length;
+        const heading =
+          rootId === ticket.idStr
+            ? "Группа дублей (" +
+              totalInGroup +
+              "): эта заявка — основная. Связанные дубли:"
+            : "Группа дублей (" + totalInGroup + "): основная заявка и дубли:";
+        const chips = [];
+        if (rootId !== ticket.idStr) {
+          chips.push(
+            '<button type="button" class="adm-dup-chip is-root" data-open-ticket="' +
+              escapeHtml(rootId) +
+              '">Основная #' +
+              escapeHtml(rootId) +
+              "</button>",
+          );
+        }
+        childIds
+          .filter((cid) => cid !== ticket.idStr)
+          .forEach((cid) => {
+            chips.push(
+              '<button type="button" class="adm-dup-chip" data-open-ticket="' +
+                escapeHtml(cid) +
+                '">#' +
+                escapeHtml(cid) +
+                "</button>",
+            );
+          });
+        dupGroupEl.innerHTML =
+          '<span class="adm-field-kicker">' +
+          escapeHtml(heading) +
+          '</span><div class="adm-dup-chips">' +
+          chips.join("") +
+          "</div>";
+      } else {
+        dupGroupEl.hidden = true;
+        dupGroupEl.innerHTML = "";
       }
     }
 
@@ -1534,20 +1613,39 @@
       ticket.linkedToId !== null && ticket.linkedToId !== undefined
         ? String(ticket.linkedToId)
         : "";
+    const ownChildren = new Set(
+      Array.isArray(ticket.duplicateIds) ? ticket.duplicateIds : [],
+    );
+    otherTickets.forEach((other) => {
+      if (other.linkedToId !== null && String(other.linkedToId) === ticket.idStr) {
+        ownChildren.add(other.idStr);
+      }
+    });
     let linkOptionsHtml = '<option value="">Отдельная заявка</option>';
     otherTickets.forEach((other) => {
       const snippet =
-        other.text.length > 56 ? other.text.slice(0, 56) + "…" : other.text;
+        other.text.length > 52 ? other.text.slice(0, 52) + "…" : other.text;
+      const isOwnChild = ownChildren.has(other.idStr);
+      const dupNote = isOwnChild
+        ? " · уже дубль этой заявки"
+        : other.linkedToId
+          ? " · дубль #" + other.linkedToId
+          : other.duplicateCount > 0
+            ? " · основная (дублей: " + other.duplicateCount + ")"
+            : "";
       const label =
         "#" +
         other.idStr +
         (other.locality ? " · " + other.locality : "") +
+        dupNote +
         " — " +
         snippet;
       linkOptionsHtml +=
         '<option value="' +
         escapeHtml(other.idStr) +
-        '">' +
+        '"' +
+        (isOwnChild ? " disabled" : "") +
+        ">" +
         escapeHtml(label) +
         "</option>";
     });
@@ -1641,8 +1739,10 @@
           : resp && resp.id !== undefined
             ? resp
             : null;
+      let savedLinkedTo = "";
       if (updatedRaw) {
         const normalized = normalizeTicket(updatedRaw);
+        savedLinkedTo = normalized.linkedToId ? String(normalized.linkedToId) : "";
         upsertAllTicket(normalized);
         if (state.selectedTicketId === ticketId) {
           state.selectedTicketSnapshot = normalized;
@@ -1653,19 +1753,31 @@
       if (state.selectedTicketId === ticketId) {
         state.ticketDirty = false;
       }
-      const refreshTasks = [loadTickets({ silent: true }), loadContent({ silent: true })];
-      if (
+      const hasFilters = Boolean(
         state.filters.status ||
-        state.filters.department_id ||
-        state.filters.q
-      ) {
+          state.filters.department_id ||
+          state.filters.q,
+      );
+      const refreshTasks = [loadTickets({ silent: true }), loadContent({ silent: true })];
+      if (hasFilters) {
         refreshTasks.push(loadAllTicketsForLinking());
       }
       await Promise.all(refreshTasks);
+      if (hasFilters && !state.ticketDirty) {
+        renderTicketDetail();
+      }
 
+      const resolvedNote =
+        payload.linkedToId && savedLinkedTo && savedLinkedTo !== payload.linkedToId
+          ? " Связана с основной заявкой #" +
+            savedLinkedTo +
+            " (через дубль #" +
+            payload.linkedToId +
+            ")."
+          : "";
       setStatusMessage(
         statusEl,
-        "Изменения по заявке #" + ticketId + " сохранены.",
+        "Изменения по заявке #" + ticketId + " сохранены." + resolvedNote,
       );
     } catch (err) {
       if (err instanceof AuthError) return;
@@ -1703,8 +1815,10 @@
           : resp && resp.id !== undefined
             ? resp
             : null;
+      let finalDupId = dupId;
       if (updatedRaw) {
         const normalized = normalizeTicket(updatedRaw);
+        if (normalized.linkedToId) finalDupId = String(normalized.linkedToId);
         upsertAllTicket(normalized);
         if (state.selectedTicketId === ticketId) {
           state.selectedTicketSnapshot = normalized;
@@ -1715,22 +1829,34 @@
         state.ticketDirty = false;
       }
 
+      const hasFilters = Boolean(
+        state.filters.status ||
+          state.filters.department_id ||
+          state.filters.q,
+      );
       const refreshTasks = [
         loadTickets({ silent: true }),
         loadContent({ silent: true }),
       ];
-      if (
-        state.filters.status ||
-        state.filters.department_id ||
-        state.filters.q
-      ) {
+      if (hasFilters) {
         refreshTasks.push(loadAllTicketsForLinking());
       }
       await Promise.all(refreshTasks);
+      if (hasFilters && !state.ticketDirty) {
+        renderTicketDetail();
+      }
 
       setStatusMessage(
         statusEl,
-        "Заявка #" + ticketId + " связана как дубль с #" + dupId + ".",
+        finalDupId !== dupId
+          ? "Заявка #" +
+            ticketId +
+            " связана с основной заявкой #" +
+            finalDupId +
+            " (через дубль #" +
+            dupId +
+            ")."
+          : "Заявка #" + ticketId + " связана как дубль с #" + finalDupId + ".",
       );
     } catch (err) {
       if (err instanceof AuthError) return;
@@ -2783,6 +2909,36 @@
     });
 
     $("linkDupQuickBtn").addEventListener("click", handleLinkDuplicateQuick);
+    const dupGroupNav = $("detailDupGroup");
+    if (dupGroupNav) {
+      dupGroupNav.addEventListener("click", (e) => {
+        const btn = e.target.closest("button[data-open-ticket]");
+        if (!btn) return;
+        const targetId = btn.dataset.openTicket;
+        if (!targetId) return;
+        const found =
+          state.tickets.find((t) => t.idStr === targetId) ||
+          state.allTickets.find((t) => t.idStr === targetId);
+        if (!found) return;
+        const idxInList = state.tickets.findIndex((t) => t.idStr === targetId);
+        if (idxInList >= 0) {
+          state.ticketPage = Math.floor(idxInList / TICKETS_PAGE_SIZE) + 1;
+        }
+        state.selectedTicketId = found.idStr;
+        state.selectedTicketSnapshot = found;
+        state.ticketDirty = false;
+        setStatusMessage($("ticketSaveStatus"), "");
+        renderTicketList();
+        renderTicketDetail();
+        if (window.innerWidth <= 1024) {
+          const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+          $("ticketDetail").scrollIntoView({
+            behavior: reduced ? "auto" : "smooth",
+            block: "start",
+          });
+        }
+      });
+    }
     $("detailAttachments").addEventListener("click", async (e) => {
       const btn = e.target.closest("[data-transcribe-att]");
       if (!btn || btn.disabled) return;

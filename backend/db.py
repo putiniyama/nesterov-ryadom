@@ -1462,6 +1462,43 @@ class Database:
     # Заявки граждан (публичный приём и проверка статуса по токену)
     # ------------------------------------------------------------------
 
+    def _resolve_duplicate_root(self, conn: sqlite3.Connection, ticket_id: str) -> str:
+        """Возвращает корневую (основную) заявку в цепочке дублей с защитой от циклов."""
+        cur = ticket_id
+        seen: set[str] = set()
+        while cur and cur not in seen:
+            seen.add(cur)
+            row = conn.execute(
+                "SELECT linked_to_id FROM tickets WHERE id = ?",
+                (cur,),
+            ).fetchone()
+            if row is None or not row["linked_to_id"]:
+                return cur
+            parent = str(row["linked_to_id"]).strip()
+            if not parent or parent in seen:
+                return cur
+            cur = parent
+        return cur
+
+    def _collect_duplicate_descendants(self, conn: sqlite3.Connection, ticket_id: str) -> list[str]:
+        """Возвращает все заявки, прямо или транзитивно привязанные к ticket_id (без самой ticket_id)."""
+        result: list[str] = []
+        seen: set[str] = {ticket_id}
+        queue: list[str] = [ticket_id]
+        while queue:
+            parent = queue.pop(0)
+            rows = conn.execute(
+                "SELECT id FROM tickets WHERE linked_to_id = ? ORDER BY created_at ASC, id ASC",
+                (parent,),
+            ).fetchall()
+            for r in rows:
+                cid = str(r["id"])
+                if cid not in seen:
+                    seen.add(cid)
+                    result.append(cid)
+                    queue.append(cid)
+        return result
+
     def _find_duplicate_candidate(
         self,
         conn: sqlite3.Connection,
@@ -1473,7 +1510,7 @@ class Database:
         rows = conn.execute(
             """
             SELECT id, locality FROM tickets
-            WHERE status IN ('new', 'in_progress') AND topic = ?
+            WHERE status IN ('new', 'in_progress') AND linked_to_id IS NULL AND topic = ?
             ORDER BY created_at ASC, id ASC
             """,
             (topic,),
@@ -2246,12 +2283,14 @@ class Database:
         history_map: dict[str, list[dict[str, Any]]],
         attachments_map: dict[str, list[dict[str, Any]]] | None = None,
         dup_map: dict[str, str | None] | None = None,
+        children_map: dict[str, list[str]] | None = None,
     ) -> dict[str, Any]:
         dept_id = row["department_id"]
         dept_row = dept_map.get(dept_id) if dept_id is not None else None
         dept_name = dept_row["name"] if dept_row is not None else ""
         dept_phone = format_phone(dept_row["phone"])[0] if dept_row is not None else ""
         attachments = (attachments_map or {}).get(row["id"], [])
+        duplicate_ids = list((children_map or {}).get(row["id"], []))
         auth_stub = row["auth_stub"] or ""
         return {
             "id": row["id"],
@@ -2266,6 +2305,8 @@ class Database:
             "departmentPhone": dept_phone,
             "routingReason": row["routing_reason"],
             "linkedToId": row["linked_to_id"],
+            "duplicateIds": duplicate_ids,
+            "duplicateCount": len(duplicate_ids),
             "duplicateCandidateId": (dup_map or {}).get(row["id"]),
             "staffNote": row["staff_note"],
             "publicReply": row["public_reply"],
@@ -2307,6 +2348,10 @@ class Database:
             ).fetchall()
             attachments_map = self._load_admin_attachments_map(conn)
             dup_map: dict[str, str | None] = {}
+            children_map: dict[str, list[str]] = {}
+            for row in sorted(all_rows, key=lambda r: (r["created_at"], r["id"])):
+                if row["linked_to_id"]:
+                    children_map.setdefault(str(row["linked_to_id"]), []).append(str(row["id"]))
             for row in all_rows:
                 if row["status"] in OPEN_TICKET_STATUSES and row["linked_to_id"] is None:
                     dup_map[row["id"]] = self._find_duplicate_candidate(
@@ -2362,7 +2407,9 @@ class Database:
                 if norm_q not in haystack:
                     continue
             filtered.append(
-                self._serialize_admin_ticket(row, dept_map, history_map, attachments_map, dup_map)
+                self._serialize_admin_ticket(
+                    row, dept_map, history_map, attachments_map, dup_map, children_map
+                )
             )
 
         # Сортировка (стабильная поверх базового порядка created_at DESC, id DESC)
@@ -2462,32 +2509,49 @@ class Database:
             link_key = "linkedToId" if "linkedToId" in updates else (
                 "linked_to_id" if "linked_to_id" in updates else None
             )
+            relinked_children: list[str] = []
             if link_key is not None:
                 val = updates[link_key]
+                requested_link: str | None = None
                 if val is None or val == "":
                     clean_link = None
                 elif isinstance(val, str):
-                    clean_link = val.strip()
-                    if clean_link == ticket_id:
+                    requested_link = val.strip()
+                    if requested_link == ticket_id:
                         raise ValidationError("Нельзя связать заявку саму с собой.")
                     target = conn.execute(
                         "SELECT id FROM tickets WHERE id = ?",
-                        (clean_link,),
+                        (requested_link,),
                     ).fetchone()
                     if target is None:
-                        raise ValidationError(f"Целевая заявка для связывания ({clean_link}) не найдена.")
+                        raise ValidationError(
+                            f"Целевая заявка для связывания ({requested_link}) не найдена."
+                        )
+                    descendants = self._collect_duplicate_descendants(conn, ticket_id)
+                    root_id = self._resolve_duplicate_root(conn, requested_link)
+                    if root_id == ticket_id or requested_link in descendants:
+                        raise ValidationError(
+                            "Нельзя создать замкнутую цепочку дублей: эта заявка уже связана с текущей."
+                        )
+                    clean_link = root_id
+                    relinked_children = descendants
                 else:
                     raise ValidationError("Поле linkedToId должно быть строкой или null.")
                 touched = True
                 if clean_link != new_linked:
-                    msg = (
-                        f"Связана с заявкой {clean_link}"
-                        if clean_link
-                        else f"Связь с заявкой {new_linked} снята"
-                    )
+                    if clean_link and requested_link and clean_link != requested_link:
+                        msg = f"Связана с основной заявкой {clean_link} (через дубль {requested_link})"
+                    elif clean_link:
+                        msg = f"Связана с заявкой {clean_link}"
+                    else:
+                        msg = f"Связь с заявкой {new_linked} снята"
+                    if clean_link and relinked_children:
+                        msg += f"; ещё {len(relinked_children)} связанных дублей переведены к {clean_link}"
                     public_changes.append(msg)
                     audit_changes.append(msg)
                     new_linked = clean_link
+                else:
+                    relinked_children = []
 
             note_key = "staffNote" if "staffNote" in updates else (
                 "staff_note" if "staff_note" in updates else None
@@ -2549,6 +2613,25 @@ class Database:
                 ),
             )
 
+            if relinked_children and new_linked:
+                for child_id in relinked_children:
+                    conn.execute(
+                        "UPDATE tickets SET linked_to_id = ?, updated_at = ? WHERE id = ?",
+                        (new_linked, now, child_id),
+                    )
+                    conn.execute(
+                        """
+                        INSERT INTO ticket_history (ticket_id, actor, action, details, created_at)
+                        VALUES (?, ?, 'update', ?, ?)
+                        """,
+                        (
+                            child_id,
+                            actor,
+                            f"Перепривязана к основной заявке {new_linked} при объединении дублей через {ticket_id}",
+                            now,
+                        ),
+                    )
+
             if public_changes:
                 conn.execute(
                     """
@@ -2594,6 +2677,11 @@ class Database:
                     exclude_id=updated_row["id"],
                 )
             dup_map = {ticket_id: dup_id}
+            child_rows = conn.execute(
+                "SELECT id FROM tickets WHERE linked_to_id = ? ORDER BY created_at ASC, id ASC",
+                (ticket_id,),
+            ).fetchall()
+            children_map = {ticket_id: [str(r["id"]) for r in child_rows]}
 
         history_map = {
             ticket_id: [
@@ -2607,7 +2695,9 @@ class Database:
                 for h in hist_rows
             ]
         }
-        return self._serialize_admin_ticket(updated_row, dept_map, history_map, attachments_map, dup_map)
+        return self._serialize_admin_ticket(
+            updated_row, dept_map, history_map, attachments_map, dup_map, children_map
+        )
 
     # ------------------------------------------------------------------
     # CMS: управление публикациями, постановлениями и отделами
