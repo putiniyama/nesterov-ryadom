@@ -4,6 +4,7 @@
 
 Координация принята Neon после коммита `20f62fe`.
 
+- **Скрипт обновления (`deploy/update.sh`, `deploy/README.md`):** добавлен самодостаточный исполняемый скрипт `deploy/update.sh` (совместим с Bash 3.2 на macOS и Bash 5 на Ubuntu) для обновления VPS одной командой с проверкой чистоты Git, `check_catalog`/`py_compile`/`node --check`, сборкой и проверкой архива на пустой БД, защитой от fake-IP (`198.18.0.0/15`), доверенным SSH (`StrictHostKeyChecking=yes`), выводом ресурсов VPS (`nproc`/`free -h`/`df -h`), бэкапом SQLite (`0600`, `integrity_check`), точечным обновлением `client_max_body_size 14m` только в `z-adminnesterov.conf`, атомарным переключением `current`, перезапуском только `adminnesterov.service`, автооткатом при сбое и запуском `deploy/check_live.py`. Поддерживаются `--dry-run`, `--build-only` и `--apply` на сервере. Примечание: в `deploy/activate-https` зафиксирован IP `185.192.247.35` (присутствует в `~/.ssh/known_hosts`).
 - **Полное наименование округа (`public/index.html`, `public/admin.html`, `public/app.js`, `public/portal.css`):** в шапке, `<h1>`, подвале, окне «О прототипе», заголовке выбранного округа по умолчанию и в `<title>`/шапке/`h1` кабинета используется полное официальное название **«Нестеровский муниципальный округ»**. В `@media (max-width: 74rem)` разрешён перенос `.p-brand-copy strong` по словам, чтобы название не обрезалось многоточием на планшетах (`768px` и др.) и при узкой ширине.
 
 - **Видеоквадратик 1:1 и просмотр видео (`public/app.js`, `public/shared.css`, `public/admin.js`, `public/admin.css`):**
