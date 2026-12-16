@@ -1060,12 +1060,28 @@
               escapeHtml(String(t.linkedToId)) +
               "</span>"
             : "") +
-          (t.attachments.length > 0 || t.authStub
+          (t.attachments.length > 0 || t.authStub || t.location
             ? '<span class="adm-ticket-tags">' +
               (t.attachments.length > 0
                 ? '<span class="adm-ticket-tag">Файлы: ' +
                   escapeHtml(String(t.attachments.length)) +
                   "</span>"
+                : "") +
+              (t.attachments.some(
+                (a) =>
+                  a &&
+                  a.kind === "video" &&
+                  /^kvadratik(?:[-_.]|$)/i.test(String(a.filename || "")),
+              )
+                ? '<span class="adm-ticket-tag is-video">Квадратик 1:1</span>'
+                : t.attachments.some((a) => a && a.kind === "video")
+                  ? '<span class="adm-ticket-tag is-video">Видео</span>'
+                  : "") +
+              (t.attachments.some((a) => a && a.kind === "audio")
+                ? '<span class="adm-ticket-tag">Аудио</span>'
+                : "") +
+              (t.location && Number.isFinite(t.location.lat) && Number.isFinite(t.location.lon)
+                ? '<span class="adm-ticket-tag">Геометка</span>'
                 : "") +
               (t.authStub
                 ? '<span class="adm-ticket-tag">' +
@@ -1214,24 +1230,40 @@
             .map((a) => {
               const url = safeUrl(a.url);
               if (!url.startsWith("/api/admin/attachments/")) return "";
+              const isSquareVideo =
+                a.kind === "video" &&
+                /^kvadratik(?:[-_.]|$)/i.test(String(a.filename || ""));
               const kindLabel =
                 a.kind === "audio"
                   ? "Голосовое"
-                  : a.kind === "video" ? "Видео"
-                  : a.kind === "video_frame"
-                    ? "Кадр из видео"
-                    : "Фото";
+                  : isSquareVideo
+                    ? "Видеоквадратик · 1:1"
+                    : a.kind === "video"
+                      ? "Видео"
+                      : a.kind === "video_frame"
+                        ? "Кадр из видео"
+                        : "Фото";
               const sizeInfo =
                 a.originalSizeBytes && a.originalSizeBytes > a.sizeBytes
                   ? fmtFileSize(a.originalSizeBytes) + " → " + fmtFileSize(a.sizeBytes)
                   : fmtFileSize(a.sizeBytes);
               const extras = [kindLabel, sizeInfo];
-              if (a.exifStripped) extras.push("геометки удалены");
-              if (a.kind === "audio" && a.durationSec !== null && a.durationSec !== undefined) {
+              if (a.exifStripped && a.kind !== "video") extras.push("геометки удалены");
+              if (
+                (a.kind === "audio" || a.kind === "video") &&
+                a.durationSec !== null &&
+                a.durationSec !== undefined
+              ) {
                 extras.push(fmtDuration(a.durationSec));
               }
               const cardClass =
-                ["audio", "video"].includes(a.kind) ? "adm-att-card is-audio" : "adm-att-card";
+                a.kind === "audio"
+                  ? "adm-att-card is-audio"
+                  : isSquareVideo
+                    ? "adm-att-card is-video is-square-video"
+                    : a.kind === "video"
+                      ? "adm-att-card is-video"
+                      : "adm-att-card";
               const transcript = String(a.transcript || "").trim();
               const audioExtraHtml = transcript
                 ? '<div class="adm-att-transcript"><strong>Расшифровка (проверьте по аудио):</strong><p>' +
@@ -1249,13 +1281,25 @@
                     '"></audio>' +
                     audioExtraHtml
                   : a.kind === "video"
-                    ? '<video controls playsinline preload="metadata" width="100%" style="max-height:24rem" aria-label="Видео обращения" src="' +
-                      escapeHtml(url) + '"></video>'
-                  : '<img src="' +
+                    ? (isSquareVideo
+                        ? '<span class="adm-att-badge">Видеоквадратик · 1:1</span>'
+                        : "") +
+                      '<div class="adm-video-wrap"><video class="adm-att-video" controls playsinline preload="metadata" aria-label="' +
+                      escapeHtml(isSquareVideo ? "Видеоквадратик обращения" : "Видео обращения") +
+                      '" src="' +
+                      escapeHtml(url) +
+                      '"></video></div>'
+                    : '<img src="' +
+                      escapeHtml(url) +
+                      '" alt="' +
+                      escapeHtml(kindLabel + ": " + (a.filename || "")) +
+                      '" loading="lazy" />';
+              const openLinkHtml =
+                a.kind === "video"
+                  ? '<a class="adm-inline-link" href="' +
                     escapeHtml(url) +
-                    '" alt="' +
-                    escapeHtml(kindLabel + ": " + (a.filename || "")) +
-                    '" loading="lazy" />';
+                    '" target="_blank" rel="noopener noreferrer">Открыть в новой вкладке ↗</a>'
+                  : "";
               return (
                 '<div class="' +
                 cardClass +
@@ -1265,14 +1309,38 @@
                 escapeHtml(a.filename || kindLabel) +
                 "</strong><small>" +
                 escapeHtml(extras.join(" · ")) +
-                '</small><a class="adm-inline-link" href="' +
+                '</small><div class="adm-att-links"><a class="adm-inline-link" href="' +
                 escapeHtml(url) +
                 '" download="' +
                 escapeHtml(a.filename || "file") +
-                '">Скачать файл</a></div></div>'
+                '">Скачать файл</a>' +
+                openLinkHtml +
+                "</div></div></div>"
               );
             })
             .join("");
+          attGrid.querySelectorAll("video.adm-att-video").forEach((vid) => {
+            vid.addEventListener("loadedmetadata", () => {
+              const card = vid.closest(".adm-att-card");
+              if (
+                card &&
+                !card.classList.contains("is-square-video") &&
+                vid.videoWidth > 0 &&
+                Math.abs(vid.videoWidth - vid.videoHeight) <= 4
+              ) {
+                card.classList.add("is-square-video");
+              }
+            });
+            vid.addEventListener("error", () => {
+              const card = vid.closest(".adm-att-card");
+              if (!card || card.querySelector(".adm-video-err")) return;
+              const note = document.createElement("small");
+              note.className = "adm-field-hint adm-video-err";
+              note.textContent =
+                "Браузер не смог воспроизвести этот формат видео — откройте или скачайте файл.";
+              vid.closest(".adm-video-wrap")?.after(note);
+            });
+          });
           state.lastRenderedAttSig = attSig;
         }
       }

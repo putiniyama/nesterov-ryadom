@@ -163,13 +163,18 @@ def run_e2e(page, engine, base_url):
     assert page.get_attribute("#autoRefreshBtn", "aria-pressed") == "false"
 
     # Open newly created ticket, verify attachments + auth stub badge, update status + reply
-    page.locator(f'#ticketList button:has-text("{ticket_id}")').first.click()
+    ticket_row = page.locator(f'#ticketList button:has-text("{ticket_id}")').first
+    row_txt = ticket_row.inner_text()
+    assert "Видео" in row_txt and "Аудио" in row_txt and "Геометка" in row_txt, (engine, row_txt)
+    ticket_row.click()
     page.wait_for_selector("#detailAttachmentsBox:not([hidden])")
     assert page.locator("#detailAttachments img").count() == 1, engine
     assert page.locator("#detailAttachments audio").count() == 1, engine
+    assert page.locator("#detailAttachments .adm-att-card.is-video").count() == 1, engine
     assert "22.57,54.63" in page.get_attribute("#detailPoint", "href")
     video = page.locator("#detailAttachments video")
     assert page.request.get(video.evaluate("v => v.src")).body() == sample.read_bytes()
+    assert page.locator('#detailAttachments a[target="_blank"]').count() == 1, engine
     if engine == "chromium":
         page.wait_for_function("document.querySelector('#detailAttachments video').readyState >= 1")
     assert "Госуслуги (демо-заглушка)" in page.inner_text("#detailMeta"), engine
@@ -234,6 +239,76 @@ def run_e2e(page, engine, base_url):
     assert "В работе" in status_txt, (engine, status_txt)
     assert reply_text in status_txt, (engine, status_txt)
     page.keyboard.press("Escape")
+
+    # 5. Square 1:1 video note ("видеоквадратик") flow: flip, denied fallback, record, submit, admin 1:1 view
+    page.set_viewport_size(dict(width=1280, height=900))
+    page.locator('[data-go="report"]:visible').first.click()
+    page.fill("#draft", "")
+    assert "передняя" in page.inner_text("#squareFlipBtn")
+    page.click("#squareFlipBtn")
+    assert "основная" in page.inner_text("#squareFlipBtn")
+    assert page.locator("#squareStage video").count() == 0, engine
+    sample_b64 = base64.b64encode(sample.read_bytes()).decode("ascii")
+    page.evaluate("""() => {
+        Object.defineProperty(navigator, 'mediaDevices', {
+            configurable: true,
+            value: { getUserMedia: () => Promise.reject(Object.assign(new Error('denied'), { name: 'NotAllowedError' })) }
+        });
+    }""")
+    page.click("#squareBtn")
+    page.wait_for_function("() => (document.getElementById('squareStatus')?.textContent || '').includes('Нет доступа к камере')")
+    assert page.locator("#squareStage video").count() == 0, engine
+    page.evaluate("""(b64) => {
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const fakeBlob = new Blob([bytes], { type: 'video/webm;codecs=vp8' });
+        const c = document.createElement('canvas');
+        c.width = 64;
+        c.height = 48;
+        const ctx = c.getContext('2d');
+        if (ctx) { ctx.fillStyle = '#26564c'; ctx.fillRect(0, 0, 64, 48); }
+        const fakeStream = typeof c.captureStream === 'function' ? c.captureStream(1) : new MediaStream();
+        Object.defineProperty(navigator, 'mediaDevices', {
+            configurable: true,
+            value: { getUserMedia: () => Promise.resolve(fakeStream) }
+        });
+        window.MediaRecorder = class FakeMR {
+            static isTypeSupported(t) { return t.startsWith('video/webm'); }
+            constructor(stream, opts) { this.state = 'inactive'; this.mimeType = (opts && opts.mimeType) || 'video/webm'; }
+            start() { this.state = 'recording'; }
+            stop() {
+                this.state = 'inactive';
+                if (this.ondataavailable) this.ondataavailable({ data: fakeBlob });
+                if (this.onstop) this.onstop();
+            }
+        };
+    }""", sample_b64)
+    page.click("#squareBtn")
+    page.wait_for_selector("#squareStage .square-frame")
+    page.wait_for_selector('#squareBtn[aria-pressed="true"]')
+    page.click("#squareBtn")
+    page.wait_for_selector("#preview video.is-square")
+    assert page.locator("#squareStage video").count() == 0, engine
+    assert "Видеоквадратик" in page.inner_text("#mediaQueue"), engine
+    page.click('dialog [data-go="submitDemoReport"]')
+    page.wait_for_selector("#crmResult .info")
+    sq_id = page.input_value("#trackId")
+    assert sq_id and sq_id != ticket_id, (engine, sq_id)
+    assert "Прикреплено файлов: 1" in page.inner_text("#crmResult"), engine
+
+    page.goto(base_url + "/admin", wait_until="networkidle")
+    page.wait_for_selector("#workspaceView:not([hidden])")
+    sq_row = page.locator(f'#ticketList button:has-text("{sq_id}")').first
+    assert "Квадратик 1:1" in sq_row.inner_text(), (engine, sq_row.inner_text())
+    sq_row.click()
+    page.wait_for_selector("#detailAttachments .adm-att-card.is-square-video")
+    assert "Видеоквадратик · 1:1" in page.inner_text("#detailAttachments"), engine
+    assert "Видеоквадратик (см. видео)." in page.inner_text("#detailText"), engine
+    sq_vid = page.locator("#detailAttachments .adm-att-card.is-square-video video")
+    box = sq_vid.bounding_box()
+    assert box and abs(box["width"] - box["height"]) <= 2.5 and 180 <= box["width"] <= 305, (engine, box)
+    assert page.request.get(sq_vid.evaluate("v => v.src")).body() == sample.read_bytes()
 
     assert not external_reqs, f"{engine} external requests: {external_reqs}"
     assert not errors, f"{engine} JS errors: {errors}"

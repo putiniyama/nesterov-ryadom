@@ -1686,6 +1686,12 @@ html.dark textarea::placeholder {
   font-weight: 600;
 }
 
+.adm-ticket-tag.is-video {
+  background: #e6eeeb;
+  border-color: #9ab3ac;
+  color: var(--accent-dark);
+}
+
 .adm-attachments-box {
   margin: 14px 0;
   padding: 14px;
@@ -1712,8 +1718,55 @@ html.dark textarea::placeholder {
   min-width: 0;
 }
 
-.adm-att-card.is-audio {
+.adm-att-card.is-audio,
+.adm-att-card.is-video {
   grid-column: 1 / -1;
+}
+
+.adm-att-badge {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  padding: 2px 8px;
+  border-radius: 5px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+
+.adm-video-wrap {
+  width: 100%;
+  max-width: 100%;
+}
+
+.adm-att-video {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  max-height: 24rem;
+  border-radius: 6px;
+  background: #0f1917;
+}
+
+.adm-att-card.is-square-video .adm-video-wrap {
+  width: min(100%, 300px);
+}
+
+.adm-att-card.is-square-video .adm-att-video {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  max-height: 300px;
+  object-fit: cover;
+  border-radius: 16px;
+  border: 2px solid var(--accent);
+}
+
+.adm-att-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 16px;
 }
 
 .adm-att-card img {
@@ -1759,6 +1812,16 @@ html.contrast .adm-live-btn[aria-pressed="true"] {
   border: 2px solid #000000 !important;
 }
 
+html.contrast .adm-att-badge {
+  background: #000000 !important;
+  color: #ffffff !important;
+}
+
+html.contrast .adm-att-card.is-square-video .adm-att-video,
+html.contrast .adm-att-video {
+  border: 2px solid #000000 !important;
+}
+
 html.dark .adm-ticket-tag,
 html.dark .adm-attachments-box,
 html.dark .adm-att-card {
@@ -1773,9 +1836,18 @@ html.dark .adm-dup-callout {
   border: 2px solid #ffe066 !important;
 }
 
-html.dark .adm-live-btn[aria-pressed="true"] {
+html.dark .adm-live-btn[aria-pressed="true"],
+html.dark .adm-att-badge {
   background: #ffe066 !important;
   color: #000000 !important;
+  border: 2px solid #ffe066 !important;
+}
+
+html.dark .adm-att-video {
+  border: 2px solid #ffffff !important;
+}
+
+html.dark .adm-att-card.is-square-video .adm-att-video {
   border: 2px solid #ffe066 !important;
 }
 

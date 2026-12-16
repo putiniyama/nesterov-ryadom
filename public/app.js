@@ -24,6 +24,8 @@ const paths = {
     "M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2ZM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8",
   video:
     "M23 7l-7 5 7 5V7ZM14 5H3a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2Z",
+  squareVideo:
+    "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM10 9l5 3-5 3V9Z",
   upload:
     "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12",
   text:
@@ -199,6 +201,15 @@ let loc = 0,
   voiceSeconds = 0,
   voiceRequestId = 0,
   voiceStarting = false,
+  squareRecorder = null,
+  squareCamStream = null,
+  squareOutStream = null,
+  squareRafId = null,
+  squareTimerId = null,
+  squareSeconds = 0,
+  squareRequestId = 0,
+  squareStarting = false,
+  squareFacing = "user",
   lastDialogTrigger = null,
   draftHintTimer = null,
   lastRouteHintSig = "",
@@ -585,6 +596,7 @@ async function toggleVoiceRecording() {
     return;
   }
   if (voiceStarting) return;
+  stopSquareRecording(true);
   if (
     !navigator.mediaDevices ||
     !navigator.mediaDevices.getUserMedia ||
@@ -759,6 +771,493 @@ async function toggleVoiceRecording() {
   }
 }
 
+const allowedVideoMimes = new Set(["video/mp4", "video/quicktime", "video/webm"]);
+const SQUARE_VIDEO_SIZE = 480;
+const SQUARE_VIDEO_MAX_SEC = 45;
+const SQUARE_VIDEO_AUTOSTOP_BYTES = Math.floor(8.5 * 1024 * 1024);
+
+function resolveVideoMime(rawType, filename = "") {
+  const clean = String(rawType || "").split(";")[0].trim().toLowerCase();
+  if (allowedVideoMimes.has(clean)) return clean;
+  const ext = String(filename || "").split(".").pop().toLowerCase();
+  return ({ mov: "video/quicktime", mp4: "video/mp4", webm: "video/webm" })[ext] || "";
+}
+
+function isSquareVideoName(name) {
+  return /^kvadratik(?:[-_.]|$)/i.test(String(name || "").trim());
+}
+
+function clearSquareStage() {
+  const stage = $("squareStage");
+  if (!stage) return;
+  stage.querySelectorAll("video").forEach((v) => {
+    try {
+      v.pause();
+      v.srcObject = null;
+    } catch {}
+  });
+  stage.innerHTML = "";
+}
+
+function updateSquareUi(recording) {
+  const btn = $("squareBtn");
+  const flipBtn = $("squareFlipBtn");
+  const flipLbl = $("squareFlipLbl");
+  const timer = $("squareTimer");
+  if (btn) {
+    btn.classList.toggle("is-recording", recording);
+    btn.setAttribute("aria-pressed", String(recording));
+    btn.innerHTML =
+      svg("squareVideo") +
+      "<span>" +
+      (recording ? "Остановить квадратик" : "Записать квадратик") +
+      "</span>";
+  }
+  if (flipBtn) flipBtn.disabled = recording || squareStarting;
+  if (flipLbl) {
+    flipLbl.textContent =
+      squareFacing === "environment" ? "Камера: основная" : "Камера: передняя";
+  }
+  if (timer) {
+    timer.textContent = recording
+      ? fmtSec(squareSeconds) + " / " + fmtSec(SQUARE_VIDEO_MAX_SEC)
+      : "";
+  }
+}
+
+function stopSquareRecording(discard = false) {
+  if (discard) {
+    squareRequestId += 1;
+    squareStarting = false;
+  }
+  const rec = squareRecorder;
+  const timer = squareTimerId;
+  const raf = squareRafId;
+  const cam = squareCamStream;
+  const out = squareOutStream;
+  squareRecorder = null;
+  squareTimerId = null;
+  squareRafId = null;
+  squareCamStream = null;
+  squareOutStream = null;
+  if (timer !== null) clearInterval(timer);
+  if (raf !== null) cancelAnimationFrame(raf);
+  const stopTracks = (s) => {
+    if (s) s.getTracks().forEach((tr) => tr.stop());
+  };
+  if (rec && rec.state !== "inactive") {
+    if (discard) rec._discard = true;
+    try {
+      rec.stop();
+    } catch {
+      stopTracks(out);
+      stopTracks(cam);
+    }
+    if (discard) {
+      stopTracks(out);
+      stopTracks(cam);
+    }
+  } else {
+    stopTracks(out);
+    stopTracks(cam);
+  }
+  clearSquareStage();
+  updateSquareUi(false);
+}
+
+function attachPendingVideo(file, opts = {}) {
+  const resEl = $("resultFile");
+  if (resEl) resEl.textContent = "";
+  if (!file) {
+    syncAllFileDrops();
+    return false;
+  }
+  const mimeType = resolveVideoMime(file.type, file.name);
+  if (!mimeType || !file.size || file.size > 10 * 1024 * 1024) {
+    if (resEl) {
+      resEl.textContent = "Видео не добавлено. Выберите MP4, MOV или WebM до 10 МБ.";
+    }
+    if ($("file")) $("file").value = "";
+    syncAllFileDrops();
+    return false;
+  }
+  const isSquare = Boolean(opts.isSquare || isSquareVideoName(file.name));
+  const fallbackName = isSquare
+    ? mimeType === "video/mp4"
+      ? "kvadratik-1x1.mp4"
+      : "kvadratik-1x1.webm"
+    : "video." + (mimeType === "video/quicktime" ? "mov" : mimeType === "video/mp4" ? "mp4" : "webm");
+  const filename = String(file.name || fallbackName).slice(0, 80) || fallbackName;
+  clearVideoUrl();
+  url = URL.createObjectURL(file);
+  const currentUrl = url;
+  const item = {
+    kind: "video",
+    filename,
+    file,
+    mimeType,
+    sizeBytes: file.size,
+    originalSizeBytes: file.size,
+    exifStripped: isSquare,
+    durationSec:
+      opts.durationSec !== undefined && opts.durationSec !== null ? opts.durationSec : null,
+    isSquare,
+    posterDataUrl: opts.posterDataUrl || "",
+    dataUrl: currentUrl,
+  };
+  pendingMedia.video = item;
+  renderMediaQueue();
+  if (resEl && apiReady) {
+    resEl.textContent = isSquare
+      ? "Видеоквадратик добавлен во вложения."
+      : "Видео добавлено во вложения.";
+  }
+  const prev = $("preview");
+  if (prev) {
+    prev.innerHTML =
+      '<video controls playsinline preload="auto"' +
+      (isSquare
+        ? ' class="is-square" aria-label="Предпросмотр видеоквадратика"'
+        : ' aria-label="Предпросмотр видео"') +
+      '></video><div class="preview-actions"><button class="primary" data-go="save">Сохранить кадр в JPG</button><button data-go="del">Убрать видео</button></div>';
+    const video = prev.firstChild;
+    video.onloadedmetadata = () => {
+      if (!video.isConnected || pendingMedia.video !== item) return;
+      let changed = false;
+      if (item.durationSec === null && Number.isFinite(video.duration) && video.duration > 0) {
+        item.durationSec = Math.max(1, Math.min(300, Math.round(video.duration)));
+        changed = true;
+      }
+      if (!item.isSquare && video.videoWidth > 0 && Math.abs(video.videoWidth - video.videoHeight) <= 4) {
+        video.classList.add("is-square");
+      }
+      if (changed) renderMediaQueue();
+    };
+    video.onerror = () => {
+      if (!video.isConnected) return;
+      const saveBtn = prev.querySelector('[data-go="save"]');
+      if (saveBtn) saveBtn.disabled = true;
+      if ($("resultFile")) {
+        $("resultFile").textContent =
+          "Не удалось прочитать видео для предпросмотра. Проверьте файл перед отправкой.";
+      }
+    };
+    video.src = currentUrl;
+  }
+  return true;
+}
+
+function flipSquareCamera() {
+  if (squareStarting || (squareRecorder && squareRecorder.state === "recording")) return;
+  squareFacing = squareFacing === "user" ? "environment" : "user";
+  updateSquareUi(false);
+}
+
+async function toggleSquareRecording() {
+  const status = $("squareStatus");
+  if (squareRecorder && squareRecorder.state === "recording") {
+    stopSquareRecording(false);
+    return;
+  }
+  if (squareStarting) return;
+  if (
+    !navigator.mediaDevices ||
+    !navigator.mediaDevices.getUserMedia ||
+    typeof MediaRecorder === "undefined"
+  ) {
+    if (status) {
+      status.textContent =
+        "Запись видеоквадратика не поддерживается в этом браузере. Выберите готовое видео ниже.";
+    }
+    return;
+  }
+  stopVoiceRecording(true);
+  const reqId = ++squareRequestId;
+  squareStarting = true;
+  updateSquareUi(false);
+  let camStream = null;
+  let outStream = null;
+  let mutedFallback = false;
+  try {
+    if (status) status.textContent = "Запрашиваем доступ к камере и микрофону…";
+    try {
+      camStream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: { ideal: squareFacing },
+          width: { ideal: 640 },
+          height: { ideal: 640 },
+        },
+        audio: true,
+      });
+    } catch (err) {
+      const name = err && err.name ? String(err.name) : "";
+      if (name === "NotAllowedError" || name === "SecurityError") throw err;
+      camStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: squareFacing } },
+        audio: false,
+      });
+      mutedFallback = true;
+    }
+    if (reqId !== squareRequestId || !$("squareBtn")) {
+      camStream.getTracks().forEach((tr) => tr.stop());
+      return;
+    }
+
+    const stage = $("squareStage");
+    let liveVideo = document.createElement("video");
+    liveVideo.className = "square-live" + (squareFacing === "user" ? " is-mirrored" : "");
+    liveVideo.autoplay = true;
+    liveVideo.muted = true;
+    liveVideo.playsInline = true;
+    liveVideo.setAttribute("aria-label", "Идёт запись видеоквадратика");
+    liveVideo.srcObject = camStream;
+    if (stage) {
+      clearSquareStage();
+      const frameBox = document.createElement("div");
+      frameBox.className = "square-frame is-live";
+      const badge = document.createElement("span");
+      badge.className = "square-badge";
+      badge.setAttribute("aria-hidden", "true");
+      badge.textContent = "REC · 1:1";
+      frameBox.appendChild(liveVideo);
+      frameBox.appendChild(badge);
+      stage.appendChild(frameBox);
+    }
+    try {
+      const playRes = liveVideo.play();
+      if (playRes && typeof playRes.catch === "function") playRes.catch(() => {});
+    } catch {}
+    await new Promise((resolve) => {
+      if (liveVideo.readyState >= 2 && liveVideo.videoWidth > 0) return resolve();
+      const done = () => {
+        clearTimeout(t);
+        liveVideo.onloadeddata = null;
+        resolve();
+      };
+      const t = setTimeout(done, 1500);
+      liveVideo.onloadeddata = done;
+    });
+    if (reqId !== squareRequestId || !$("squareBtn")) {
+      camStream.getTracks().forEach((tr) => tr.stop());
+      clearSquareStage();
+      return;
+    }
+
+    let posterDataUrl = "";
+    let localRaf = null;
+    const canvas = document.createElement("canvas");
+    canvas.width = SQUARE_VIDEO_SIZE;
+    canvas.height = SQUARE_VIDEO_SIZE;
+    const ctx = canvas.getContext("2d");
+    const drawSquare = () => {
+      if (!ctx || !liveVideo.videoWidth || !liveVideo.videoHeight) return false;
+      const vw = liveVideo.videoWidth;
+      const vh = liveVideo.videoHeight;
+      const side = Math.min(vw, vh);
+      const sx = Math.floor((vw - side) / 2);
+      const sy = Math.floor((vh - side) / 2);
+      ctx.drawImage(liveVideo, sx, sy, side, side, 0, 0, SQUARE_VIDEO_SIZE, SQUARE_VIDEO_SIZE);
+      return true;
+    };
+    const capturePoster = () => {
+      try {
+        if (drawSquare()) {
+          const shot = canvas.toDataURL("image/jpeg", 0.72);
+          if (shot.startsWith("data:image/jpeg;")) posterDataUrl = shot;
+        }
+      } catch {}
+    };
+
+    if (ctx && typeof canvas.captureStream === "function") {
+      capturePoster();
+      outStream = canvas.captureStream(24);
+      camStream.getAudioTracks().forEach((tr) => outStream.addTrack(tr));
+    } else {
+      outStream = camStream;
+    }
+
+    const candidates = [
+      "video/webm;codecs=vp8,opus",
+      "video/webm;codecs=vp9,opus",
+      "video/webm",
+      "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+      "video/mp4",
+    ];
+    let mime = "";
+    for (const c of candidates) {
+      if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(c)) {
+        mime = c;
+        break;
+      }
+    }
+    const optAttempts = mime
+      ? [
+          { mimeType: mime, videoBitsPerSecond: 650000, audioBitsPerSecond: 48000 },
+          { mimeType: mime },
+          {},
+        ]
+      : [{}];
+    let rec = null;
+    let lastErr = null;
+    for (const opts of optAttempts) {
+      try {
+        rec = new MediaRecorder(outStream, opts);
+        break;
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    if (!rec) throw lastErr || new Error("MediaRecorder недоступен.");
+
+    const localCam = camStream;
+    const localOut = outStream;
+    const chunks = [];
+    let totalBytes = 0;
+    let autoStoppedBySize = false;
+    let localSeconds = 0;
+    let timerId = null;
+    squareSeconds = 0;
+    squareCamStream = localCam;
+    squareOutStream = localOut;
+    squareRecorder = rec;
+    squareStarting = false;
+
+    const cleanupLocal = () => {
+      if (timerId !== null) {
+        clearInterval(timerId);
+        if (squareTimerId === timerId) squareTimerId = null;
+        timerId = null;
+      }
+      if (localRaf !== null) {
+        cancelAnimationFrame(localRaf);
+        if (squareRafId === localRaf) squareRafId = null;
+        localRaf = null;
+      }
+      if (localOut && localOut !== localCam) {
+        localOut.getTracks().forEach((tr) => tr.stop());
+      }
+      localCam.getTracks().forEach((tr) => tr.stop());
+      if (squareOutStream === localOut) squareOutStream = null;
+      if (squareCamStream === localCam) squareCamStream = null;
+      if (squareRecorder === rec) squareRecorder = null;
+      if (reqId === squareRequestId) {
+        clearSquareStage();
+        updateSquareUi(false);
+      }
+    };
+
+    const tick = () => {
+      if (squareRecorder !== rec) return;
+      drawSquare();
+      localRaf = requestAnimationFrame(tick);
+      squareRafId = localRaf;
+    };
+    if (localOut !== localCam) {
+      localRaf = requestAnimationFrame(tick);
+      squareRafId = localRaf;
+    }
+
+    rec.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) {
+        chunks.push(ev.data);
+        totalBytes += ev.data.size;
+        if (totalBytes >= SQUARE_VIDEO_AUTOSTOP_BYTES && rec.state === "recording") {
+          autoStoppedBySize = true;
+          stopSquareRecording(false);
+        }
+      }
+    };
+    rec.onerror = () => {
+      rec._discard = true;
+      cleanupLocal();
+      if (reqId === squareRequestId && $("squareStatus")) {
+        $("squareStatus").textContent =
+          "Ошибка записи видеоквадратика. Попробуйте ещё раз или выберите файл ниже.";
+      }
+    };
+    rec.onstop = () => {
+      const discarded = Boolean(rec._discard) || reqId !== squareRequestId;
+      if (!discarded && !posterDataUrl) capturePoster();
+      const captured = chunks.slice();
+      chunks.length = 0;
+      const dur = Math.max(1, localSeconds);
+      cleanupLocal();
+      if (discarded) return;
+      if (!captured.length) {
+        if ($("squareStatus")) {
+          $("squareStatus").textContent = "Запись слишком короткая, попробуйте ещё раз.";
+        }
+        return;
+      }
+      const outMime =
+        resolveVideoMime(rec.mimeType || mime || "video/webm") || "video/webm";
+      const blob = new Blob(captured, { type: outMime });
+      if (blob.size > 10 * 1024 * 1024) {
+        if ($("squareStatus")) {
+          $("squareStatus").textContent =
+            "Видеоквадратик получился слишком большим (" +
+            fmtBytes(blob.size) +
+            "). Запишите короче (до 10 МБ).";
+        }
+        return;
+      }
+      const extName = outMime === "video/mp4" ? "mp4" : "webm";
+      const filename = "kvadratik-1x1." + extName;
+      const file =
+        typeof File !== "undefined"
+          ? new File([blob], filename, { type: outMime })
+          : Object.assign(blob, { name: filename });
+      if ($("file")) $("file").value = "";
+      attachPendingVideo(file, { isSquare: true, durationSec: dur, posterDataUrl });
+      if ($("squareStatus")) {
+        $("squareStatus").textContent =
+          "Видеоквадратик записан (" +
+          fmtSec(dur) +
+          ", " +
+          fmtBytes(blob.size) +
+          (autoStoppedBySize ? ", остановлено по пределу размера" : "") +
+          (mutedFallback ? ", без звука" : "") +
+          ").";
+      }
+    };
+
+    rec.start(500);
+    updateSquareUi(true);
+    if ($("squareStatus")) {
+      $("squareStatus").textContent =
+        "Идёт запись квадратика 1:1 (до " +
+        SQUARE_VIDEO_MAX_SEC +
+        " сек" +
+        (mutedFallback ? ", без звука" : "") +
+        ")…";
+    }
+    timerId = setInterval(() => {
+      localSeconds += 1;
+      squareSeconds = localSeconds;
+      updateSquareUi(true);
+      if (localSeconds >= SQUARE_VIDEO_MAX_SEC) stopSquareRecording(false);
+    }, 1000);
+    squareTimerId = timerId;
+  } catch {
+    if (outStream && outStream !== camStream) {
+      outStream.getTracks().forEach((tr) => tr.stop());
+    }
+    if (camStream) camStream.getTracks().forEach((tr) => tr.stop());
+    if (reqId === squareRequestId) {
+      stopSquareRecording(true);
+      if ($("squareStatus")) {
+        $("squareStatus").textContent =
+          "Нет доступа к камере. Можно выбрать готовое видео ниже или отправить фото.";
+      }
+    }
+  } finally {
+    if (reqId === squareRequestId) {
+      squareStarting = false;
+      updateSquareUi(Boolean(squareRecorder && squareRecorder.state === "recording"));
+    }
+  }
+}
+
 function setFileDropState(dropId, labelId, ctaId, fileName, defaultLabel) {
   const drop = $(dropId);
   const lbl = $(labelId);
@@ -784,13 +1283,17 @@ function syncAllFileDrops() {
     pendingMedia.audio ? pendingMedia.audio.filename : "",
     "Выбрать аудиофайл с устройства",
   );
-  const vName = pendingMedia.video?.filename || "";
+  const vName = pendingMedia.video && !pendingMedia.video.isSquare
+    ? pendingMedia.video.filename
+    : "";
   setFileDropState(
     "videoDrop",
     "videoFileLabel",
     "videoFileCta",
     vName,
-    "Выбрать видео или перетащить сюда",
+    pendingMedia.video && pendingMedia.video.isSquare
+      ? "Выбрать видеофайл с устройства (заменит квадратик)"
+      : "Выбрать видеофайл или перетащить сюда",
   );
 }
 
@@ -919,18 +1422,37 @@ function renderMediaQueue() {
           m.originalSizeBytes && m.originalSizeBytes > m.sizeBytes
             ? fmtBytes(m.originalSizeBytes) + " → " + fmtBytes(m.sizeBytes)
             : fmtBytes(m.sizeBytes);
-        const parts = [label, sizeText];
-        if (m.exifStripped) parts.push("EXIF удалён");
-        if (k === "audio" && m.durationSec) parts.push(fmtSec(m.durationSec));
+        const displayLabel =
+          k === "video" && m.isSquare ? "Видеоквадратик" : label;
+        const parts = [displayLabel];
+        if (k === "video" && m.isSquare) parts.push("1:1");
+        parts.push(sizeText);
+        if (m.exifStripped && k !== "video") parts.push("EXIF удалён");
+        if ((k === "audio" || k === "video") && m.durationSec) {
+          parts.push(fmtSec(m.durationSec));
+        }
         const preview =
-          k === "video" ? svg("video") :
-          k === "audio"
-            ? '<audio controls src="' + escapeHtml(m.dataUrl) + '"></audio>'
-            : '<img class="media-thumb" src="' +
-              escapeHtml(m.dataUrl) +
-              '" alt="' +
-              escapeHtml(label) +
-              '">';
+          k === "video"
+            ? m.posterDataUrl
+              ? '<img class="media-thumb' +
+                (m.isSquare ? " is-square" : "") +
+                '" src="' +
+                escapeHtml(m.posterDataUrl) +
+                '" alt="' +
+                escapeHtml(displayLabel) +
+                '">'
+              : '<span class="media-ic-box' +
+                (m.isSquare ? " is-square" : "") +
+                '" aria-hidden="true">' +
+                svg(m.isSquare ? "squareVideo" : "video") +
+                "</span>"
+            : k === "audio"
+              ? '<audio controls src="' + escapeHtml(m.dataUrl) + '"></audio>'
+              : '<img class="media-thumb" src="' +
+                escapeHtml(m.dataUrl) +
+                '" alt="' +
+                escapeHtml(displayLabel) +
+                '">';
         const transcriptHtml =
           k === "audio" && m.transcript
             ? '<div class="media-transcript"><strong>Расшифровка:</strong><p>' +
@@ -2451,18 +2973,28 @@ function reportForm(prefillQuery = "") {
       '<div id="voiceStatus" role="status" class="sub"></div>' +
       "</div>" +
       '<div class="media-section">' +
-      "<h4>Видео</h4>" +
+      "<h4>Видео и видеоквадратик</h4>" +
       '<p class="note" id="filehint">' +
       (apiReady
-        ? "Ролик прикрепится целиком, включая звук и метаданные. Чтобы оставить только кадр, сохраните его и уберите видео."
-        : "Видео останется на устройстве. Можно сохранить кадр в JPG.") + '</p>' +
+        ? "Запишите квадратик 1:1 (до 45 сек) с камеры или выберите готовый ролик MP4, WebM, MOV до 10 МБ. К заявке прикрепляется одно видео — оно откроется в кабинете сотрудника."
+        : "Видео и квадратик остаются на устройстве. Можно скачать файл или сохранить кадр в JPG.") +
+      "</p>" +
+      '<div class="voice-row square-row"><button type="button" class="secondary" id="squareBtn" data-go="toggleSquare">' +
+      svg("squareVideo") +
+      '<span>Записать квадратик</span></button><button type="button" class="secondary square-flip-btn" id="squareFlipBtn" data-go="flipSquareCam">' +
+      svg("camera") +
+      '<span id="squareFlipLbl">' +
+      (squareFacing === "environment" ? "Камера: основная" : "Камера: передняя") +
+      '</span></button><span id="squareTimer" class="sub voice-timer"></span></div>' +
+      '<div id="squareStage" class="square-stage"></div>' +
+      '<div id="squareStatus" role="status" class="sub"></div>' +
       '<div class="file-picker">' +
       '<input id="file" class="file-input-native" type="file" accept="video/mp4,video/quicktime,video/webm,.mov,.mp4,.webm" aria-describedby="filehint">' +
-      '<label for="file" id="videoDrop" class="file-drop">' +
+      '<label for="file" id="videoDrop" class="file-drop file-drop-compact">' +
       '<span class="file-drop-ic" aria-hidden="true">' +
-      svg("video") +
+      svg("upload") +
       "</span>" +
-      '<span class="file-drop-copy"><strong id="videoFileLabel">Выбрать видео или перетащить сюда</strong><small>MP4, WebM, MOV · до 10 МБ</small></span>' +
+      '<span class="file-drop-copy"><strong id="videoFileLabel">Выбрать видеофайл или перетащить сюда</strong><small>MP4, WebM, MOV · до 10 МБ</small></span>' +
       '<span class="file-drop-cta" id="videoFileCta" aria-hidden="true">Обзор</span>' +
       "</label></div>" +
       '<div id="preview"></div><div id="resultFile" role="status"></div>' +
@@ -2641,46 +3173,18 @@ function reportForm(prefillQuery = "") {
   bindFileDropZone("audioDrop", processAudioFile);
 
   const processVideoFile = (file) => {
-    $("resultFile").textContent = "";
-    if (!file) {
-      syncAllFileDrops();
-      return;
-    }
-    const ext = file.name.split(".").pop().toLowerCase();
-    const mimeType = file.type || ({ mov: "video/quicktime", mp4: "video/mp4", webm: "video/webm" })[ext];
-    if (!["video/mp4", "video/quicktime", "video/webm"].includes(mimeType) ||
-        !file.size || file.size > 10 * 1024 * 1024) {
-      $("resultFile").textContent = "Видео не добавлено. Выберите MP4, MOV или WebM до 10 МБ.";
-      if ($("file")) $("file").value = "";
-      syncAllFileDrops();
-      return;
-    }
-    clearVideoUrl();
-    url = URL.createObjectURL(file);
-    pendingMedia.video = { kind: "video", filename: file.name, file, mimeType, sizeBytes: file.size, dataUrl: url };
-    renderMediaQueue();
-    if (apiReady) $("resultFile").textContent = "Видео добавлено во вложения.";
-    setFileDropState(
-      "videoDrop",
-      "videoFileLabel",
-      "videoFileCta",
-      file.name || "video",
-      "Выбрать видео или перетащить сюда",
-    );
-    $("preview").innerHTML =
-      '<video controls playsinline preload="auto" aria-label="Предпросмотр видео"></video><button class="primary" data-go="save">Сохранить кадр в JPG</button><button data-go="del">Убрать видео</button>';
-    let video = $("preview").firstChild;
-    video.onerror = () => {
-      if (!video.isConnected) return;
-      $("preview").querySelector('[data-go="save"]').disabled = true;
-      $("resultFile").textContent =
-        "Не удалось прочитать видео для предпросмотра. Проверьте файл перед отправкой.";
-    };
-    video.src = url;
+    if ($("squareStatus") && file) $("squareStatus").textContent = "";
+    attachPendingVideo(file);
   };
   $("file").onchange = (e) => processVideoFile(e.target.files[0]);
   bindFileDropZone("videoDrop", processVideoFile);
-  if (pendingMedia.video) processVideoFile(pendingMedia.video.file);
+  if (pendingMedia.video && pendingMedia.video.file) {
+    attachPendingVideo(pendingMedia.video.file, {
+      isSquare: pendingMedia.video.isSquare,
+      durationSec: pendingMedia.video.durationSec,
+      posterDataUrl: pendingMedia.video.posterDataUrl,
+    });
+  }
 }
 
 function frame() {
@@ -2783,6 +3287,7 @@ if (d) {
       document.body.style.paddingRight = "";
       clearVideoUrl();
       stopVoiceRecording(true);
+      stopSquareRecording(true);
       if (draftHintTimer !== null) {
         clearTimeout(draftHintTimer);
         draftHintTimer = null;
@@ -2817,6 +3322,7 @@ function show(t, content) {
   }
   clearVideoUrl();
   stopVoiceRecording(true);
+  stopSquareRecording(true);
   if (draftHintTimer !== null) {
     clearTimeout(draftHintTimer);
     draftHintTimer = null;
@@ -3950,12 +4456,14 @@ function go(k, photoIndex) {
     case "dlMediaVideo":
       return downloadPendingMedia("video");
     case "del":
+      stopSquareRecording(true);
       pendingMedia.video = null;
       renderMediaQueue();
       clearVideoUrl();
       $("resultFile").textContent = pendingMedia.video_frame
         ? "Видео убрано. Сохранённый кадр остался во вложениях."
         : "Видео убрано.";
+      if ($("squareStatus")) $("squareStatus").textContent = "";
       $("file").value = "";
       $("preview").innerHTML = "";
       syncAllFileDrops();
@@ -4004,6 +4512,10 @@ function go(k, photoIndex) {
       return openAuthDialog();
     case "toggleVoice":
       return toggleVoiceRecording();
+    case "toggleSquare":
+      return toggleSquareRecording();
+    case "flipSquareCam":
+      return flipSquareCamera();
     case "transcribeAudio":
       return transcribePendingAudio();
     case "rmMediaPhoto":
@@ -4497,6 +5009,16 @@ async function submitDemoReport() {
     out.textContent = "Дождитесь определения геопозиции.";
     return;
   }
+  if (squareRecorder && squareRecorder.state === "recording") {
+    out.textContent = "Сначала остановите запись видеоквадратика.";
+    if ($("squareBtn")) $("squareBtn").focus();
+    return;
+  }
+  if (voiceRecorder && voiceRecorder.state === "recording") {
+    out.textContent = "Сначала остановите запись голосового сообщения.";
+    if ($("voiceBtn")) $("voiceBtn").focus();
+    return;
+  }
   const media = { ...pendingMedia };
   if (Object.values(media).filter(Boolean).length > 3) {
     out.textContent = "Можно прикрепить до трёх файлов. Уберите одно вложение.";
@@ -4508,7 +5030,9 @@ async function submitDemoReport() {
     if (pendingMedia.audio) {
       text = "Голосовое обращение (см. аудиовложение).";
     } else if (media.video && !text) {
-      text = "Видеообращение (см. видео).";
+      text = media.video.isSquare
+        ? "Видеоквадратик (см. видео)."
+        : "Видеообращение (см. видео).";
     } else {
       out.textContent = "Опишите ситуацию подробнее (не менее 5 символов).";
       if ($("draft")) $("draft").focus();
@@ -4606,6 +5130,7 @@ async function submitDemoReport() {
     if (!pendingMedia.video) {
       if ($("preview")) $("preview").innerHTML = "";
       if ($("file")) $("file").value = "";
+      if ($("squareStatus")) $("squareStatus").textContent = "";
       clearVideoUrl();
     }
     if (!uploadErrors.length) {
