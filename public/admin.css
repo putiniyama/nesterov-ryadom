@@ -1238,13 +1238,16 @@ select:not([multiple]):not([size]):disabled {
 /* Журнал аудита */
 .adm-audit-card {
   padding: 0;
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
 }
 
 .adm-audit-table {
   width: 100%;
   border-collapse: collapse;
   font-size: 0.92rem;
+  table-layout: auto;
 }
 
 .adm-audit-table th,
@@ -1253,15 +1256,37 @@ select:not([multiple]):not([size]):disabled {
   vertical-align: top;
   padding: 12px 14px;
   border-bottom: 1px solid var(--line);
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .adm-audit-table th {
   background: var(--band);
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.03em;
   color: var(--muted);
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: normal;
+  hyphens: none;
+}
+
+@media (min-width: 781px) {
+  html:not(.big) .adm-audit-table :is(th, td):is(:nth-child(1), :nth-child(2), :nth-child(4)) {
+    width: 1%;
+    white-space: nowrap;
+  }
+
+  html:not(.big) .adm-audit-table :is(th, td):nth-child(3) {
+    width: 20%;
+    min-width: 145px;
+  }
+
+  html:not(.big) .adm-audit-table :is(th, td):nth-child(5) {
+    min-width: 200px;
+  }
 }
 
 .adm-audit-table tbody tr:last-child td {
@@ -1330,6 +1355,7 @@ select:not([multiple]):not([size]):disabled {
   .adm-audit-card {
     background: transparent;
     border: 0;
+    overflow: visible;
   }
 
   .adm-audit-table,
@@ -1440,6 +1466,10 @@ html.big .adm-top-lbl {
   display: none;
 }
 
+html.big .adm-audit-card {
+  overflow: visible;
+}
+
 html.big .adm-audit-table,
 html.big .adm-audit-table thead,
 html.big .adm-audit-table tbody,
@@ -1522,6 +1552,13 @@ html.contrast .adm-btn-primary {
 html.contrast .adm-badge {
   background: #ffffff !important;
   color: #000000 !important;
+}
+
+html.contrast .adm-audit-table th,
+html.contrast .adm-audit-table td {
+  background: #ffffff !important;
+  color: #000000 !important;
+  border-bottom: 2px solid #000000 !important;
 }
 
 html.contrast input,
