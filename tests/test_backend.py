@@ -142,7 +142,7 @@ class TestDatabaseAndRouting(unittest.TestCase):
 
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM departments").fetchone()[0], 9)
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0], 3)
-                self.assertEqual(conn.execute("SELECT COUNT(*) FROM publications").fetchone()[0], 6)
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM publications").fetchone()[0], 11)
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM tickets").fetchone()[0], 2)
 
                 pub = conn.execute(
@@ -256,7 +256,8 @@ class TestStaticAndCatalogEndpoints(BackendTestBase):
 
         self.assertEqual(
             [p["id"] for p in cat["publications"]],
-            ["56185", "56175", "56162", "56032", "55975", "55940"],
+            ["56185", "56175", "56162", "56157", "56119", "56032", "55975",
+             "55940", "55956", "55947", "55840"],
         )
         self.assertEqual(cat["publications"][0]["validUntil"], "2027-01-12")
         self.assertIs(cat["publications"][0]["expired"], False)

@@ -72,6 +72,10 @@ RUSSIAN_MONTHS_GENITIVE = (
 )
 
 SEED_UPDATED_AT = "2026-12-15T00:00:00Z"
+IMPORT_16_UPDATED_AT = "2026-12-16T00:00:00Z"
+IMPORT_16_MIGRATION_ID = "import_2026_12_16"
+IMPORT_16_PUB_IDS = ("56157", "56119", "55956", "55947", "55840")
+_RUSSIAN_MONTH_TO_NUM = {name: idx for idx, name in enumerate(RUSSIAN_MONTHS_GENITIVE) if idx > 0}
 
 # 9 проверенных отделов из public/app.js (id 0..8)
 SEED_DEPARTMENTS: tuple[tuple[int, str, str, str, str], ...] = (
@@ -206,7 +210,7 @@ SEED_DOCUMENTS: tuple[dict[str, Any], ...] = (
     },
 )
 
-# 6 проверенных публикаций из public/app.js (publications + publicationDeadlines)
+# 11 проверенных публикаций из public/app.js (publications + docs/IMPORT-16.md)
 SEED_PUBLICATIONS: tuple[dict[str, Any], ...] = (
     {
         "id": "56185",
@@ -252,6 +256,35 @@ SEED_PUBLICATIONS: tuple[dict[str, Any], ...] = (
         "sort_order": 30,
     },
     {
+        "id": "56157",
+        "pub_date": "9 декабря 2026",
+        "category": "Извещение",
+        "title": "Участки в Нестерове и Вознесенском",
+        "summary": (
+            "На Северной улице в Нестерове предусмотрен участок под строительство дома, "
+            "в Молодёжном переулке посёлка Вознесенское — участки для личного подсобного хозяйства. "
+            "Срок подачи уточняйте в отделе земельных отношений."
+        ),
+        "keywords": "56157 северн вознесенск молодежн лпх ижс аукцион извещен заявлен участк",
+        "valid_until": None,
+        "published": 1,
+        "sort_order": 35,
+    },
+    {
+        "id": "56119",
+        "pub_date": "7 декабря 2026",
+        "category": "Торги",
+        "title": "Аукцион по аренде участка на Январской улице",
+        "summary": (
+            "На 14 января 2027 года назначены электронные торги за право аренды участка площадью 1 200 м² "
+            "в Нестерове. Кадастровый номер 39:08:010003:247. Срок аренды — 20 лет."
+        ),
+        "keywords": "56119 торг аукцион аренд январск нестеров 39:08:010003:247",
+        "valid_until": None,
+        "published": 1,
+        "sort_order": 38,
+    },
+    {
         "id": "56032",
         "pub_date": "4 декабря 2026",
         "category": "Кадастр",
@@ -292,6 +325,45 @@ SEED_PUBLICATIONS: tuple[dict[str, Any], ...] = (
         "valid_until": None,
         "published": 1,
         "sort_order": 60,
+    },
+    {
+        "id": "55956",
+        "pub_date": "27 ноября 2026",
+        "category": "Финансы",
+        "title": "Утверждена программа «Эффективные финансы» на 2027–2029 годы",
+        "summary": "Постановление администрации № 1493 принято 26 ноября 2026 года.",
+        "keywords": "55956 финанс эффективн программ 1493 2027 2029",
+        "valid_until": None,
+        "published": 1,
+        "sort_order": 70,
+    },
+    {
+        "id": "55947",
+        "pub_date": "27 ноября 2026",
+        "category": "Благоустройство",
+        "title": "Изменения в программе благоустройства на 2025–2028 годы",
+        "summary": (
+            "Администрация утвердила изменения в программе формирования комфортной городской среды "
+            "на 2025–2028 годы. В перечне общественных территорий есть парк «Молодёжный»."
+        ),
+        "keywords": "55947 благоустрой программ сред парк молодежн 1495",
+        "valid_until": None,
+        "published": 1,
+        "sort_order": 75,
+    },
+    {
+        "id": "55840",
+        "pub_date": "23 ноября 2026",
+        "category": "Общественные слушания",
+        "title": "Проект бюджета округа на 2027 год",
+        "summary": (
+            "Администрация опубликовала оповещение о публичных слушаниях по проекту бюджета "
+            "на 2027 год и плановый период 2028 и 2029 годов."
+        ),
+        "keywords": "55840 бюджет слушан публичн проект 2027 2028 2029 оповещен",
+        "valid_until": None,
+        "published": 1,
+        "sort_order": 80,
     },
 )
 
@@ -346,6 +418,37 @@ def today_utc_iso() -> str:
 def format_russian_date(dt: date | None = None) -> str:
     d = dt or datetime.now(timezone.utc).date()
     return f"{d.day} {RUSSIAN_MONTHS_GENITIVE[d.month]} {d.year}"
+
+
+def parse_display_date(raw: Any) -> int:
+    """Разбирает русскую ('9 декабря 2026') или ISO-дату в ordinal (0 при ошибке)."""
+    s = str(raw or "").strip().lower()
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+        try:
+            return date.fromisoformat(s).toordinal()
+        except ValueError:
+            return 0
+    m = re.fullmatch(r"(\d{1,2})\s+([а-яё]+)\s+(\d{4})", s)
+    if not m:
+        return 0
+    month = _RUSSIAN_MONTH_TO_NUM.get(m.group(2))
+    if not month:
+        return 0
+    try:
+        return date(int(m.group(3)), month, int(m.group(1))).toordinal()
+    except ValueError:
+        return 0
+
+
+def _publication_sort_key(row: sqlite3.Row) -> tuple[int, int, str, int]:
+    raw_id = str(row["id"])
+    id_num = int(raw_id) if raw_id.isdigit() else 0
+    return (
+        -parse_display_date(row["pub_date"]),
+        int(row["sort_order"]),
+        str(row["updated_at"] or ""),
+        -id_num,
+    )
 
 
 def default_db_path() -> Path:
@@ -1016,6 +1119,56 @@ class Database:
             dept_count = conn.execute("SELECT COUNT(*) FROM departments").fetchone()[0]
             if dept_count == 0:
                 self._seed_initial_data(conn)
+            self._ensure_import_16_publications(conn)
+
+    def _ensure_import_16_publications(self, conn: sqlite3.Connection) -> None:
+        """Однократно добавляет 5 публикаций из docs/IMPORT-16.md без перезаписи правок CMS."""
+        done = conn.execute(
+            """
+            SELECT 1 FROM audit_log
+            WHERE entity_type = 'migration' AND entity_id = ?
+            LIMIT 1
+            """,
+            (IMPORT_16_MIGRATION_ID,),
+        ).fetchone()
+        if done is not None:
+            return
+        added = 0
+        for pub in SEED_PUBLICATIONS:
+            if pub["id"] not in IMPORT_16_PUB_IDS:
+                continue
+            cur = conn.execute(
+                """
+                INSERT OR IGNORE INTO publications (
+                    id, pub_date, category, title, summary,
+                    keywords, valid_until, published, sort_order, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    pub["id"],
+                    pub["pub_date"],
+                    pub["category"],
+                    pub["title"],
+                    pub["summary"],
+                    pub["keywords"],
+                    pub["valid_until"],
+                    pub["published"],
+                    pub["sort_order"],
+                    IMPORT_16_UPDATED_AT,
+                ),
+            )
+            if cur.rowcount and cur.rowcount > 0:
+                added += 1
+        self._write_audit(
+            conn,
+            actor="system",
+            entity_type="migration",
+            entity_id=IMPORT_16_MIGRATION_ID,
+            action="seed",
+            details=f"Импорт публикаций из docs/IMPORT-16.md (добавлено записей: {added}).",
+            created_at=IMPORT_16_UPDATED_AT,
+        )
 
     def _seed_initial_data(self, conn: sqlite3.Connection) -> None:
         conn.executemany(
@@ -1151,7 +1304,7 @@ class Database:
                 "database",
                 "seed",
                 "init",
-                "Инициализация БД сверенными данными на 15 декабря 2026 года (9 отделов, 3 постановления, 6 публикаций, 2 учебные заявки).",
+                "Инициализация БД сверенными данными (9 отделов, 3 постановления, 11 публикаций, 2 учебные заявки).",
                 SEED_UPDATED_AT,
             ),
         )
@@ -1265,6 +1418,14 @@ class Database:
                 """
             ).fetchall()
 
+        pub_rows.sort(
+            key=lambda r: (
+                -parse_display_date(r["pub_date"]),
+                int(r["sort_order"]),
+                -(int(str(r["id"])) if str(r["id"]).isdigit() else 0),
+                str(r["id"]),
+            )
+        )
         departments = [self._serialize_department(r) for r in dept_rows]
         documents = [self._serialize_document(r) for r in doc_rows]
         publications = [self._serialize_publication(r, today) for r in pub_rows]
@@ -2429,6 +2590,14 @@ class Database:
                 "SELECT * FROM audit_log ORDER BY id DESC LIMIT 50"
             ).fetchall()
 
+        pub_rows.sort(
+            key=lambda r: (
+                -parse_display_date(r["pub_date"]),
+                int(r["sort_order"]),
+                -(int(str(r["id"])) if str(r["id"]).isdigit() else 0),
+                str(r["id"]),
+            )
+        )
         return {
             "publications": [self._serialize_publication(r, today) for r in pub_rows],
             "documents": [self._serialize_document(r) for r in doc_rows],

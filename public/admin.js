@@ -595,7 +595,7 @@
     try {
       response = await fetch(path, init);
     } catch {
-      throw new Error("Нет ответа от локального сервера CRM/CMS.");
+      throw new Error("Нет ответа от сервера. Проверьте подключение.");
     }
 
     const rawText = await response.text();
@@ -624,7 +624,7 @@
     }
 
     if (rawText && data === null) {
-      throw new Error("Сервер вернул некорректный ответ (ожидался JSON).");
+      throw new Error("Некорректный ответ сервера.");
     }
 
     return data || {};
@@ -635,7 +635,7 @@
       return {
         ok: false,
         reason:
-          "Страница открыта как локальный файл (file://). Запустите локальный сервер Python и откройте кабинет по HTTP.",
+          "Кабинет сотрудника недоступен при открытии файла напрямую. Откройте сайт по рабочему адресу.",
       };
     }
 
@@ -650,7 +650,7 @@
       return {
         ok: false,
         reason:
-          "Не удалось подключиться к /api/health на текущем адресе (" +
+          "Не удалось подключиться к серверу (" +
           window.location.origin +
           ").",
       };
@@ -668,9 +668,9 @@
       return {
         ok: false,
         reason:
-          "Адрес /api/health не вернул корректный JSON-ответ (статус " +
+          "Сервер кабинета сотрудника не отвечает (код " +
           response.status +
-          "). Убедитесь, что запущен python3 backend/server.py.",
+          ").",
       };
     }
 
@@ -1215,7 +1215,7 @@
                   ? fmtFileSize(a.originalSizeBytes) + " → " + fmtFileSize(a.sizeBytes)
                   : fmtFileSize(a.sizeBytes);
               const extras = [kindLabel, sizeInfo];
-              if (a.exifStripped) extras.push("EXIF удалён в браузере");
+              if (a.exifStripped) extras.push("геометки удалены");
               if (a.kind === "audio" && a.durationSec !== null && a.durationSec !== undefined) {
                 extras.push(fmtDuration(a.durationSec));
               }
@@ -1229,7 +1229,7 @@
                 : state.sttAvailable
                   ? '<div class="adm-att-stt-row"><button type="button" class="adm-btn-secondary adm-att-stt-btn" data-transcribe-att="' +
                     escapeHtml(String(a.id)) +
-                    '">Расшифровать (локально)</button><small class="adm-field-hint">Локальный Whisper, без облака.</small></div>'
+                    '">Расшифровать в текст</button><small class="adm-field-hint">Автоматическая расшифровка речи.</small></div>'
                   : '<small class="adm-field-hint">Без расшифровки речи.</small>';
               const mediaHtml =
                 a.kind === "audio"
@@ -2254,22 +2254,6 @@
       await bootstrap();
     });
 
-    $("copyCmdBtn").addEventListener("click", async () => {
-      const cmd = "python3 backend/server.py";
-      try {
-        await navigator.clipboard.writeText(cmd);
-        setStatusMessage(
-          $("offlineStatus"),
-          "Команда скопирована: " + cmd,
-        );
-      } catch {
-        setStatusMessage(
-          $("offlineStatus"),
-          "Скопируйте вручную: " + cmd,
-        );
-      }
-    });
-
     // Вход и выход
     $("togglePwBtn").addEventListener("click", () => {
       const input = $("loginPassword");
@@ -2325,7 +2309,7 @@
           err.message ||
             (state.defaultAdminPass === false
               ? "Неверный пароль."
-              : "Неверный пароль. Для локальной проверки используйте nesterov2026."),
+              : "Неверный пароль. Учебный пароль по умолчанию: nesterov2026."),
           true,
         );
         $("loginPassword").focus();
@@ -2544,7 +2528,7 @@
       btn.textContent = "Расшифровываем…";
       setStatusMessage(
         $("ticketSaveStatus"),
-        "Запущена локальная расшифровка аудио (без облака)…",
+        "Расшифровываем аудиозапись…",
       );
       try {
         const resp = await apiRequest(
@@ -2567,7 +2551,7 @@
         await loadTickets({ silent: true });
         setStatusMessage(
           $("ticketSaveStatus"),
-          "Аудио расшифровано локально" + (sec ? " за " + sec : "") + " и сохранено в БД.",
+          "Аудиозапись расшифрована" + (sec ? " за " + sec : "") + " и сохранена.",
         );
       } catch (err) {
         if (err instanceof AuthError) return;
@@ -2691,7 +2675,7 @@
       } else {
         banner.hidden = false;
         banner.textContent =
-          "Браузер в автономном режиме. Запросы к серверу CRM/CMS временно недоступны.";
+          "Нет подключения к сети. Работа с сервером временно недоступна.";
       }
     };
     window.addEventListener("offline", syncNetworkBanner);
@@ -2723,7 +2707,7 @@
       }
     } catch {
       showOfflineScreen(
-        "Сервер ответил на /api/health, но сессия /api/admin/session недоступна.",
+        "Не удалось проверить сессию. Попробуйте обновить страницу.",
       );
     }
   }

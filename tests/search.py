@@ -60,18 +60,17 @@ def check_engine(page, engine):
         assert page.locator('dialog a[href^="tel:"]').count() == 1, (engine, width, "extra false tel")
         dialog_text = page.inner_text("#content")
         assert (
-            "Если в черновике уже есть текст, запрос добавится в конец. "
-            "Вы сможете всё отредактировать перед отправкой."
+            "Если в черновике уже есть текст, запрос добавится в конец."
         ) in dialog_text, (engine, width, "missing plain appeal copy")
-        assert "Сайт не отправляет обращение" in dialog_text, (engine, width, "missing no-send note")
+        assert "не отправляется" in dialog_text, (engine, width, "missing no-send note")
         assert "до обновления страницы" in dialog_text, (engine, width, "missing reload persistence note")
         assert "без затирания" not in dialog_text, (engine, width, "old jargon still present")
-        assert "стр. 2 PDF" in dialog_text, (engine, width, "missing verified PDF page")
+        assert "PDF" in dialog_text and "сверено по" not in dialog_text, (engine, width, "unexpected doc meta")
         details = page.locator("dialog details.source-check")
         assert details.count() == 1 and not details.evaluate("el => el.open")
         page.click("dialog details.source-check summary")
         assert details.evaluate("el => el.open")
-        assert "без внешнего ИИ" in details.inner_text()
+        assert "1526" in details.inner_text()
         assert page.evaluate("panel.scrollWidth <= panel.clientWidth + 1"), (engine, width, "uk overflow")
         assert page.evaluate("""() => {
             const items = [...document.querySelectorAll('dialog button, dialog a, dialog summary')];
@@ -100,7 +99,7 @@ def check_engine(page, engine):
         assert page.locator('dialog [data-go="doc2"]').count() == 0, (engine, width, "false doc2 on pothole")
         assert page.locator('dialog [data-go^="story"]').count() == 0, (engine, width, "false story on pothole")
         assert page.locator('dialog [data-go="visit"]').count() == 0, (engine, width, "false visit on pothole")
-        assert "Подходящего постановления" in page.inner_text("#content")
+        assert "Подходящих постановлений нет" in page.inner_text("#content")
         assert (
             page.locator('dialog a[href="tel:+74014421122"]').count() == 1
         ), (engine, width, "missing gkh phone on pothole")
@@ -263,7 +262,7 @@ def check_engine(page, engine):
     page.click("dialog details.source-check summary")
     trace_text = page.inner_text("dialog details.source-check")
     assert "у школы" in trace_text, (engine, "missing separated landmark in trace")
-    assert "0 сетевых запросов" in trace_text, (engine, "missing zero-request trace")
+    assert "0 сетевых запросов" not in trace_text, (engine, "jargon left in trace")
     # Clicking backdrop to the left of dialog must close it on desktop
     page.mouse.click(20, 300)
     assert page.locator("dialog[open]").count() == 0, (engine, "backdrop left click did not close")
@@ -278,7 +277,8 @@ def check_engine(page, engine):
 
     # About / verification dialog in footer with 4 demo queries
     page.click('footer [data-go="about"]')
-    assert "15 декабря 2026" in page.inner_text("dialog")
+    assert "admnesterov.ru" in page.inner_text("dialog")
+    assert "SQLite" not in page.inner_text("dialog")
     assert page.locator("dialog [data-qfill]").count() == 4
     page.locator("dialog [data-qfill]").nth(1).click()
     assert page.locator("dialog .search-doc").count() == 0

@@ -1,0 +1,31 @@
+# One independent virtual host. Use a dedicated certificate and ACME webroot.
+server {
+    listen 80;
+    server_name @HOST@;
+    location ^~ /.well-known/acme-challenge/ { root /var/www/adminnesterov-acme; }
+    location / { return 308 https://@HOST@$request_uri; }
+}
+
+server {
+    listen 443 ssl;
+    server_name @HOST@;
+    ssl_certificate @CERT_DIR@/fullchain.pem;
+    ssl_certificate_key @CERT_DIR@/privkey.pem;
+
+    client_max_body_size 1200k;
+    add_header X-Robots-Tag "noindex, nofollow" always;
+    # Request URLs can include private ticket tracking codes.
+    access_log off;
+    error_log /var/log/nginx/adminnesterov-error.log crit;
+    location / {
+        proxy_pass http://127.0.0.1:@PORT@;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header Connection "";
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 45s;
+    }
+}

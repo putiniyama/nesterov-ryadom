@@ -53,7 +53,7 @@ with sync_playwright() as pw:
    assert page.evaluate('panel.scrollWidth<=panel.clientWidth+1'),(eng,k,'overflow')
    page.keyboard.press('Escape')
   page.locator('.bulletin .p-sec-link').click()
-  assert page.locator('dialog [data-go^=story]').count()==6
+  assert page.locator('dialog [data-go^=story]').count()==11
   page.keyboard.press('Escape')
   ctx.set_offline(page_url.startswith('file:'))
   for n,file in enumerate(['1526-1','1495','1441']):

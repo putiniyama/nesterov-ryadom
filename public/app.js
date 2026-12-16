@@ -64,10 +64,10 @@ const places = [
 const placeGuides = [
   {
     title: "Железнодорожный мост у посёлка Токаревка",
-    text: "Арочный железнодорожный мост начала XX века через реку Красную (Роминте), юго-западнее посёлка. Действующий ж/д мост; условия подхода и доступность маршрута не проверялись.",
+    text: "Арочный мост начала XX века через реку Красную. Действующий ж/д путь; подход и доступность маршрута не проверялись.",
     spot: "Гид по округу · Токаревка",
     heroHint:
-      "В подборке три постановления, телефоны приёмной и восьми отделов.",
+      "Документы и контакты отделов доступны без регистрации.",
     photo: "assets/tokarevka.jpg",
     photoAlt: "Токаревский мост в осеннем лесу, вид сверху",
   },
@@ -99,7 +99,7 @@ const placeGuides = [
     photo: "assets/tokarevka.jpg",
     photoAlt:
       "Арочный мост через Красную среди осеннего леса у Токаревки, вид сверху",
-    text: "Арочный железнодорожный мост начала XX века через реку Красную (Роминте), юго-западнее посёлка. Действующий ж/д мост; условия подхода и доступность маршрута не проверялись.",
+    text: "Арочный мост начала XX века через реку Красную. Действующий ж/д путь; подход и доступность маршрута не проверялись.",
     spot: "п. Токаревка · река Красная",
     heroHint:
       "Управление по культуре и туризму: +7 (40144) 2-26-86. Условия подхода и доступность уточняйте заранее.",
@@ -211,7 +211,7 @@ const AUTH_PROVIDERS = {
     mono: "ГУ",
     monoClass: "auth-mono-gu",
     title: "Госуслуги (ЕСИА)",
-    desc: "Реальная авторизация ЕСИА требует подключения к Единой системе идентификации и согласования по 59-ФЗ и 152-ФЗ.",
+    desc: "Учебный экран входа без подключения к ЕСИА.",
   },
   max_stub: {
     provider: "max_stub",
@@ -220,7 +220,7 @@ const AUTH_PROVIDERS = {
     mono: "MAX",
     monoClass: "auth-mono-max",
     title: "Мессенджер MAX",
-    desc: "Реальная авторизация через MAX требует официального мини-приложения/ключа партнёра и согласования обработки ПДн.",
+    desc: "Учебный экран входа без подключения к MAX.",
   },
 };
 
@@ -262,14 +262,14 @@ function saveDemoSession() {
 function syncAuthUi() {
   const lbl = $("authTopLabel");
   const btns = document.querySelectorAll('.p-auth-btn');
-  if (lbl) lbl.textContent = demoAuth ? demoAuth.shortLabel : "Войти (демо)";
+  if (lbl) lbl.textContent = demoAuth ? demoAuth.shortLabel : "Войти";
   btns.forEach((btn) => {
     btn.classList.toggle("is-signed-in", Boolean(demoAuth));
     btn.setAttribute(
       "aria-label",
       demoAuth
         ? "Личный кабинет: " + demoAuth.label
-        : "Вход в личный кабинет (демо-заглушка)",
+        : "Вход в личный кабинет (учебный)",
     );
   });
 }
@@ -285,14 +285,14 @@ function rememberSessionTicket(item) {
 
 function openAuthDialog(previewKey = "") {
   const warning =
-    '<div class="auth-banner"><strong>Демо-заглушка</strong>Реальной интеграции с Госуслугами (ЕСИА) и мессенджером MAX в прототипе нет. «Госуслуги» и «MAX» — условные подписи демо-заглушки без аффилиации, метка не проверяется сервером. Пароли, СНИЛС, телефоны и коды из СМС не запрашиваются и никуда не передаются.</div>';
+    '<div class="auth-banner"><strong>Учебный вход</strong>Это заглушка: реального подключения к Госуслугам и MAX нет. Пароли, телефоны, СНИЛС и коды из СМС не запрашиваются.</div>';
 
   if (previewKey && Object.hasOwn(AUTH_PROVIDERS, previewKey)) {
     const p = AUTH_PROVIDERS[previewKey];
     const confirmGo =
       previewKey === "gosuslugi_stub" ? "authConfirmGu" : "authConfirmMax";
     show(
-      "Вход: " + p.title + " (заглушка)",
+      "Вход: " + p.title,
       warning +
         '<div class="auth-profile-card">' +
         '<p><span class="auth-mono ' +
@@ -301,16 +301,16 @@ function openAuthDialog(previewKey = "") {
         escapeHtml(p.mono) +
         "</span> <b>" +
         escapeHtml(p.title) +
-        " — имитация экрана входа</b></p>" +
+        " — учебный вход</b></p>" +
         "<p>" +
         escapeHtml(p.desc) +
         "</p>" +
-        '<p class="sub">Поля для ввода логина и пароля намеренно отсутствуют. После нажатия включится условный учебный профиль в этой вкладке браузера (исчезнет при закрытии).</p>' +
+        '<p class="sub">Полей для логина и пароля нет. Профиль действует только до закрытия вкладки.</p>' +
         "</div>" +
         '<button type="button" class="primary" data-go="' +
         confirmGo +
-        '">Продолжить как демо-житель (заглушка)</button>' +
-        '<button type="button" class="secondary" data-go="auth">Назад к выбору способа</button>',
+        '">Войти в учебный профиль</button>' +
+        '<button type="button" class="secondary" data-go="auth">Назад</button>',
     );
     return;
   }
@@ -339,11 +339,11 @@ function openAuthDialog(previewKey = "") {
         "</div>"
       : '<p class="sub">' +
         (apiReady
-          ? "В этой вкладке учебные заявки в CRM ещё не отправлялись."
-          : "В статическом режиме локальная CRM не подключена — заявки на сервер не отправляются.") +
+          ? "В этой вкладке обращений пока нет."
+          : "В этом режиме заявки не отправляются.") +
         "</p>";
     show(
-      "Личный кабинет (демо-заглушка)",
+      "Личный кабинет",
       warning +
         '<div class="auth-profile-card">' +
         '<p><span class="auth-mono ' +
@@ -356,12 +356,12 @@ function openAuthDialog(previewKey = "") {
         "</b><br>Населённый пункт: <b>" +
         escapeHtml(currentPlaceName()) +
         "</b></p>" +
-        '<p class="sub">Не является идентификацией по 59-ФЗ. Сессия хранится только в этой вкладке (sessionStorage).</p>' +
+        '<p class="sub">Не является идентификацией по 59-ФЗ. Хранится только до закрытия вкладки.</p>' +
         "</div>" +
-        "<h3>Учебные заявки этой сессии</h3>" +
+        "<h3>Обращения в этой вкладке</h3>" +
         listHtml +
         row("report", "Подготовить обращение") +
-        '<button type="button" class="secondary" data-go="authLogout">Выйти из демо-профиля</button>',
+        '<button type="button" class="secondary" data-go="authLogout">Выйти</button>',
     );
     const listEl = $("sessionTicketsList");
     if (listEl) {
@@ -381,24 +381,22 @@ function openAuthDialog(previewKey = "") {
   }
 
   show(
-    "Вход в личный кабинет (заглушка)",
+    "Вход в личный кабинет",
     warning +
-      "<p>Для поиска документов, телефонов и подготовки черновика вход не требуется. Выберите один из способов-заглушек, чтобы посмотреть сценарий личного кабинета" +
-      (apiReady ? " и пометку способа входа в CRM" : "") +
-      ":</p>" +
+      "<p>Для поиска документов, контактов и черновика вход не нужен.</p>" +
       '<div class="auth-stub-grid">' +
       '<button type="button" class="auth-stub-btn" data-go="authPreviewGu">' +
       '<span class="auth-mono auth-mono-gu">ГУ</span>' +
-      '<span class="auth-stub-copy"><b>Войти через Госуслуги (заглушка)</b><small>Имитация входа через ЕСИА без ввода данных</small></span>' +
+      '<span class="auth-stub-copy"><b>Госуслуги</b><small>Учебный вход без ввода данных</small></span>' +
       svg("right") +
       "</button>" +
       '<button type="button" class="auth-stub-btn" data-go="authPreviewMax">' +
       '<span class="auth-mono auth-mono-max">MAX</span>' +
-      '<span class="auth-stub-copy"><b>Войти через MAX (заглушка)</b><small>Имитация входа через мессенджер без ввода данных</small></span>' +
+      '<span class="auth-stub-copy"><b>MAX</b><small>Учебный вход без ввода данных</small></span>' +
       svg("right") +
       "</button>" +
       "</div>" +
-      '<p class="sub">После подключения в реальном пилоте выбранный способ входа позволит видеть историю обращений и статусы без ручного ввода кода.</p>' +
+      ext(pub, "Официальная приёмная на admnesterov.ru") +
       '<button type="button" class="secondary" data-go="close">Продолжить без входа</button>',
   );
 }
@@ -830,17 +828,14 @@ async function transcribePendingAudio() {
   const st = $("voiceStatus");
   if (!audio) return;
   if (!sttReady) {
-    if (st) st.textContent = "Локальная модель расшифровки речи не подключена.";
+    if (st) st.textContent = "Расшифровка речи сейчас недоступна.";
     return;
   }
   if (isTranscribing) return;
   isTranscribing = true;
   renderMediaQueue();
   if (st) {
-    st.textContent =
-      "Расшифровываем речь локально (" +
-      (sttEngine || "faster-whisper") +
-      ", без отправки в облако)…";
+    st.textContent = "Расшифровываем запись…";
   }
   try {
     const res = await fetch("/api/stt", {
@@ -860,9 +855,7 @@ async function transcribePendingAudio() {
     const secLabel = data.elapsedMs
       ? (Number(data.elapsedMs) / 1000).toFixed(1) + " с"
       : "";
-    const meta = [data.model || sttEngine, secLabel, "0 ₽"]
-      .filter(Boolean)
-      .join(" · ");
+    const meta = secLabel;
     if (!recognized) {
       if (pendingMedia.audio === audio) {
         audio.transcript = "";
@@ -870,9 +863,7 @@ async function transcribePendingAudio() {
       }
       if (st) {
         st.textContent =
-          "Речь не распознана (" +
-          meta +
-          ") — запишите чуть громче или введите текст вручную.";
+          "Речь не распознана. Запишите громче или введите текст вручную.";
       }
       return;
     }
@@ -889,12 +880,10 @@ async function transcribePendingAudio() {
     updateDraftRouteHint();
     if (st) {
       st.textContent =
-        "Расшифровано (" +
-        meta +
-        ") — проверьте и при необходимости отредактируйте текст обращения выше.";
+        "Запись расшифрована. Проверьте и при необходимости отредактируйте текст.";
     }
   } catch {
-    if (st) st.textContent = "Нет связи с локальным сервером расшифровки.";
+    if (st) st.textContent = "Не удалось расшифровать запись.";
   } finally {
     isTranscribing = false;
     renderMediaQueue();
@@ -916,12 +905,12 @@ function renderMediaQueue() {
     return;
   }
   wrap.innerHTML =
-    '<p class="sub"><b>Подготовленные файлы (' +
+    '<p class="sub"><b>Вложения (' +
     items.length +
     "/3):</b>" +
     (apiReady
-      ? " прикрепятся к учебной заявке при отправке в CRM."
-      : " хранятся только на устройстве — скачайте их для приёмной.") +
+      ? " прикрепятся к учебной заявке."
+      : " сохранены на устройстве — скачайте их для отправки в приёмную.") +
     "</p>" +
     items
       .map(([k, label, rmGo, dlGo]) => {
@@ -931,7 +920,7 @@ function renderMediaQueue() {
             ? fmtBytes(m.originalSizeBytes) + " → " + fmtBytes(m.sizeBytes)
             : fmtBytes(m.sizeBytes);
         const parts = [label, sizeText];
-        if (m.exifStripped) parts.push("JPEG · EXIF удалён в браузере");
+        if (m.exifStripped) parts.push("EXIF удалён");
         if (k === "audio" && m.durationSec) parts.push(fmtSec(m.durationSec));
         const preview =
           k === "audio"
@@ -943,13 +932,9 @@ function renderMediaQueue() {
               '">';
         const transcriptHtml =
           k === "audio" && m.transcript
-            ? '<div class="media-transcript"><strong>Расшифровка (проверьте текст):</strong><p>' +
+            ? '<div class="media-transcript"><strong>Расшифровка:</strong><p>' +
               escapeHtml(m.transcript) +
-              "</p>" +
-              (m.transcriptMeta
-                ? "<small>" + escapeHtml(m.transcriptMeta) + "</small>"
-                : "") +
-              "</div>"
+              "</p></div>"
             : "";
         const sttBtnHtml =
           k === "audio" && sttReady
@@ -1015,19 +1000,20 @@ function currentGuide() {
   if (customPlace === null) return placeGuides[loc];
   const [name, divIdx] = extraSettlements[customPlace];
   const [divName, divPage] = territorialDivisions[divIdx];
-  const hasUvarovoStory = name === "Уварово";
+  const storyId =
+    name === "Уварово" ? "56185" : name === "Вознесенское" ? "56157" : null;
   return {
     title: "п. " + name,
     text:
       "Входит в " +
       divName +
-      " Нестеровского муниципального округа (по admnesterov.ru). Отдельных подтверждённых фото и маршрутов для этого посёлка в прототипе пока нет.",
+      " Нестеровского муниципального округа. Подробности уточняйте в территориальном отделе.",
     spot: "п. " + name + " · " + divName,
     heroHint:
       divName + " · ЖКХ и дороги: +7 (40144) 2-11-22 · Приёмная: +7 (40144) 2-22-35.",
     divName,
     divPage,
-    storyIdx: hasUvarovoStory ? 0 : null,
+    storyId,
   };
 }
 
@@ -1212,7 +1198,7 @@ const people = [
   live = [
     "live",
     "Прямая линия с главой администрации",
-    "Запись эфира 7 августа 2026 года · 32 мин 31 сек",
+    "Запись эфира 7 августа 2026 года",
   ],
   visit = ["visit", "Гид по округу", "Места для прогулок и поездок"];
 
@@ -1520,6 +1506,116 @@ function matchDocs(q, { partial = false } = {}) {
   return res;
 }
 
+const referenceDocs = [
+  {
+    id: "charter",
+    title: "Устав Нестеровского муниципального округа",
+    subtitle: "Редакция от 29 мая 2025 · решение № 31",
+    date: "29 мая 2025",
+    summary: "Редакция от 29 мая 2025 года, решение № 31.",
+    limit:
+      "В файле представлена редакция от 29 мая 2025 года (решение № 31). Актуальность уточняйте на сайте администрации.",
+    pdfPath: "files/charter.pdf",
+    downloadName: "ustav-nesterov.pdf",
+    size: "1,0 МБ",
+    pages: "70 страниц",
+    sourceUrl:
+      "https://admnesterov.ru/wp-content/uploads/2016/10/%D0%A3%D1%81%D1%82%D0%B0%D0%B2-%D0%B2-%D1%80%D0%B5%D0%B4%D0%B0%D0%BA%D1%86%D0%B8%D0%B8-%D1%80%D0%B5%D1%88%D0%B5%D0%BD%D0%B8%D1%8F-%D0%BE%D1%82-29.05.2025-%E2%84%96-31.pdf",
+    keywords: "устав уставн муниципальн округ решение 31 charter",
+    match: ({ topicNorm, topicWords }) =>
+      hasAnyStem(topicWords, ["устав"]) ||
+      /решени[а-я]*\s*№?\s*31(?=$|[^а-яa-z0-9])/.test(topicNorm),
+  },
+  {
+    id: "budget",
+    title: "Бюджет для граждан на 2026 год",
+    subtitle: "2026 год и плановый период 2027–2028 годов",
+    date: "На 2026 год",
+    summary:
+      "Бюджет на 2026 год и плановый период 2027 и 2028 годов. Доходы бюджета — на с. 10, муниципальные программы — на с. 16–19.",
+    limit:
+      "Справочное издание к бюджету на 2026 год и плановый период 2027–2028 годов.",
+    pdfPath: "files/budget.pdf",
+    downloadName: "byudzhet-dlya-grazhdan-2026.pdf",
+    size: "1,4 МБ",
+    pages: "21 страница",
+    sourceUrl:
+      "https://admnesterov.ru/wp-content/uploads/2025/12/%D0%91%D1%8E%D0%B4%D0%B6%D0%B5%D1%82-2026.pdf",
+    keywords: "бюджет граждан доход расход программ 2026 2027 2028 budget",
+    match: ({ topicWords }) => hasAnyStem(topicWords, ["бюджет"]),
+  },
+  {
+    id: "form",
+    title: "Заявление о намерении участвовать в земельном аукционе",
+    subtitle: "Бланк к извещению № 56157 · 9 декабря 2026",
+    date: "9 декабря 2026",
+    summary:
+      "Бланк к извещению № 56157 от 9 декабря 2026 года. Заполняется вне портала.",
+    limit:
+      "Бланк заполняется вне портала. Срок и порядок подачи уточняйте в отделе земельных отношений.",
+    pdfPath: "files/form.pdf",
+    downloadName: "zayavlenie-aukcion.pdf",
+    size: "218 КБ",
+    pages: "1 страница",
+    sourceUrl:
+      "https://admnesterov.ru/wp-content/uploads/2026/12/%D0%97%D0%B0%D1%8F%D0%B2%D0%BB%D0%B5%D0%BD%D0%B8%D0%B5-%D0%BE-%D0%BD%D0%B0%D0%BC%D0%B5%D1%80%D0%B5%D0%BD%D0%B8%D0%B8-%D1%83%D1%87%D0%B0%D1%81%D1%82%D0%B2%D0%BE%D0%B2%D0%B0%D1%82%D1%8C-%D0%B2-%D0%B0%D1%83%D0%BA%D1%86%D0%B8%D0%BE%D0%BD%D0%B5.pdf",
+    keywords: "бланк заявлен намерен участв аукцион торг 56157 земел form",
+    relatedPostId: "56157",
+    departmentId: 2,
+    match: ({ topicNorm, topicWords }) =>
+      hasAnyExact(topicWords, ["56157"]) ||
+      hasAnyStem(topicWords, ["бланк", "аукцион"]) ||
+      /намерен[а-я]*\s+участв/.test(topicNorm),
+  },
+];
+
+function matchReferenceDocs(q, { partial = false } = {}) {
+  const parsed = parseQuery(q);
+  if (!parsed.rawNorm) return partial ? referenceDocs.map((_, i) => i) : [];
+  const res = [];
+  referenceDocs.forEach((item, i) => {
+    const strictHit = item.match(parsed);
+    const partialHit =
+      partial &&
+      parsed.rawNorm.length >= 2 &&
+      (normalizeText(item.title + " " + item.subtitle + " " + item.keywords).includes(
+        parsed.rawNorm,
+      ) ||
+        (parsed.rawWords.length === 1 &&
+          tokenize(item.keywords).some((k) => k.startsWith(parsed.rawNorm))));
+    if (strictHit || partialHit) res.push(i);
+  });
+  return res;
+}
+
+function refDocRow(i) {
+  const item = referenceDocs[i];
+  return row("ref" + i, item.title, item.subtitle + " · PDF, " + item.size);
+}
+
+function renderPdfLink(src, size, pages, downloadName) {
+  const safeSrc = safeLink(src);
+  const openFile = location.protocol === "file:" && safeSrc.startsWith("files/");
+  const attrs = openFile
+    ? 'target="_blank" rel="noopener noreferrer"'
+    : 'download="' + escapeHtml(downloadName) + '"';
+  return (
+    '<a class="doc-download" ' +
+    attrs +
+    ' href="' +
+    escapeHtml(safeSrc) +
+    '">' +
+    svg("doc") +
+    "<span>" +
+    (openFile ? "Открыть" : "Скачать") +
+    " PDF · " +
+    escapeHtml(size) +
+    " · " +
+    escapeHtml(pages) +
+    "</span></a>"
+  );
+}
+
 const docDraftTemplates = {
   1526:
     "Прошу разъяснить, какая организация управляет нашим домом и применяется ли к нему постановление № 1526 от 1 декабря 2026 года.",
@@ -1532,25 +1628,25 @@ const docDraftTemplates = {
 const demoQueries = [
   [
     "У нас в доме не выбрали управляющую компанию. Где посмотреть список организаций?",
-    "Постановление № 1526 (стр. 2 PDF) + отдел ЖКХ",
+    "Управляющие компании и постановление № 1526",
   ],
   [
     "Яма на дороге возле многоквартирного дома",
-    "Только отдел ЖКХ, без лишнего документа",
+    "Дороги и дворы",
   ],
   [
     "Ремонт дороги у школы",
-    "Отделение темы от ориентира — без образования",
+    "Ремонт дорог",
   ],
   [
     "Мне дорого ездить на автобусе",
-    "Честный отказ при отсутствии данных в базе",
+    "Общий вопрос",
   ],
 ];
 
 function demoQueriesBlock() {
   return (
-    '<section class="search-block"><h3 class="search-label">Примеры проверенных запросов</h3>' +
+    '<section class="search-block"><h3 class="search-label">Примеры запросов</h3>' +
     demoQueries
       .map(
         ([qText, hint]) =>
@@ -1606,7 +1702,6 @@ function searchDocCard(i) {
     escapeHtml(size) +
     " · " +
     escapeHtml(pages) +
-    (ev ? " · сверено по " + escapeHtml(ev.pages) : "") +
     " · опубл. " +
     escapeHtml(pubDate) +
     "</span></div></article>"
@@ -2173,9 +2268,9 @@ function renderModelWhyDetails(auto) {
   if (!example) return "";
   return (
     '<details class="route-why"><summary>Почему этот отдел?</summary><div class="route-why-body">' +
-    '<p class="route-why-example">Локальная модель нашла похожий учебный пример «' +
+    '<p class="route-why-example">Похожее обращение: «' +
     escapeHtml(example) +
-    "».</p><p>Это подсказка. Сотрудник может изменить отдел.</p></div></details>"
+    "».</p><p>Это предварительная подсказка — отдел может уточнить сотрудник.</p></div></details>"
   );
 }
 
@@ -2250,9 +2345,7 @@ function updateDraftRouteHint() {
     lastRouteAnnounceSig = announceSig;
     if (announce) {
       announce.textContent =
-        (auto.source === "model"
-          ? "Подсказка локальной модели: "
-          : "Предварительный отдел: ") +
+        "Предварительный отдел: " +
         topicLabel +
         (deptName ? ", " + deptName : "") +
         ".";
@@ -2288,14 +2381,14 @@ function reportForm(prefillQuery = "") {
     '<div class="auth-bar"><span>' +
     (demoAuth
       ? "Вход: <b>" + escapeHtml(demoAuth.label) + "</b>"
-      : "Можно продолжить без входа") +
+      : "Вход не требуется") +
     '</span><button type="button" data-go="auth">' +
-    (demoAuth ? "Профиль (заглушка)" : "Посмотреть демо входа") +
+    (demoAuth ? "Кабинет" : "Учебный вход") +
     "</button></div>";
 
   const topNote = apiReady
-    ? "Используйте вымышленные данные. Учебная заявка останется на этом компьютере. Для официальной отправки перейдите в приёмную администрации."
-    : "Черновик останется в этой вкладке до обновления страницы. Для отправки скопируйте текст и перейдите в приёмную администрации.";
+    ? "Учебная форма — не вводите реальные персональные данные. Официальные обращения принимаются на admnesterov.ru."
+    : "Черновик хранится только до обновления страницы. Официальные обращения отправляются через приёмную на admnesterov.ru.";
 
   show(
     "Подготовить обращение",
@@ -2312,28 +2405,24 @@ function reportForm(prefillQuery = "") {
       '<h3>Вложения по желанию</h3>' +
       '<div class="media-section">' +
       "<h4>Фотография</h4>" +
-      '<p class="note" id="photohint">Браузер уменьшит снимок и удалит геометки. Выберите фото без чужих лиц и номеров машин.</p>' +
+      '<p class="note" id="photohint">Снимок сжимается, геолокация удаляется. Не добавляйте фото с чужими лицами и номерами машин.</p>' +
       '<div class="file-picker">' +
       '<input id="photoFile" class="file-input-native" type="file" accept="image/*" aria-describedby="photohint">' +
       '<label for="photoFile" id="photoDrop" class="file-drop">' +
       '<span class="file-drop-ic" aria-hidden="true">' +
       svg("camera") +
       "</span>" +
-      '<span class="file-drop-copy"><strong id="photoFileLabel">Выбрать фото или перетащить сюда</strong><small>JPEG, PNG, WebP · до 20 МБ → сжатие в JPEG</small></span>' +
+      '<span class="file-drop-copy"><strong id="photoFileLabel">Выбрать фото или перетащить сюда</strong><small>JPEG, PNG, WebP · до 20 МБ</small></span>' +
       '<span class="file-drop-cta" id="photoFileCta" aria-hidden="true">Обзор</span>' +
       "</label></div>" +
       '<div id="photoStatus" role="status" class="sub"></div>' +
       "</div>" +
       '<div class="media-section">' +
-      "<h4>Голосовое сообщение (необязательно, до 60 сек)</h4>" +
+      "<h4>Голосовое сообщение (до 60 сек)</h4>" +
       '<p class="note" id="voicehint">' +
       (sttReady
-        ? "Работает локальная офлайн-расшифровка речи (" +
-          escapeHtml(sttEngine || "faster-whisper") +
-          ") — голос не уходит в облако, текст можно отредактировать перед отправкой."
-        : apiReady
-          ? "Локальная модель расшифровки сейчас не подключена — сотрудник прослушает запись в кабинете CRM. Если микрофона нет, прикрепите готовый аудиофайл до 750 КБ."
-          : "В статическом режиме расшифровка речи не подключена — запись можно скачать на устройство.") +
+        ? "Запись можно перевести в текст и отредактировать перед отправкой."
+        : "Запишите сообщение с микрофона или прикрепите аудиофайл до 750 КБ.") +
       "</p>" +
       '<div class="voice-row"><button type="button" class="secondary" id="voiceBtn" data-go="toggleVoice">' +
       svg("mic") +
@@ -2341,7 +2430,7 @@ function reportForm(prefillQuery = "") {
       (sttReady
         ? '<label class="voice-auto-chk"><input type="checkbox" id="voiceAutoStt"' +
           (voiceAutoStt ? " checked" : "") +
-          "><span>Расшифровывать сразу после записи (локально, 0 ₽)</span></label>"
+          "><span>Расшифровывать сразу после записи</span></label>"
         : "") +
       '<div class="file-picker">' +
       '<input id="audioFile" class="file-input-native" type="file" accept="audio/webm,audio/ogg,audio/mp4,audio/mpeg,audio/wav,.webm,.ogg,.m4a,.mp3,.wav" aria-describedby="voicehint">' +
@@ -2355,15 +2444,15 @@ function reportForm(prefillQuery = "") {
       '<div id="voiceStatus" role="status" class="sub"></div>' +
       "</div>" +
       '<div class="media-section">' +
-      "<h4>Если у вас есть видео</h4>" +
-      '<p class="note" id="filehint">Приёмная принимает изображения и документы до 10 МБ, но не видео. Выберите ролик до 25 МБ, остановите его в нужном месте и сохраните сжатый кадр JPEG (само видео на сервер не загружается).</p>' +
+      "<h4>Кадр из видео</h4>" +
+      '<p class="note" id="filehint">Приёмная не принимает видео. Выберите ролик до 25 МБ и сохраните нужный кадр — само видео не отправляется.</p>' +
       '<div class="file-picker">' +
       '<input id="file" class="file-input-native" type="file" accept="video/*" aria-describedby="filehint">' +
       '<label for="file" id="videoDrop" class="file-drop">' +
       '<span class="file-drop-ic" aria-hidden="true">' +
       svg("video") +
       "</span>" +
-      '<span class="file-drop-copy"><strong id="videoFileLabel">Выбрать видео или перетащить сюда</strong><small>MP4, WebM, MOV · до 25 МБ · остаётся на устройстве</small></span>' +
+      '<span class="file-drop-copy"><strong id="videoFileLabel">Выбрать видео или перетащить сюда</strong><small>MP4, WebM, MOV · до 25 МБ · не загружается на сервер</small></span>' +
       '<span class="file-drop-cta" id="videoFileCta" aria-hidden="true">Обзор</span>' +
       "</label></div>" +
       '<div id="preview"></div><div id="resultFile" role="status"></div>' +
@@ -2371,13 +2460,13 @@ function reportForm(prefillQuery = "") {
       authBarHtml +
       (apiReady
         ? '<section class="search-block search-appeal">' +
-          '<h3 class="search-label">Учебная заявка</h3>' +
-          '<p class="note">Текст и до трёх вложений появятся в учебном кабинете сотрудника на этом компьютере. Администрация их не получит.</p>' +
+          '<h3 class="search-label">Учебная отправка</h3>' +
+          '<p class="note">Заявка и вложения сохраняются только в учебной системе. В администрацию они не поступают.</p>' +
           '<button type="button" class="primary" data-go="submitDemoReport"' +
           (isSubmittingReport ? " disabled" : "") +
           ">Отправить учебную заявку</button>" +
           '<div id="crmResult" role="status"></div>' +
-          '<details class="source-check"><summary>Проверить статус учебной заявки по номеру и коду</summary>' +
+          '<details class="source-check"><summary>Проверить статус учебной заявки</summary>' +
           '<div style="padding:8px 14px 14px">' +
           '<label for="trackId">Номер заявки</label><input id="trackId" type="text" placeholder="Например, УЧ-2026-0003" value="' +
           escapeHtml(lastTicket ? lastTicket.id : "") +
@@ -2389,15 +2478,11 @@ function reportForm(prefillQuery = "") {
           '<div id="trackResult" role="status"></div>' +
           "</div></details></section>"
         : "") +
-      "<h3>Официальная отправка</h3><p>Откройте приёмную, заполните форму и вставьте текст. Если сохраняли фото или кадр, прикрепите его отдельно. Убедитесь, что на снимке нет чужих персональных данных.</p>" +
+      "<h3>Официальная отправка</h3><p>Скопируйте текст, откройте официальную приёмную и при необходимости приложите сохранённые файлы. Не отправляйте чужие персональные данные.</p>" +
       ext(pub, "Открыть приёмную на admnesterov.ru") +
       ext(base + "?page_id=45916", "График личного приёма") +
       row("people", "Связаться по телефону") +
-      row(
-        "staff",
-        "Демо для сотрудника (учебная карточка)",
-        "Проверить тему и изменить отдел без отправки",
-      ),
+      row("staff", "Карточка для сотрудника", "Учебный пример без отправки"),
   );
   $("draft").value = draft;
   $("draft").oninput = (e) => {
@@ -2438,7 +2523,7 @@ function reportForm(prefillQuery = "") {
     if (isSvg || !rawType.startsWith("image/") || file.size > 20 * 1024 * 1024) {
       if (st) {
         st.textContent = isSvg
-          ? "Формат SVG не поддерживается. Выберите растровое фото до 20 МБ."
+          ? "Формат SVG не поддерживается. Выберите фото до 20 МБ."
           : "Выберите изображение до 20 МБ.";
       }
       if ($("photoFile")) $("photoFile").value = "";
@@ -2446,7 +2531,7 @@ function reportForm(prefillQuery = "") {
       return;
     }
     try {
-      if (st) st.textContent = "Сжимаем фото и удаляем EXIF…";
+      if (st) st.textContent = "Обрабатываем фото…";
       const encoded = await encodeImageFileToJpeg(file);
       if (encoded.sizeBytes > 750 * 1024) {
         if (st) st.textContent = "Даже после сжатия файл больше 750 КБ. Выберите другое фото.";
@@ -2471,7 +2556,7 @@ function reportForm(prefillQuery = "") {
           fmtBytes(file.size) +
           " → " +
           fmtBytes(encoded.sizeBytes) +
-          " (JPEG, EXIF удалён в браузере).";
+          " (EXIF удалён).";
       }
       renderMediaQueue();
     } catch {
@@ -2589,9 +2674,9 @@ function frame() {
     link.click();
     if (encoded.sizeBytes > 750 * 1024) {
       $("resultFile").textContent =
-        "Кадр сохранён в загрузки (nesterov-kadr.jpg, " +
+        "Кадр сохранён в загрузки (" +
         fmtBytes(encoded.sizeBytes) +
-        "), но даже после сжатия он больше 750 КБ и не добавлен в очередь файлов заявки.";
+        "), но больше 750 КБ и не прикреплён к заявке.";
       return;
     }
     pendingMedia.video_frame = {
@@ -2606,10 +2691,10 @@ function frame() {
     };
     renderMediaQueue();
     $("resultFile").textContent = apiReady
-      ? "Кадр перекодирован в JPEG (" +
+      ? "Кадр сохранён (" +
         fmtBytes(encoded.sizeBytes) +
-        "), сохранён в загрузки и добавлен к учебной заявке. Само видео на сервер не загружается."
-      : "Кадр подготовлен. Проверьте загрузки браузера. Файл в приёмную не отправлен.";
+        ") и добавлен к учебной заявке. Видео не загружается."
+      : "Кадр сохранён в загрузки браузера.";
   } catch {
     $("resultFile").textContent =
       "Не удалось сохранить кадр в этом браузере. Продолжите без кадра или сделайте снимок экрана.";
@@ -2648,7 +2733,17 @@ offline();
 const cards = (a) => a.map((v) => row(...v)).join("");
 
 function list(q) {
-  return cards(matchDocs(q, { partial: true }).map((i) => catalog[i]));
+  const docMatches = matchDocs(q, { partial: true });
+  const refMatches = matchReferenceDocs(q, { partial: true });
+  let html = "";
+  if (docMatches.length) {
+    html += "<h3>Постановления</h3>" + cards(docMatches.map((i) => catalog[i]));
+  }
+  if (refMatches.length) {
+    html +=
+      "<h3>Устав, бюджет и бланки</h3>" + refMatches.map(refDocRow).join("");
+  }
+  return html;
 }
 
 function clearVideoUrl() {
@@ -2912,7 +3007,7 @@ function predictWithLocalRouter(text) {
   const reason =
     typeof pred.reason === "string" && pred.reason.trim()
       ? pred.reason.trim()
-      : "Локальная модель нашла похожий учебный пример. Отдел может уточнить сотрудник.";
+      : "Подобрано по похожему обращению. Отдел может уточнить сотрудник.";
   const example = typeof pred.example === "string" ? pred.example.trim() : "";
   return { departmentId, topic, reason, example };
 }
@@ -2942,67 +3037,67 @@ function classifyForStaff(text) {
     if (docRules[0] && docRules[0](parsed)) {
       return makeRuleResult(
         "uk",
-        "Сработало правило по теме УК / многоквартирный дом (привязано постановление № 1526, стр. 2 PDF).",
+        "Тема УК и многоквартирных домов (постановление № 1526).",
       );
     }
     if (isLightingQuery(parsed)) {
       return makeRuleResult(
         "light",
-        "Распознана тема уличного освещения → профильный отдел ЖКХ.",
+        "Тема уличного освещения — отдел ЖКХ.",
       );
     }
     if (parsed.roadOrLight) {
       return makeRuleResult(
         "road",
-        "Распознана дорожная тема (ориентиры отделены) → отдел ЖКХ и дорожного хозяйства.",
+        "Дорожная тема — отдел ЖКХ и дорожного хозяйства.",
       );
     }
     if (deptRules[2] && deptRules[2](parsed)) {
       return makeRuleResult(
         "land",
-        "Распознана земельная тема → отдел земельных отношений (каб. 3).",
+        "Земельные вопросы — отдел земельных отношений (каб. 3).",
       );
     }
     if (deptRules[5] && deptRules[5](parsed)) {
       return makeRuleResult(
         "edu",
-        "Распознана тема образования → управление образования.",
+        "Вопросы образования — управление образования.",
       );
     }
     if (deptRules[4] && deptRules[4](parsed)) {
       return makeRuleResult(
         "social",
-        "Распознана тема социальной поддержки → управление социальной защиты населения.",
+        "Социальная поддержка — управление соцзащиты.",
       );
     }
     if (deptRules[6] && deptRules[6](parsed)) {
       return makeRuleResult(
         "arch",
-        "Распознана тема строительства / газификации → отдел архитектуры и газификации.",
+        "Строительство и газификация — отдел архитектуры и газификации.",
       );
     }
     if (deptRules[3] && deptRules[3](parsed)) {
       return makeRuleResult(
         "culture",
-        "Распознана тема культуры / туризма → управление по культуре и туризму.",
+        "Культура и туризм — управление по культуре и туризму.",
       );
     }
     if (deptRules[7] && deptRules[7](parsed)) {
       return makeRuleResult(
         "archive",
-        "Распознана архивная тема → архивный отдел.",
+        "Архивные запросы — архивный отдел.",
       );
     }
     if (deptRules[8] && deptRules[8](parsed)) {
       return makeRuleResult(
         "zags",
-        "Распознана тема регистрации актов гражданского состояния → отдел ЗАГС.",
+        "Регистрация актов гражданского состояния — отдел ЗАГС.",
       );
     }
     if (deptRules[1] && deptRules[1](parsed)) {
       return makeRuleResult(
         "gkh",
-        "Распознана тема ЖКХ / ремонта → отдел ЖКХ.",
+        "Вопросы ЖКХ и ремонта — отдел ЖКХ.",
       );
     }
 
@@ -3034,7 +3129,7 @@ function classifyForStaff(text) {
     departmentId: other[2],
     topicLabel: other[1],
     reason:
-      "Точного совпадения по правилам нет — требуется ручная проверка в приёмной." +
+      "Точного совпадения нет — потребуется проверка в приёмной." +
       landmarkNote,
     example: "",
     source: "fallback",
@@ -3063,11 +3158,11 @@ function staffDemo(statusMsg = "") {
     const suggestedLabel = auto.topicLabel || autoTopic[1];
     staffState.history = [
       "Карточка подготовлена (" +
-        (fromDraft ? "из локального черновика" : "учебный пример") +
+        (fromDraft ? "из черновика" : "пример") +
         "). Предложена тема «" +
         suggestedLabel +
         "»" +
-        (auto.source === "model" ? " (подсказка локальной модели)" : "") +
+        (auto.source === "model" ? " (подсказка)" : "") +
         ".",
     ];
   }
@@ -3075,13 +3170,13 @@ function staffDemo(statusMsg = "") {
   const dept = departments[activeTopic[2]] || departments[0];
   const basisTitle =
     auto.source === "model"
-      ? "Основание маршрутизации · подсказка локальной модели"
-      : "Основание маршрутизации";
+      ? "Предложенный отдел (подсказка)"
+      : "Предложенный отдел";
   const modelTopicNote =
     auto.source === "model" &&
     auto.topicLabel &&
     auto.topicLabel.toLowerCase() !== activeTopic[1].toLowerCase()
-      ? '<br><span class="route-model-topic">Тема из локальной модели: «' +
+      ? '<br><span class="route-model-topic">Тема: «' +
         escapeHtml(auto.topicLabel) +
         "».</span>"
       : "";
@@ -3100,15 +3195,15 @@ function staffDemo(statusMsg = "") {
         : "Ожидает решения сотрудника: связать с похожей заявкой или вести отдельно.";
 
   show(
-    "Демо для сотрудника",
-    '<div class="info"><b>Учебная карточка · Без реальных ПДн</b><br>Проверьте предложенный отдел и при необходимости измените тему. Изменения останутся в этой вкладке до обновления страницы.</div>' +
+    "Карточка для сотрудника",
+    '<div class="info"><b>Учебный пример</b><br>Проверьте предложенный отдел и при необходимости измените тему. Данные не отправляются и не сохраняются после обновления страницы.</div>' +
       "<h3>Входящее сообщение</h3>" +
-      "<p><b>Фраза жителя:</b> «" +
+      "<p><b>Текст:</b> «" +
       escapeHtml(phrase) +
       "»</p>" +
       '<p class="note">Населённый пункт: ' +
       escapeHtml(placeLabel) +
-      " · Видео хранится только локально у жителя и автоматически не анализируется.</p>" +
+      " · Видео остаётся на устройстве и автоматически не анализируется.</p>" +
       '<div class="info' +
       (auto.source === "model" ? " is-model" : "") +
       '"><b>' +
@@ -3118,7 +3213,7 @@ function staffDemo(statusMsg = "") {
       modelTopicNote +
       renderModelWhyDetails(auto) +
       "</div>" +
-      '<label for="staffTopic">Тема обращения (сотрудник может исправить)</label>' +
+      '<label for="staffTopic">Тема обращения</label>' +
       '<div class="staff-picker"><select id="staffTopic">' +
       staffTopics
         .map(
@@ -3135,8 +3230,8 @@ function staffDemo(statusMsg = "") {
       "</select>" +
       '<span aria-hidden="true">' + escapeHtml(activeTopic[1]) + "</span></div>" +
       contact(dept) +
-      "<h3>Возможное совпадение с другой заявкой</h3>" +
-      '<p class="note">Учебная заявка #УЧ-14 · п. Краснолесье · Нет освещения у автобусной остановки (14 декабря). ' +
+      "<h3>Похожая заявка</h3>" +
+      '<p class="note">Заявка #УЧ-14 · п. Краснолесье · Нет освещения у остановки (14 декабря). ' +
       escapeHtml(mergeText) +
       "</p>" +
       '<div class="staff-actions">' +
@@ -3148,15 +3243,15 @@ function staffDemo(statusMsg = "") {
       '">Оставить раздельной</button>' +
       "</div>" +
       '<p id="staffStatus" class="sub" role="status"></p>' +
-      "<h3>История решений по карточке</h3>" +
+      "<h3>История изменений</h3>" +
       '<ul class="staff-log">' +
       staffState.history
         .map((item) => "<li>" + escapeHtml(item) + "</li>")
         .join("") +
       "</ul>" +
       cards([
-        ["report", "Вернуться к черновику жителя"],
-        ["about", "О прототипе и проверке"],
+        ["report", "Вернуться к обращению"],
+        ["about", "О прототипе"],
       ]) +
       '<button type="button" class="secondary" data-go="close">Закрыть</button>',
   );
@@ -3225,7 +3320,90 @@ const publications = [
     "На сайте администрации опубликован реестр парковок общего пользования за 2026 год. Таблицу можно скачать на странице публикации.",
     "парков стоянк транспорт",
   ],
+  [
+    "56157",
+    "9 декабря 2026",
+    "Извещение",
+    "Участки в Нестерове и Вознесенском",
+    "На Северной улице в Нестерове предусмотрен участок под строительство дома, в Молодёжном переулке посёлка Вознесенское — участки для личного подсобного хозяйства. Срок подачи уточняйте в отделе земельных отношений.",
+    "56157 северн вознесенск молодежн лпх ижс аукцион извещен заявлен участк",
+  ],
+  [
+    "56119",
+    "7 декабря 2026",
+    "Торги",
+    "Аукцион по аренде участка на Январской улице",
+    "На 14 января 2027 года назначены электронные торги за право аренды участка площадью 1 200 м² в Нестерове. Кадастровый номер 39:08:010003:247. Срок аренды — 20 лет.",
+    "56119 торг аукцион аренд январск нестеров 39:08:010003:247",
+  ],
+  [
+    "55947",
+    "27 ноября 2026",
+    "Благоустройство",
+    "Изменения в программе благоустройства на 2025–2028 годы",
+    "Администрация утвердила изменения в программе формирования комфортной городской среды на 2025–2028 годы. В перечне общественных территорий есть парк «Молодёжный».",
+    "55947 благоустрой программ сред парк молодежн 1495",
+  ],
+  [
+    "55956",
+    "27 ноября 2026",
+    "Финансы",
+    "Утверждена программа «Эффективные финансы» на 2027–2029 годы",
+    "Постановление администрации № 1493 принято 26 ноября 2026 года.",
+    "55956 финанс эффективн программ 1493 2027 2029",
+  ],
+  [
+    "55840",
+    "23 ноября 2026",
+    "Общественные слушания",
+    "Проект бюджета округа на 2027 год",
+    "Администрация опубликовала оповещение о публичных слушаниях по проекту бюджета на 2027 год и плановый период 2028 и 2029 годов.",
+    "55840 бюджет слушан публичн проект 2027 2028 2029 оповещен",
+  ],
 ];
+const CANONICAL_PUBLICATION_IDS = publications.map((p) => String(p[0]));
+const ruMonthsGenitive = {
+  января: 1,
+  февраля: 2,
+  марта: 3,
+  апреля: 4,
+  мая: 5,
+  июня: 6,
+  июля: 7,
+  августа: 8,
+  сентября: 9,
+  октября: 10,
+  ноября: 11,
+  декабря: 12,
+};
+function parseDisplayDateMs(raw) {
+  const s = String(raw ?? "").trim().toLowerCase();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return Date.parse(s + "T00:00:00Z") || 0;
+  const m = s.match(/^(\d{1,2})\s+([а-яё]+)\s+(\d{4})$/);
+  if (!m) return 0;
+  const mo = ruMonthsGenitive[m[2]];
+  return mo ? Date.UTC(Number(m[3]), mo - 1, Number(m[1])) : 0;
+}
+function sortedPublicationIndices() {
+  return publications
+    .map((item, idx) =>
+      item
+        ? {
+            idx,
+            ts: parseDisplayDateMs(item[1]),
+            idNum: /^\d+$/.test(String(item[0] ?? "")) ? Number(item[0]) : 0,
+          }
+        : null,
+    )
+    .filter(Boolean)
+    .sort((a, b) => b.ts - a.ts || b.idNum - a.idNum || a.idx - b.idx)
+    .map((x) => x.idx);
+}
+function findPublicationIndexById(postId) {
+  if (postId === null || postId === undefined || postId === "") return -1;
+  const target = String(postId);
+  return publications.findIndex((p) => p && String(p[0]) === target);
+}
 const publicationDeadlines = {
   56185: {
     until: "2027-01-12",
@@ -3243,12 +3421,10 @@ function publicationValidityNote(postId) {
   const expired = nowIso > info.until;
   return (
     '<div class="info"><b>' +
-    (expired ? "Срок приёма истёк" : "Срок актуальности") +
+    (expired ? "Срок приёма истёк" : "Срок приёма") +
     "</b><br>" +
     escapeHtml(info.label) +
-    (expired
-      ? ". Проверьте более свежие извещения на admnesterov.ru."
-      : " (сверено по тексту извещения на admnesterov.ru).") +
+    (expired ? ". Актуальные извещения — на admnesterov.ru." : ".") +
     "</div>"
   );
 }
@@ -3289,41 +3465,69 @@ function downloadDocument(num) {
     "</span></a>"
   );
 }
-const publicationRules = [
-  // 0: Аренда участка на Шоссейной улице в Уварове
-  (norm, words) =>
-    hasAnyStem(words, ["уваров", "шоссейн", "подсобн"]) ||
-    hasAnyExact(words, ["лпх"]) ||
-    /39:08:290001:176/.test(norm) ||
-    (hasAnyStem(words, ["аренд"]) &&
-      hasAnyStem(words, ["участ", "земел", "земл"])),
-  // 1: Охрана хвойных деревьев перед праздниками
-  (norm, words) =>
+const publicationRulesById = {
+  56185: (norm, words, parsed) =>
+    !parsed.roadOrLight &&
+    (hasAnyStem(words, ["уваров", "шоссейн", "подсобн"]) ||
+      hasAnyExact(words, ["56185", "лпх"]) ||
+      /39:08:290001:176/.test(norm) ||
+      (hasAnyStem(words, ["аренд"]) &&
+        hasAnyStem(words, ["участ", "земел", "земл"]))),
+  56175: (norm, words) =>
+    hasAnyExact(words, ["56175"]) ||
     hasAnyStem(words, ["хвойн", "елк", "сосн", "леснич", "вырубк"]) ||
     words.some((w) => /^(ель|ели|елей|рубк[а-я]*)$/.test(w)) ||
     (hasAnyStem(words, ["новогод"]) && hasAnyStem(words, ["дерев", "лес"])),
-  // 2: Как проверить границы земельного участка
-  (norm, words) =>
-    hasAnyStem(words, ["росреестр", "егрн", "межев"]) ||
-    (hasAnyStem(words, ["границ"]) &&
-      hasAnyStem(words, ["участ", "земел", "земл"])),
-  // 3: Обновлена кадастровая стоимость земельных участков
-  (norm, words) => hasAnyStem(words, ["кадастр"]),
-  // 4: Какие организации могут управлять многоквартирными домами (№ 1526)
-  (norm, words, parsed) => docRules[0](parsed),
-  // 5: Реестр общедоступных парковок округа
-  (norm, words) => hasAnyStem(words, ["парков", "стоянк"]),
-];
+  56162: (norm, words, parsed) =>
+    !parsed.roadOrLight &&
+    (hasAnyExact(words, ["56162"]) ||
+      hasAnyStem(words, ["росреестр", "егрн", "межев"]) ||
+      (hasAnyStem(words, ["границ"]) &&
+        hasAnyStem(words, ["участ", "земел", "земл"]))),
+  56032: (norm, words) =>
+    hasAnyExact(words, ["56032"]) || hasAnyStem(words, ["кадастр"]),
+  55975: (norm, words, parsed) =>
+    hasAnyExact(words, ["55975"]) || docRules[0](parsed),
+  55940: (norm, words) =>
+    hasAnyExact(words, ["55940"]) || hasAnyStem(words, ["парков", "стоянк"]),
+  56157: (norm, words, parsed) =>
+    !parsed.roadOrLight &&
+    (hasAnyExact(words, ["56157", "лпх", "ижс"]) ||
+      hasAnyStem(words, ["вознесенск", "подсобн", "аукцион"]) ||
+      /северн[а-я]*\s+улиц/.test(norm) ||
+      /молодежн[а-я]*\s+переул/.test(norm) ||
+      (hasAnyStem(words, ["северн"]) && hasAnyStem(words, ["участ", "земел"]))),
+  56119: (norm, words, parsed) =>
+    !parsed.roadOrLight &&
+    (hasAnyExact(words, ["56119"]) ||
+      /39:08:010003:247/.test(norm) ||
+      hasAnyStem(words, ["январск", "аукцион", "торг"]) ||
+      (hasAnyStem(words, ["аренд"]) &&
+        hasAnyStem(words, ["участ", "земел", "земл"]))),
+  55947: (norm, words, parsed) =>
+    hasAnyExact(words, ["55947"]) || docRules[1](parsed),
+  55956: (norm, words) =>
+    hasAnyExact(words, ["55956", "1493"]) ||
+    /эффективн[а-я]*\s+финанс/.test(norm) ||
+    hasAnyStem(words, ["финанс"]),
+  55840: (norm, words) =>
+    hasAnyExact(words, ["55840"]) ||
+    hasAnyStem(words, ["бюджет", "слушан"]) ||
+    /публичн[а-я]*\s+слушан/.test(norm),
+};
 
-function matchPublications(q, excludeDoc0) {
+function matchPublications(q, excludeDoc0, excludeDoc1 = false) {
   const parsed = parseQuery(q);
   if (!parsed.rawNorm) return [];
   const res = [];
-  publications.forEach((post, i) => {
-    if (i === 4 && post[0] === "55975" && excludeDoc0) return;
-    const rule = i < publicationRules.length ? publicationRules[i] : null;
-    if (rule && ["56185", "56175", "56162", "56032", "55975", "55940"].includes(post[0])) {
-      if (rule(parsed.topicNorm, parsed.topicWords, parsed)) {
+  sortedPublicationIndices().forEach((i) => {
+    const post = publications[i];
+    if (!post) return;
+    const postId = String(post[0] ?? "");
+    if (postId === "55975" && excludeDoc0 && !hasAnyExact(parsed.topicWords, ["55975"])) return;
+    if (postId === "55947" && excludeDoc1 && !hasAnyExact(parsed.topicWords, ["55947"])) return;
+    if (Object.hasOwn(publicationRulesById, postId)) {
+      if (publicationRulesById[postId](parsed.topicNorm, parsed.topicWords, parsed)) {
         res.push([post, i]);
       }
       return;
@@ -3369,6 +3573,16 @@ function go(k, photoIndex) {
         (post === "55975"
           ? row("doc0", "Постановление № 1526", "Карточка и PDF")
           : "") +
+        (post === "55947"
+          ? row("doc1", "Постановление № 1495", "Карточка и PDF")
+          : "") +
+        (post === "56157"
+          ? row(
+              "ref2",
+              "Заявление об участии в земельном аукционе",
+              "Бланк PDF · 1 стр. · заполняется вне портала",
+            )
+          : "") +
         ext(
           base + "?p=" + encodeURIComponent(String(post ?? "")),
           "Читать на сайте администрации",
@@ -3387,6 +3601,31 @@ function go(k, photoIndex) {
     return go("visit");
   }
   if (k.startsWith("loc")) return selectPlace(Number(k.slice(3)));
+  if (k.match(/^ref[0-9]+$/)) {
+    const item = referenceDocs[Number(k.slice(3))];
+    if (!item) return;
+    const relIdx = item.relatedPostId
+      ? findPublicationIndexById(item.relatedPostId)
+      : -1;
+    return show(
+      item.title,
+      '<p class="sub">' +
+        escapeHtml(item.subtitle) +
+        '</p><div class="info"><b>Кратко</b><br>' +
+        escapeHtml(item.summary) +
+        (item.limit ? "<br><small>" + escapeHtml(item.limit) + "</small>" : "") +
+        "</div>" +
+        renderPdfLink(item.pdfPath, item.size, item.pages, item.downloadName) +
+        ext(item.sourceUrl, "Оригинал PDF на сайте администрации") +
+        (relIdx >= 0 && publications[relIdx]
+          ? newsRow(publications[relIdx], relIdx)
+          : "") +
+        (item.departmentId !== undefined && departments[item.departmentId]
+          ? contact(departments[item.departmentId])
+          : "") +
+        cards([["docs", "Все документы"], people]),
+    );
+  }
   if (k.match(/^doc[0-2]$/)) {
     const [num, t, date, txt, link] = docs[+k[3]];
     const ev = Object.hasOwn(docEvidence, String(num ?? ""))
@@ -3396,10 +3635,9 @@ function go(k, photoIndex) {
       "Постановление № " + num,
       '<p class="sub">' +
         escapeHtml(date) +
-        (ev ? " · Сверено по " + escapeHtml(ev.pages) : "") +
         "</p><h3>" +
         escapeHtml(t) +
-        '</h3><div class="info"><b>Коротко о документе</b><br>' +
+        '</h3><div class="info"><b>Кратко</b><br>' +
         escapeHtml(txt) +
         (ev ? "<br><small>" + escapeHtml(ev.limit) + "</small>" : "") +
         "</div>" +
@@ -3410,8 +3648,8 @@ function go(k, photoIndex) {
           people,
           [
             "reportFromDoc" + k[3],
-            "Подготовить обращение по постановлению № " + num,
-            "Откроет редактируемый черновик без отправки",
+            "Написать обращение по постановлению № " + num,
+            "Откроет черновик без отправки",
           ],
           ["docs", "Все документы"],
         ]),
@@ -3503,14 +3741,14 @@ function go(k, photoIndex) {
       };
       show(
         "Населённый пункт",
-        "<p>Гид и черновик обращения учитывают выбранный населённый пункт. В списке все 53 проверенных пункта округа (г. Нестеров и 52 посёлка по admnesterov.ru).</p>" +
+        "<p>Выберите город или посёлок округа.</p>" +
           '<label for="placeFilter">Найти посёлок или теротдел</label>' +
           '<input id="placeFilter" type="search" placeholder="Например, Уварово или Пригородное">' +
           '<p id="placeStatus" class="sub" role="status"></p>' +
           '<div id="placeList">' +
           renderPlaceRows("") +
           "</div>" +
-          '<details class="source-check"><summary>Все посёлки по 3 территориальным отделам (48)</summary>' +
+          '<details class="source-check"><summary>Другие посёлки округа</summary>' +
           territorialDivisions
             .map(([divName], divIdx) => {
               const items = extraSettlements
@@ -3554,8 +3792,10 @@ function go(k, photoIndex) {
     case "news":
       return show(
         "Новости и извещения",
-        '<p class="sub">Подборка на 15 декабря 2026 года</p>' +
-          publications.map(newsRow).join("") +
+        '<p class="sub">Публикации администрации</p>' +
+          sortedPublicationIndices()
+            .map((idx) => newsRow(publications[idx], idx))
+            .join("") +
           ext(base + "?page_id=28", "Все новости администрации"),
       );
     case "symbols":
@@ -3579,8 +3819,8 @@ function go(k, photoIndex) {
             "auth",
             demoAuth
               ? "Кабинет (" + demoAuth.shortLabel + ")"
-              : "Вход (демо-заглушка)",
-            "Госуслуги и MAX · без ввода реальных данных",
+              : "Вход (учебный)",
+            "Госуслуги и MAX",
           ],
           ["place", currentPlaceName(), "Выбрать населённый пункт"],
           ["news", "Новости и извещения"],
@@ -3596,53 +3836,33 @@ function go(k, photoIndex) {
           visit,
           ["symbols", "Символика"],
           ["access", "Доступность"],
-          [
-            "staff",
-            "Демо для сотрудника",
-            "Учебная карточка маршрутизации и дублей",
-          ],
-          [
-            "about",
-            "О прототипе и проверке",
-            "База на 15 декабря, безопасность и ограничения пилота",
-          ],
+          ["staff", "Карточка для сотрудника", "Учебный пример"],
+          ["about", "О прототипе"],
         ]) +
           (apiReady
             ? '<a class="doc-download" href="admin.html">' +
               svg("write") +
-              "<span>Кабинет сотрудника (CRM и CMS)</span></a>"
+              "<span>Кабинет сотрудника</span></a>"
             : "") +
-          ext(base, "Администрация округа"),
+          ext(base, "Официальный сайт admnesterov.ru"),
       );
     case "about": {
-      const pubCount = publications.length;
-      const pubWord = pluralRu(pubCount, "публикация", "публикации", "публикаций");
       return show(
-        "О прототипе и проверке",
-        '<div class="info"><b>Статус и безопасность</b><br>' +
+        "О прототипе",
+        '<div class="info">' +
           (apiReady
-            ? "Подключён локальный бэкенд SQLite (режим CRM и CMS): каталог загружен из БД, доступна учебная подача заявок (до 3 вложений: фото и кадр из видео в JPEG с удалением EXIF в браузере, а также голосовое) и кабинет сотрудника. Официальная подача по 59-ФЗ — через admnesterov.ru."
-            : "Локальный статический прототип портала Нестеровского округа. Обращения сайтом не отправляются, черновик хранится в браузере только до обновления страницы, видео обрабатывается локально (0 внешних HTTP-запросов, 0 ₽ на запрос).") +
+            ? "Учебный прототип портала Нестеровского округа. Заявки сохраняются только в учебной системе и не поступают в администрацию. Не вводите реальные персональные данные."
+            : "Прототип портала Нестеровского округа. Обращения не отправляются; черновик хранится в браузере только до обновления страницы.") +
           "</div>" +
           (apiReady
             ? '<a class="doc-download" href="admin.html">' +
               svg("write") +
-              "<span>Открыть кабинет сотрудника (CRM и CMS)</span></a>"
+              "<span>Кабинет сотрудника</span></a>"
             : "") +
-          "<h3>Сверенная база на 15 декабря 2026 года</h3>" +
-          "<p>3 постановления PDF с контрольными суммами (№ 1526, 1495, 1441), " +
-          escapeHtml(pubCount) +
-          " " +
-          escapeHtml(pubWord) +
-          " admnesterov.ru, 9 отделов администрации с проверенными адресами и графиками, 53 населённых пункта округа, запись эфира 7 августа 2026 года (32:31) и гид по округу.</p>" +
+          ext(base, "Официальный сайт admnesterov.ru") +
+          ext(pub, "Официальная электронная приёмная") +
           demoQueriesBlock() +
-          row(
-            "staff",
-            "Открыть демо для сотрудника",
-            "Учебная карточка сценария № 2: правка темы, дубль и журнал решений",
-          ) +
-          "<h3>Что требуется перед официальным пилотом</h3>" +
-          "<p>Подтверждение прав на локальные фото и символику, ручная расшифровка эфира с таймкодами, согласование официального канала подачи обращений по 59-ФЗ и регламента ПДн, а при масштабировании каталога — серверный адаптер поиска с обязательной проверкой цитат.</p>" +
+          row("staff", "Карточка для сотрудника", "Учебный пример") +
           '<button type="button" class="secondary" data-go="close">Закрыть</button>',
       );
     }
@@ -3656,10 +3876,10 @@ function go(k, photoIndex) {
       );
       $("filter").oninput = (e) => {
         const val = e.target.value.trim();
-        const count = matchDocs(val, { partial: true }).length;
-        $("docsList").innerHTML =
-          list(val) ||
-          "<p>Среди загруженных документов совпадений нет.</p>";
+        const count =
+          matchDocs(val, { partial: true }).length +
+          matchReferenceDocs(val, { partial: true }).length;
+        $("docsList").innerHTML = list(val) || "<p>Совпадений нет.</p>";
         $("docsStatus").textContent = val
           ? count
             ? "Найдено документов: " + count
@@ -3704,7 +3924,7 @@ function go(k, photoIndex) {
     case "del":
       clearVideoUrl();
       $("resultFile").textContent = pendingMedia.video_frame
-        ? "Видео убрано. Ранее сохранённый кадр остался в очереди файлов выше."
+        ? "Видео убрано. Сохранённый кадр остался во вложениях."
         : "Видео убрано.";
       $("file").value = "";
       $("preview").innerHTML = "";
@@ -3802,8 +4022,8 @@ function go(k, photoIndex) {
     case "walk":
       return show(
         "Пешая прогулка по Нестерову",
-        '<p class="sub">Текстовый маршрут без карты · г. Нестеров</p>' +
-          '<div class="info"><b>Границы проверки</b><br>В маршрут включены только реально существующие объекты города (будущие музейные проекты не добавлялись). Точные расстояния, покрытие, ступени и доступность для колясок на местности не проверялись — учитывайте запас времени до обратного поезда.</div>' +
+        '<p class="sub">Пеший маршрут · г. Нестеров</p>' +
+          '<div class="info"><b>Перед прогулкой</b><br>Покрытие, ступени и доступность для колясок на местности не проверялись. Закладывайте запас времени до обратного поезда.</div>' +
           '<ol class="walk-list">' +
           "<li><b>Железнодорожная станция Нестеров</b> — точка старта и возврата.<small>Доступность переходов и платформ не проверена.</small></li>" +
           "<li><b>Сквер и памятник С. К. Нестерову</b> — тихий прогулочный сквер в центре города.<small>Покрытие и безбарьерные съезды не проверены.</small></li>" +
@@ -3828,12 +4048,13 @@ function go(k, photoIndex) {
       let extraGuide = "";
       if (customPlace !== null) {
         guideNote =
-          "Посёлок относится к " +
+          "Территориальный отдел: " +
           guide.divName +
-          ". Подтверждённых фото и маршрутов в прототипе пока нет; актуальные контакты и публикации доступны на сайте администрации.";
+          ". Актуальные новости и контакты — на сайте администрации.";
+        const placeStoryIdx = findPublicationIndexById(guide.storyId);
         extraGuide =
-          (guide.storyIdx !== null && publications[guide.storyIdx]
-            ? newsRow(publications[guide.storyIdx], guide.storyIdx)
+          (placeStoryIdx >= 0 && publications[placeStoryIdx]
+            ? newsRow(publications[placeStoryIdx], placeStoryIdx)
             : "") +
           ext(
             base + "?page_id=" + guide.divPage,
@@ -3842,13 +4063,13 @@ function go(k, photoIndex) {
           row("report", "Подготовить обращение по посёлку");
       } else if (loc === 0 || loc === 4) {
         guideNote =
-          "Действующий железнодорожный мост; в разных открытых источниках приводятся отличающиеся размеры (высота 21–25 м). Условия подхода, безопасность и доступность маршрута не проверялись — уточняйте перед поездкой.";
+          "Действующий железнодорожный мост. Условия подхода, безопасность и доступность маршрута не проверялись — уточняйте перед поездкой.";
         extraGuide =
           (loc === 0
             ? row(
                 "walk",
-                "Пешая прогулка по Нестерову (без карты)",
-                "4 проверенные точки с честными пометками доступности",
+                "Пешая прогулка по Нестерову",
+                "Четыре точки в центре города",
               )
             : "") +
           ext(
@@ -3862,12 +4083,12 @@ function go(k, photoIndex) {
       } else if (loc === 1) {
         extraGuide = row(
           "walk",
-          "Пешая прогулка по Нестерову (без карты)",
-          "4 проверенные точки с честными пометками доступности",
+          "Пешая прогулка по Нестерову",
+          "Четыре точки в центре города",
         );
       } else if (loc === 5) {
         guideNote =
-          "Официальное название с декабря 2024 года — Литературный музей в посёлке Чистые Пруды (ранее — Мемориальный музей К. Донелайтиса). Условия безбарьерного входа в исторические здания не проверялись — уточняйте перед поездкой.";
+          "Литературный музей в посёлке Чистые Пруды (ранее — музей К. Донелайтиса). Доступность входа для маломобильных посетителей уточняйте перед поездкой.";
         extraGuide =
           '<section class="dept"><h3>Литературный музей в посёлке Чистые Пруды (филиал КОИХМ)</h3>' +
           '<p class="note">Ориентировочно: вт–вс 10:00–18:00 (касса до 17:00), пн — выходной. Актуальный график уточняйте по телефону.</p>' +
@@ -3953,20 +4174,19 @@ if ($("search")) {
     if (!q) {
       out =
         cards([
-          ["docs", "Документы", "Попробуйте «1526» или «управляющая компания»"],
+          ["docs", "Документы", "Поиск по номеру или теме"],
           people,
           report,
           live,
           visit,
         ]) + demoQueriesBlock();
     } else {
-      const t0 =
-        typeof performance !== "undefined" ? performance.now() : Date.now();
       const parsed = parseQuery(rawQuery);
       const words = parsed.rawWords;
       const topicNorm = parsed.topicNorm;
       const topicWords = parsed.topicWords;
       const matchedDocs = matchDocs(rawQuery, { partial: false });
+      const matchedRefDocs = matchReferenceDocs(rawQuery, { partial: false });
       const matchedDepts = matchDept(rawQuery, { partial: false });
       matchedDocs.forEach((docIdx) => {
         if (docIdx in docDeptMap) {
@@ -3979,12 +4199,8 @@ if ($("search")) {
       const matchedStories = matchPublications(
         rawQuery,
         matchedDocs.includes(0),
+        matchedDocs.includes(1),
       );
-      const elapsedMs = Math.max(
-        0.1,
-        (typeof performance !== "undefined" ? performance.now() : Date.now()) -
-          t0,
-      ).toFixed(1);
       const extraRows = [];
 
       if (
@@ -4010,7 +4226,7 @@ if ($("search")) {
         matchedDocs.length === 0 &&
         hasAnyStem(topicWords, ["документ", "постановлен", "решени"])
       ) {
-        extraRows.push(["docs", "Документы", "Проверенные постановления с PDF"]);
+        extraRows.push(["docs", "Документы", "Постановления администрации"]);
       }
       if (
         hasAnyStem(words, ["эфир", "родин", "трансляц", "видеоприем"]) ||
@@ -4058,13 +4274,19 @@ if ($("search")) {
 
       const hasMatch =
         matchedDocs.length > 0 ||
+        matchedRefDocs.length > 0 ||
         matchedDepts.length > 0 ||
         matchedStories.length > 0 ||
         extraRows.length > 0 ||
         contactIntent ||
         appealIntent;
 
-      const count = matchedDocs.length + matchedDepts.length + matchedStories.length + extraRows.length;
+      const count =
+        matchedDocs.length +
+        matchedRefDocs.length +
+        matchedDepts.length +
+        matchedStories.length +
+        extraRows.length;
       const term = "«" + rawQuery + "»";
       if (count) {
         const noun = count % 100 >= 11 && count % 100 <= 14 ? "совпадений" :
@@ -4077,53 +4299,30 @@ if ($("search")) {
       const appealSection =
         '<section class="search-block search-appeal">' +
         '<h3 class="search-label">Подготовить обращение</h3>' +
-        '<p class="note">Если в черновике уже есть текст, запрос добавится в конец. Вы сможете всё отредактировать перед отправкой. Сайт не отправляет обращение и хранит черновик только до обновления страницы.</p>' +
+        '<p class="note">Если в черновике уже есть текст, запрос добавится в конец. Вы сможете отредактировать его. Обращение не отправляется и хранится до обновления страницы.</p>' +
         '<button class="primary" data-go="reportFromSearch">Подготовить обращение по запросу</button>' +
         "</section>";
 
-      const auditNotes = [
-        "Режим: локальный поиск без внешнего ИИ и передачи данных (" +
-          elapsedMs +
-          " мс · 0 сетевых запросов · 0 ₽).",
-        "Сверенные данные на 15 декабря 2026 года: 3 постановления PDF (№ 1526, 1495, 1441), 6 публикаций admnesterov.ru, 9 отделов.",
-      ];
+      const searchNotes = [];
       if (parsed.removedLandmarks.length > 0) {
-        auditNotes.push(
-          "Ориентир отделён от темы («" +
+        searchNotes.push(
+          "Ориентир «" +
             parsed.removedLandmarks.join("», «") +
-            "»), чтобы не подставлять лишние отделы и документы.",
+            "» не учитывался при выборе темы.",
         );
       }
-      if (matchedDocs.length > 0) {
-        matchedDocs.forEach((docIdx) => {
-          const num = String(docs[docIdx][0] ?? "");
-          const ev = Object.hasOwn(docEvidence, num) ? docEvidence[num] : null;
-          if (ev) {
-            auditNotes.push(
-              "Постановление № " + num + " (" + ev.pages + "): " + ev.limit,
-            );
-          }
-        });
-      } else {
-        auditNotes.push(
-          "Подходящее постановление не найдено — документ не подставлялся.",
-        );
-      }
-      if (matchedDepts.length > 0) {
-        auditNotes.push(
-          "Подобранный отдел: " +
-            matchedDepts.map((item) => item[0]).join("; ") +
-            ".",
-        );
-      } else if (!hasMatch) {
-        auditNotes.push(
-          "Честный отказ: в локальном каталоге нет подтверждённого совпадения.",
-        );
-      }
-      const verificationDetails =
-        '<details class="source-check"><summary>Как подобран результат и границы проверки</summary><ul>' +
-        auditNotes.map((line) => "<li>" + escapeHtml(line) + "</li>").join("") +
-        "</ul></details>";
+      matchedDocs.forEach((docIdx) => {
+        const num = String(docs[docIdx][0] ?? "");
+        const ev = Object.hasOwn(docEvidence, num) ? docEvidence[num] : null;
+        if (ev && ev.limit) {
+          searchNotes.push("Постановление № " + num + ": " + ev.limit);
+        }
+      });
+      const verificationDetails = searchNotes.length
+        ? '<details class="source-check"><summary>Примечания к результатам</summary><ul>' +
+          searchNotes.map((line) => "<li>" + escapeHtml(line) + "</li>").join("") +
+          "</ul></details>"
+        : "";
 
       if (!hasMatch) {
         out =
@@ -4143,9 +4342,16 @@ if ($("search")) {
             "</h3>" +
             matchedDocs.map(searchDocCard).join("") +
             "</section>";
-        } else if (matchedDepts.length > 0) {
+        } else if (matchedDepts.length > 0 && matchedRefDocs.length === 0) {
           out +=
-            '<p class="note search-no-doc">Подходящего постановления среди загруженных документов нет.</p>';
+            '<p class="note search-no-doc">Подходящих постановлений нет.</p>';
+        }
+
+        if (matchedRefDocs.length > 0) {
+          out +=
+            '<section class="search-block"><h3 class="search-label">Устав, бюджет и бланки</h3>' +
+            matchedRefDocs.map(refDocRow).join("") +
+            "</section>";
         }
 
         if (matchedDepts.length > 0) {
@@ -4227,7 +4433,7 @@ async function submitDemoReport() {
   let text = (draft || "").trim();
   if (text.length < 5) {
     if (pendingMedia.audio) {
-      text = "Голосовое обращение (без автоматической расшифровки, см. аудиовложение).";
+      text = "Голосовое обращение (см. аудиовложение).";
     } else {
       out.textContent = "Опишите ситуацию подробнее (не менее 5 символов).";
       if ($("draft")) $("draft").focus();
@@ -4246,7 +4452,7 @@ async function submitDemoReport() {
     lastSubmitKey =
       "nest-" + Date.now() + "-" + Math.random().toString(36).slice(2, 10);
   }
-  out.textContent = "Сохраняем учебную заявку в локальную БД…";
+  out.textContent = "Сохраняем учебную заявку…";
   try {
     const res = await fetch("/api/reports", {
       method: "POST",
@@ -4358,9 +4564,10 @@ async function submitDemoReport() {
       "</small></div>" +
       '<a class="doc-download" href="admin.html">' +
       svg("write") +
-      "<span>Открыть заявку в CRM сотрудника</span></a>";
+      "<span>Открыть в кабинете сотрудника</span></a>";
   } catch {
-    out.textContent = "Сервер CRM недоступен. Используйте копирование черновика.";
+    out.textContent =
+      "Не удалось отправить заявку. Скопируйте текст для официальной приёмной.";
   } finally {
     isSubmittingReport = false;
     if (btn) btn.disabled = false;
@@ -4500,19 +4707,20 @@ async function checkTicketStatus() {
 function renderBulletinFromPublications() {
   const ul = document.querySelector("#news ul");
   if (!ul) return;
-  const active = publications.filter((p) => {
-    const key = String(p[0] ?? "");
-    const dl = Object.hasOwn(publicationDeadlines, key)
-      ? publicationDeadlines[key]
-      : null;
-    if (!dl) return true;
-    return new Date().toISOString().slice(0, 10) <= dl.until;
-  });
+  const active = sortedPublicationIndices()
+    .map((idx) => [publications[idx], idx])
+    .filter(([p]) => {
+      const key = String(p[0] ?? "");
+      const dl = Object.hasOwn(publicationDeadlines, key)
+        ? publicationDeadlines[key]
+        : null;
+      if (!dl) return true;
+      return new Date().toISOString().slice(0, 10) <= dl.until;
+    });
   const topFour = active.slice(0, 4);
   if (!topFour.length) return;
   ul.innerHTML = topFour
-    .map((item) => {
-      const idx = publications.indexOf(item);
+    .map(([item, idx]) => {
       const shortDate = String(item[1] ?? "").replace(/\s+20\d\d$/, "");
       return (
         '<li><button type="button" data-go="story' +
@@ -4604,37 +4812,51 @@ async function hydrateFromApi() {
       });
     }
     if (Array.isArray(cat.publications) && cat.publications.length) {
-      publications.length = 0;
+      const byId = new Map();
+      const extras = [];
       cat.publications.forEach((item) => {
         const idStr = String(item.id ?? "");
-        publications.push([
+        const rowData = [
           idStr,
           String(item.pubDate ?? ""),
           String(item.category ?? ""),
           String(item.title ?? ""),
           String(item.summary ?? ""),
           String(item.keywords ?? ""),
-        ]);
+        ];
+        if (CANONICAL_PUBLICATION_IDS.includes(idStr)) {
+          byId.set(idStr, rowData);
+        } else {
+          extras.push(rowData);
+        }
         if (
-          item.validUntil &&
           idStr &&
           idStr !== "__proto__" &&
           idStr !== "constructor" &&
           idStr !== "prototype"
         ) {
-          const validStr = String(item.validUntil);
-          const existing = Object.hasOwn(publicationDeadlines, idStr)
-            ? publicationDeadlines[idStr]
-            : null;
-          publicationDeadlines[idStr] =
-            existing && existing.until === validStr
-              ? existing
-              : {
-                  until: validStr,
-                  label: "Актуально до " + validStr,
-                };
+          if (item.validUntil) {
+            const validStr = String(item.validUntil);
+            const existing = Object.hasOwn(publicationDeadlines, idStr)
+              ? publicationDeadlines[idStr]
+              : null;
+            publicationDeadlines[idStr] =
+              existing && existing.until === validStr
+                ? existing
+                : {
+                    until: validStr,
+                    label: "Актуально до " + validStr,
+                  };
+          } else {
+            delete publicationDeadlines[idStr];
+          }
         }
       });
+      publications.length = 0;
+      CANONICAL_PUBLICATION_IDS.forEach((cid) => {
+        publications.push(byId.has(cid) ? byId.get(cid) : null);
+      });
+      extras.forEach((rowData) => publications.push(rowData));
       renderBulletinFromPublications();
     }
   } catch {

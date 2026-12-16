@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>НЕСТЕРОВСКИЙ ОКРУГ · Кабинет сотрудника (CRM и CMS)</title>
+    <title>НЕСТЕРОВСКИЙ ОКРУГ · Кабинет сотрудника</title>
     <link rel="stylesheet" href="shared.css" />
     <link rel="stylesheet" href="admin.css" />
   </head>
@@ -24,8 +24,8 @@
               />
             </span>
             <div class="adm-brand-copy">
-              <strong>НЕСТЕРОВСКИЙ ОКРУГ · Кабинет сотрудника (CRM и CMS)</strong>
-              <span class="adm-contour">Учебный контур · Без реальных ПДн</span>
+              <strong>НЕСТЕРОВСКИЙ ОКРУГ · Кабинет сотрудника</strong>
+              <span class="adm-contour">Учебный кабинет · Без реальных персональных данных</span>
             </div>
           </div>
 
@@ -62,7 +62,7 @@
         <div class="adm-wrap">
           <div class="adm-card adm-narrow-card">
             <p class="adm-loading-text" role="status">
-              Проверка подключения к серверу CRM и CMS…
+              Проверка подключения…
             </p>
           </div>
         </div>
@@ -77,27 +77,16 @@
       >
         <div class="adm-wrap">
           <div class="adm-card adm-narrow-card adm-offline-card">
-            <span class="adm-kicker">Локальный сервер не отвечает</span>
-            <h1 id="offlineHeading">Сервер CRM/CMS не запущен</h1>
+            <span class="adm-kicker">Нет подключения</span>
+            <h1 id="offlineHeading">Кабинет сотрудника недоступен</h1>
             <p class="adm-lead">
-              Сервер CRM/CMS не запущен: выполните
-              <code>python3 backend/server.py</code> и откройте
-              <code>http://127.0.0.1:4173/admin</code>.
+              Не удалось связаться с сервером. Откройте кабинет по рабочему
+              адресу портала или вернитесь на главную страницу.
             </p>
-            <div class="adm-cmd-box">
-              <pre><code>python3 backend/server.py</code></pre>
-            </div>
             <p id="offlineReason" class="adm-muted-note"></p>
             <div class="adm-btn-row">
               <button type="button" class="adm-btn-primary" id="retryHealthBtn">
                 Проверить подключение снова
-              </button>
-              <button
-                type="button"
-                class="adm-btn-secondary"
-                id="copyCmdBtn"
-              >
-                Скопировать команду
               </button>
               <a class="adm-btn-link" href="index.html">← На портал</a>
             </div>
@@ -120,13 +109,13 @@
       >
         <div class="adm-wrap">
           <div class="adm-card adm-narrow-card">
-            <span class="adm-kicker">Служебный вход · Учебный контур</span>
+            <span class="adm-kicker">Учебный кабинет</span>
             <h1 id="loginHeading">Вход в кабинет сотрудника</h1>
             <div class="adm-callout" id="demoPwHint">
-              <strong>Учебный доступ для локальной проверки:</strong>
-              используйте демонстрационный пароль
-              <code>nesterov2026</code>. Реальные персональные данные граждан в
-              этом контуре не обрабатываются.
+              <strong>Учебный доступ:</strong>
+              пароль по умолчанию
+              <code>nesterov2026</code>. Не вводите реальные персональные данные
+              граждан — обращения в этом кабинете не поступают в администрацию.
             </div>
 
             <form id="loginForm" class="adm-form" novalidate>
@@ -186,7 +175,7 @@
         <div class="adm-tabs-strip">
           <div class="adm-wrap adm-tabs-in">
             <h1 class="sr-only">
-              Кабинет сотрудника Нестеровского округа (CRM и CMS)
+              Кабинет сотрудника Нестеровского округа
             </h1>
             <div
               class="adm-tabs"
@@ -263,10 +252,10 @@
           >
             <div class="adm-sec-head">
               <div>
-                <h2>Заявки граждан (CRM)</h2>
+                <h2>Заявки граждан</h2>
                 <p class="adm-sec-sub">
-                  Приём, маршрутизация по отделам, связывание дублей и
-                  публичные ответы по коду отслеживания.
+                  Учебные обращения: распределение по отделам, статусы и ответы
+                  по коду проверки.
                 </p>
               </div>
               <div class="adm-sec-actions">
@@ -571,10 +560,10 @@
           >
             <div class="adm-sec-head">
               <div>
-                <h2>Новости и извещения (CMS)</h2>
+                <h2>Новости и извещения</h2>
                 <p class="adm-sec-sub">
                   Публикации, которые отображаются на портале и участвуют в
-                  локальном поиске.
+                  поиске.
                 </p>
               </div>
               <div class="adm-btn-row">
@@ -756,10 +745,10 @@
           >
             <div class="adm-sec-head">
               <div>
-                <h2>Документы и отделы (CMS)</h2>
+                <h2>Документы и отделы</h2>
                 <p class="adm-sec-sub">
-                  Редактирование карточек постановлений (3 документа) и
-                  справочника подразделений администрации (9 отделов).
+                  Редактирование карточек постановлений и справочника отделов
+                  администрации.
                 </p>
               </div>
               <button
@@ -800,8 +789,7 @@
               <div>
                 <h2>Журнал аудита</h2>
                 <p class="adm-sec-sub">
-                  Хронология всех действий в CRM и CMS, записанных в базу данных
-                  SQLite.
+                  История действий в учебном кабинете сотрудника.
                 </p>
               </div>
               <div class="adm-sec-actions">
@@ -854,7 +842,7 @@
     <footer class="adm-footer">
       <div class="adm-wrap adm-footer-in">
         <span>Администрация Нестеровского муниципального округа · Кабинет сотрудника</span>
-        <span>Учебный контур · Локальная БД SQLite · Без реальных ПДн</span>
+        <span>Учебный кабинет · Без реальных персональных данных</span>
       </div>
     </footer>
 
