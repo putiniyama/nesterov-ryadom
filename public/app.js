@@ -75,7 +75,7 @@ const placeGuides = [
   },
   {
     title: "Исторический центр Нестерова",
-    text: "Начните со сквера С. К. Нестерова, исторической застройки, пожарного депо и центра «ПлатФорма».",
+    text: "Начните со сквера С. К. Нестерова, исторической застройки, пожарного депо и Школы креативных индустрий.",
     spot: "г. Нестеров · центр муниципального округа",
     heroHint:
       "Приёмная на ул. Черняховского, 20 · +7 (40144) 2-22-35. Постановление № 1526 по домам и ЖКХ.",
@@ -1524,7 +1524,6 @@ function renderMediaQueue() {
         const displayLabel =
           k === "video" && m.isSquare ? "Видео 1:1" : label;
         const parts = [displayLabel];
-        if (k === "video" && m.isSquare) parts.push("1:1");
         parts.push(sizeText);
         if (m.exifStripped && k !== "video") parts.push("EXIF удалён");
         if ((k === "audio" || k === "video") && m.durationSec) {
@@ -2024,6 +2023,72 @@ async function connectStudioViewer(stageEl, title, fallbackUrl) {
   }
 }
 
+function renderBroadcastDetails(container) {
+  const cfg = broadcastConfig;
+  const isStudio = Boolean(cfg && cfg.studioLive);
+  const status = isStudio ? "live" : cfg.status;
+  const visible = isStudio || (status !== "hidden" && (status !== "scheduled" || hasAnnouncement(cfg)) && Boolean(cfg.title || cfg.streamUrl));
+  const streamUrl = visible ? safeLink(cfg.streamUrl) : "";
+  const hasUrl = streamUrl && streamUrl !== "#" && streamUrl.startsWith("https://");
+  const embed = !isStudio && hasUrl ? resolveBroadcastEmbed(streamUrl) : null;
+  const platform = isStudio ? "Студия портала" : cfg.platformLabel || (embed ? embed.platform : "");
+  const archive = (cfg.recordings || [])
+    .filter(item => !item.hidden && item.streamUrl !== streamUrl)
+    .map(item => ext(item.streamUrl, item.title + (item.scheduledAt ? " · " + item.scheduledAt : "")))
+    .join("");
+
+  const stageHtml =
+    isStudio || embed
+      ? '<div class="live-dialog-stage" id="dialogLiveStage">' +
+        '<span class="p-live-stage-label">' +
+        escapeHtml(
+          isStudio
+            ? "Прямая трансляция из студии · WebRTC"
+            : (platform || "Плеер") + " · загружается по нажатию",
+        ) +
+        "</span>" +
+        '<button type="button" class="p-live-play-btn" id="dialogLivePlayBtn"><span class="p-live-play-ic" aria-hidden="true">▶</span> ' +
+        escapeHtml(
+          isStudio
+            ? "Подключиться к эфиру"
+            : embed.isVks
+              ? "Войти в конференцию"
+              : "Включить плеер",
+        ) +
+        "</button></div>"
+      : "";
+
+  container.innerHTML =
+    (visible ? '<span class="live-pill' +
+      (status === "live" ? " is-live" : status === "scheduled" ? " is-scheduled" : "") +
+      '">' +
+      escapeHtml(broadcastStatusLabel(status)) +
+      "</span>" +
+      (cfg.scheduledAt ? '<p class="sub">' + escapeHtml(meetingDate(cfg.scheduledAt)) + "</p>" : "") +
+      "<h3>" +
+      escapeHtml(cfg.title || "Прямая линия с Алексеем Родиным") +
+      "</h3>" +
+      (cfg.speaker ? '<p class="note"><b>' + escapeHtml(cfg.speaker) + "</b></p>" : "") +
+      (cfg.summary ? "<p>" + escapeHtml(cfg.summary) + "</p>" : "") +
+      stageHtml +
+      (hasUrl
+        ? ext(
+            streamUrl,
+            status === "live" ? "Подключиться к эфиру" : status === "scheduled" ? "Открыть страницу эфира" : "Смотреть запись",
+          )
+        : "") : '<p class="note">Сейчас нет запланированных эфиров. Задать вопрос можно будет после публикации анонса.</p>') +
+      (archive ? "<h3>Записи эфиров</h3>" + archive : "");
+  if ((isStudio || embed) && $("dialogLivePlayBtn")) {
+    $("dialogLivePlayBtn").onclick = () => {
+      if (isStudio) {
+        connectStudioViewer($("dialogLiveStage"), cfg.title, hasUrl ? streamUrl : "");
+      } else {
+        mountBroadcastIframe($("dialogLiveStage"), embed, cfg.title);
+      }
+    };
+  }
+}
+
 async function pollBroadcastStatus() {
   if (!apiReady || document.hidden) return;
   try {
@@ -2035,17 +2100,21 @@ async function pollBroadcastStatus() {
       broadcastConfig = { ...previous, ...data.broadcast };
       renderHomepageBroadcast();
       if (d?.open && box.querySelector(".broadcast-details") && !studioViewer.active &&
-          (["status", "studioLive", "title", "scheduledAt", "questionsOpen", "summary", "streamUrl"]
+          (["status", "studioLive", "title", "scheduledAt", "questionsOpen", "summary", "streamUrl", "speaker", "platformLabel"]
             .some(key => previous[key] !== broadcastConfig[key]) ||
            Boolean($("bqText")) !== Boolean(hasAnnouncement(broadcastConfig) && broadcastConfig.questionsOpen))) {
-        const text = $("bqText")?.value;
-        const author = $("bqAuthor")?.value;
-        const locality = $("bqLocality")?.value;
-        go("live");
-        if (text && $("bqText") && previous.scheduledAt === broadcastConfig.scheduledAt) {
-          $("bqText").value = text;
-          $("bqAuthor").value = author;
-          $("bqLocality").value = locality;
+        const sameForm = $("bqText") && previous.scheduledAt === broadcastConfig.scheduledAt &&
+          hasAnnouncement(broadcastConfig) && broadcastConfig.questionsOpen;
+        if (sameForm) {
+          // Update only the announcement. Keep the actual inputs, caret and in-flight submission.
+          const field = document.activeElement;
+          const scroller = getComputedStyle(box).overflowY === "visible" ? d : box;
+          const keepPosition = field?.closest("#questionForm");
+          const top = keepPosition && field.getBoundingClientRect().top;
+          renderBroadcastDetails(box.querySelector(".broadcast-details"));
+          if (keepPosition) scroller.scrollTop += field.getBoundingClientRect().top - top;
+        } else {
+          go("live");
         }
       }
     }
@@ -2780,19 +2849,37 @@ function pageMatches(q) {
       path, pages: pages.map(text => ({ text, normalized: normalizeText(text) })),
     }));
   }
-  const words = tokenize(phrase);
+  // Keep the original offsets for highlighting, even when spaces differ in an address or price.
+  const amount = /^(\d[\d ]*)[,.](\d{2})$/.exec(phrase);
+  const exactWord = /^[а-яa-z]{3,4}$/.test(phrase);
+  let pattern = phrase.replace(/[.*+?^$()|[\]\\]/g, "\\$&");
+  if (amount) {
+    pattern = "(?<!\\d)" + amount[1].replaceAll(" ", "").split("").join("\\s*") +
+      "\\s*[,.]\\s*" + amount[2] + "(?!\\d)";
+  } else if (exactWord) {
+    pattern = "(?<![а-яa-z0-9])" + pattern + "(?![а-яa-z0-9])";
+  } else {
+    pattern = pattern.replace(/(д\\\.) *(?=\d)/g, "$1\\s*");
+    if (/д\. *\d+$/.test(phrase)) pattern += "(?!\\d)";
+  }
+  const matcher = new RegExp(pattern);
   for (const {path, pages} of pageCorpus) {
-    const index = pages.findIndex(({normalized}) => normalized.includes(phrase));
-    if (index < 0) continue;
-    const page = pages[index];
-    const pos = page.normalized.indexOf(phrase);
-    const end = pos + phrase.length;
-    // Do not count short word fragments in unrelated names or numbers.
-    if (words.length === 1 && phrase.length < 5 && /[а-яa-z\d]/.test(page.normalized.charAt(pos - 1))) continue;
-    cachedMatches.set(path, {page: index + 1, text: page.text, pos, end});
+    for (const [index, page] of pages.entries()) {
+      const match = matcher.exec(page.normalized);
+      if (!match) continue;
+      const pos = match.index;
+      cachedMatches.set(path, {page: index + 1, text: page.text, pos, end: pos + match[0].length});
+      break;
+    }
   }
   return cachedMatches;
 }
+
+// Only the orientation of sideways scans differs in these reading copies.
+const readingCopies = new Map([
+  ["files/1408.pdf", "files/1408-reading.pdf"],
+  ["files/1495.pdf", "files/1495-reading.pdf"],
+]);
 
 function pageExcerpt(path, q) {
   const hit = pageMatches(q).get(path);
@@ -2802,7 +2889,7 @@ function pageExcerpt(path, q) {
   return '<div class="pdf-match">' + (start ? "…" : "") +
     escapeHtml(text.slice(start, pos)) + "<mark>" + escapeHtml(text.slice(pos, end)) +
     "</mark>" + escapeHtml(text.slice(end, end + 64)) + (end + 64 < text.length ? "…" : "") +
-    '<a target="_blank" rel="noopener noreferrer" href="' + escapeHtml(safeLink(path)) + '#page=' + page +
+    '<a target="_blank" rel="noopener noreferrer" href="' + escapeHtml(safeLink(readingCopies.get(path) || path)) + '#page=' + page +
     '">Открыть PDF · стр. ' + page + svg("out") + "</a></div>";
 }
 
@@ -2938,7 +3025,11 @@ function renderPdfLink(src, size, pages, downloadName) {
     escapeHtml(size) +
     " · " +
     escapeHtml(pages) +
-    "</span></a>"
+    "</span></a>" +
+    (readingCopies.has(src)
+      ? '<a class="reading-copy" target="_blank" rel="noopener noreferrer" href="' +
+        readingCopies.get(src) + '">' + svg("out") + "<span>Открыть PDF с повёрнутыми таблицами</span></a>"
+      : "")
   );
 }
 
@@ -4209,6 +4300,12 @@ function revealResults(el) {
 }
 
 if (d) {
+  d.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !event.isComposing && event.target.id === "filter") {
+      event.preventDefault();
+      d.close();
+    }
+  });
   d.onclose = () => {
     if (!d.open) {
       const current = new URL(location.href);
@@ -4249,7 +4346,7 @@ if (d) {
   };
 }
 
-function show(t, content) {
+function show(t, content, isStory = false) {
   if (!d) return;
   if (!d.open) {
     const active = document.activeElement;
@@ -4269,6 +4366,7 @@ function show(t, content) {
   }
   lastRouteHintSig = "";
   lastRouteAnnounceSig = "";
+  d.classList.toggle("story-panel", isStory);
   $("title").textContent = t;
   box.innerHTML = content;
   // Give text-only scroll areas a keyboard stop. Interactive panels use their controls.
@@ -4921,28 +5019,10 @@ function downloadDocument(num) {
     : null;
   if (!entry) return "";
   const [src, size, pages, publicationDate] = entry;
-  const safeSrc = safeLink(src);
-  const openFile = location.protocol === "file:" && safeSrc.startsWith("files/");
   const safeNum = key.replace(/[^0-9A-Za-z_-]/g, "") || "doc";
-  const attrs = openFile
-    ? 'target="_blank" rel="noopener noreferrer"'
-    : 'download="postanovlenie-' + escapeHtml(safeNum) + '.pdf"';
   return (
-    '<p class="note">Опубликовано ' +
-    escapeHtml(publicationDate) +
-    '</p><a class="doc-download" ' +
-    attrs +
-    ' href="' +
-    escapeHtml(safeSrc) +
-    '">' +
-    svg("doc") +
-    "<span>" +
-    (openFile ? "Открыть" : "Скачать") +
-    " PDF · " +
-    escapeHtml(size) +
-    " · " +
-    escapeHtml(pages) +
-    "</span></a>"
+    '<p class="note">Опубликовано ' + escapeHtml(publicationDate) + '</p>' +
+    renderPdfLink(src, size, pages, "postanovlenie-" + safeNum + ".pdf")
   );
 }
 const publicationRulesById = {
@@ -5081,6 +5161,7 @@ function go(k, photoIndex, docNum = "") {
             )
           : "") +
         row("news", "Все новости и извещения"),
+      true,
     );
   }
 
@@ -5541,39 +5622,6 @@ function go(k, photoIndex, docNum = "") {
       return downloadPendingMedia("audio");
     case "live": {
       const cfg = broadcastConfig;
-      const isStudio = Boolean(cfg && cfg.studioLive);
-      const status = isStudio ? "live" : cfg.status;
-      const visible = isStudio || (status !== "hidden" && (status !== "scheduled" || hasAnnouncement(cfg)) && Boolean(cfg.title || cfg.streamUrl));
-      const streamUrl = visible ? safeLink(cfg.streamUrl) : "";
-      const hasUrl = streamUrl && streamUrl !== "#" && streamUrl.startsWith("https://");
-      const embed = !isStudio && hasUrl ? resolveBroadcastEmbed(streamUrl) : null;
-      const platform = isStudio ? "Студия портала" : cfg.platformLabel || (embed ? embed.platform : "");
-      const archive = (cfg.recordings || [])
-        .filter(item => !item.hidden && item.streamUrl !== streamUrl)
-        .map(item => ext(item.streamUrl, item.title + (item.scheduledAt ? " · " + item.scheduledAt : "")))
-        .join("");
-
-      const stageHtml =
-        isStudio || embed
-          ? '<div class="live-dialog-stage" id="dialogLiveStage">' +
-            '<span class="p-live-stage-label">' +
-            escapeHtml(
-              isStudio
-                ? "Прямая трансляция из студии · WebRTC"
-                : (platform || "Плеер") + " · загружается по нажатию",
-            ) +
-            "</span>" +
-            '<button type="button" class="p-live-play-btn" id="dialogLivePlayBtn"><span class="p-live-play-ic" aria-hidden="true">▶</span> ' +
-            escapeHtml(
-              isStudio
-                ? "Подключиться к эфиру"
-                : embed.isVks
-                  ? "Войти в конференцию"
-                  : "Включить плеер",
-            ) +
-            "</button></div>"
-          : "";
-
       const selectedPlace = currentPlaceName();
       const locOpts = allSettlementNames()
         .map(
@@ -5590,7 +5638,7 @@ function go(k, photoIndex, docNum = "") {
 
       const questionFormHtml =
         apiReady && hasAnnouncement(cfg) && cfg.questionsOpen === true
-          ? '<section class="search-block search-appeal" style="margin-top:18px">' +
+          ? '<section id="questionForm" class="search-block search-appeal" style="margin-top:18px">' +
             '<h3 class="search-label">Задать вопрос к эфиру</h3>' +
             '<label for="bqLocality">Населённый пункт</label>' +
             '<select id="bqLocality">' +
@@ -5608,40 +5656,9 @@ function go(k, photoIndex, docNum = "") {
 
       show(
         "Эфиры и видеоконференции",
-        '<div class="broadcast-details">' +
-        (visible ? '<span class="live-pill' +
-          (status === "live" ? " is-live" : status === "scheduled" ? " is-scheduled" : "") +
-          '">' +
-          escapeHtml(broadcastStatusLabel(status)) +
-          "</span>" +
-          (cfg.scheduledAt ? '<p class="sub">' + escapeHtml(meetingDate(cfg.scheduledAt)) + "</p>" : "") +
-          "<h3>" +
-          escapeHtml(cfg.title || "Прямая линия с Алексеем Родиным") +
-          "</h3>" +
-          (cfg.speaker ? '<p class="note"><b>' + escapeHtml(cfg.speaker) + "</b></p>" : "") +
-          (cfg.summary ? "<p>" + escapeHtml(cfg.summary) + "</p>" : "") +
-          stageHtml +
-          (hasUrl
-            ? ext(
-                streamUrl,
-                status === "live" ? "Подключиться к эфиру" : status === "scheduled" ? "Открыть страницу эфира" : "Смотреть запись",
-              )
-            : "") : '<p class="note">Сейчас нет запланированных эфиров. Задать вопрос можно будет после публикации анонса.</p>') +
-          (archive ? "<h3>Записи эфиров</h3>" + archive : "") +
-          "</div>" +
-          questionFormHtml +
-          cards([report, people]),
+        '<div class="broadcast-details"></div>' + questionFormHtml + cards([report, people]),
       );
-
-      if ((isStudio || embed) && $("dialogLivePlayBtn")) {
-        $("dialogLivePlayBtn").onclick = () => {
-          if (isStudio) {
-            connectStudioViewer($("dialogLiveStage"), cfg.title, hasUrl ? streamUrl : "");
-          } else {
-            mountBroadcastIframe($("dialogLiveStage"), embed, cfg.title);
-          }
-        };
-      }
+      renderBroadcastDetails(box.querySelector(".broadcast-details"));
       if ($("bqSubmitBtn")) {
         $("bqSubmitBtn").onclick = async () => {
           const btn = $("bqSubmitBtn");
@@ -5672,6 +5689,7 @@ function go(k, photoIndex, docNum = "") {
                 "</p>";
               return;
             }
+            if (!btn.isConnected) return;
             $("bqText").value = "";
             out.innerHTML =
               '<div class="info"><b>Вопрос принят (#' +
@@ -5712,7 +5730,7 @@ function go(k, photoIndex, docNum = "") {
           '<ol class="walk-list">' +
           "<li><b>Железнодорожная станция Нестеров</b> — точка старта и возврата.<small>Доступность переходов и платформ не проверена.</small></li>" +
           "<li><b>Сквер и памятник С. К. Нестерову</b> — тихий прогулочный сквер в центре города.<small>Покрытие и безбарьерные съезды не проверены.</small></li>" +
-          "<li><b>Историческая кирпичная застройка и центр «ПлатФорма»</b> — центр Нестерова, общественное пространство и обновлённые пешеходные участки.<small>Режим работы и доступность входа уточняйте заранее.</small></li>" +
+          "<li><b>Историческая кирпичная застройка и Школа креативных индустрий</b> — центр Нестерова, общественное пространство и обновлённые пешеходные участки.<small>Режим работы и доступность входа уточняйте заранее.</small></li>" +
           "<li><b>Пожарное депо с башней-каланчой (ул. Загородная, 1)</b> — узнаваемый исторический ориентир Нестерова (наружный осмотр).<small>Покрытие тротуаров и наличие мест отдыха по пути не проверены.</small></li>" +
           "</ol>" +
           contact(departments[3]) +
@@ -5787,7 +5805,7 @@ function go(k, photoIndex, docNum = "") {
           ? "<h3>" +
             (placeName === places[0]
               ? "Другие места муниципального округа"
-              : "Ещё в разделе «" + escapeHtml(placeName) + "»") +
+              : "Ещё в разделе «" + escapeHtml(localityLabel(placeName)) + "»") +
             "</h3>" +
             extraItems
               .map((item) => {
@@ -5823,7 +5841,7 @@ function go(k, photoIndex, docNum = "") {
       return show(
         "Гид по муниципальному округу",
         '<p class="sub">' +
-          escapeHtml(placeName) +
+          escapeHtml(localityLabel(placeName)) +
           "</p><h3>" +
           escapeHtml(guide.title) +
           "</h3>" +
@@ -5903,7 +5921,7 @@ function updateQuickResults() {
   const story = matchPublications(q, false, false)[0];
   if (story) items.push(newsRow(...story));
   if (!items.length) return;
-  results.innerHTML = items.slice(0, 3).join("") +
+  results.innerHTML = '<div class="quick-list">' + items.slice(0, 3).join("") + "</div>" +
     '<button class="all-results" type="submit">Все результаты поиска</button>';
   results.hidden = false;
 }

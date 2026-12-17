@@ -345,6 +345,7 @@ def run_e2e(page, engine, base_url):
     page.wait_for_selector("#preview video.is-square")
     assert page.locator("#squareStage video").count() == 0, engine
     assert "Видео 1:1" in page.inner_text("#mediaQueue"), engine
+    assert "1:1 · 1:1" not in page.inner_text("#mediaQueue"), engine
     page.click('dialog [data-go="submitDemoReport"]')
     page.wait_for_selector("#crmResult .info")
     sq_id = page.input_value("#trackId")
@@ -354,7 +355,7 @@ def run_e2e(page, engine, base_url):
     page.goto(base_url + "/admin", wait_until="networkidle")
     page.wait_for_selector("#workspaceView:not([hidden])")
     sq_row = page.locator(f'#ticketList button:has-text("{sq_id}")').first
-    assert "Квадратик 1:1" in sq_row.inner_text(), (engine, sq_row.inner_text())
+    assert "Видео 1:1" in sq_row.inner_text(), (engine, sq_row.inner_text())
     sq_row.click()
     page.wait_for_selector("#detailAttachments .adm-att-card.is-square-video")
     assert "Видео · 1:1" in page.inner_text("#detailAttachments"), engine
@@ -402,7 +403,31 @@ def run_e2e(page, engine, base_url):
     guest.evaluate("pollBroadcastStatus()")
     guest.wait_for_selector("#bqText")
     assert "15:30" in guest.inner_text("#eventTime")
-    guest.fill("#bqText", "Когда отремонтируют тротуары?")
+    guest.evaluate("Promise.all(document.querySelector('#content').getAnimations().map(a => a.finished))")
+    guest.select_option("#bqLocality", "Токаревка")
+    guest.fill("#bqAuthor", "Иван")
+    for field, note in [("#bqAuthor", "Дороги"), ("#bqText", "Ремонт и освещение улиц")]:
+        if field == "#bqText":
+            guest.fill(field, "Когда отремонтируют тротуары?")
+        guest.evaluate("""selector => {
+            const el = document.querySelector(selector);
+            el.scrollIntoView({block: 'center'});
+            el.focus();
+            el.setSelectionRange(2, 2);
+        }""", field)
+        before = guest.locator(field).bounding_box()["y"]
+        page.fill("#bcSummary", note)
+        with page.expect_response(lambda r: r.url.endswith("/api/admin/broadcast") and r.request.method == "PATCH") as update:
+            page.click("#bcSubmitBtn")
+        assert update.value.ok
+        guest.evaluate("pollBroadcastStatus()")
+        assert note in guest.inner_text(".broadcast-details")
+        assert guest.input_value("#bqLocality") == "Токаревка"
+        assert guest.input_value("#bqAuthor") == "Иван"
+        assert guest.evaluate("s => document.activeElement === document.querySelector(s) && document.activeElement.selectionStart === 2", field)
+        after = guest.locator(field).bounding_box()["y"]
+        assert abs(after - before) < 3, (engine, field, before, after)
+    assert guest.input_value("#bqText") == "Когда отремонтируют тротуары?"
     guest.click("#bqSubmitBtn")
     guest.wait_for_function("document.querySelector('#bqStatus').innerText.includes('Вопрос принят')")
     page.select_option("#bcStatus", "hidden")

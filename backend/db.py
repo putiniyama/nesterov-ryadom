@@ -111,7 +111,7 @@ SEED_GUIDES: tuple[dict[str, Any], ...] = (
         "locality": "Нестеров",
         "title": "Исторический центр Нестерова",
         "spot": "г. Нестеров · центр муниципального округа",
-        "summary": "Начните со сквера С. К. Нестерова, исторической застройки, пожарного депо и центра «ПлатФорма».",
+        "summary": "Начните со сквера С. К. Нестерова, исторической застройки, пожарного депо и Школы креативных индустрий.",
         "note": "",
         "hero_hint": "Приёмная на ул. Черняховского, 20 · +7 (40144) 2-22-35. Постановление № 1526 по домам и ЖКХ.",
         "photo": "assets/photo-heritage.jpg",
@@ -1419,6 +1419,12 @@ class Database:
                 self._ensure_documents(conn)
                 self._ensure_import_16_publications(conn)
                 self._ensure_seed_guides(conn)
+                # Update only the exact old seed, preserving descriptions edited in the CMS.
+                conn.execute(
+                    "UPDATE guides SET summary=?, updated_at=? WHERE locality=? AND title=? AND summary=?",
+                    ("Начните со сквера С. К. Нестерова, исторической застройки, пожарного депо и Школы креативных индустрий.", now_utc_iso(),
+                     "Нестеров", "Исторический центр Нестерова", "Начните со сквера С. К. Нестерова, исторической застройки, пожарного депо и центра «ПлатФорма»."),
+                )
                 self._ensure_seed_broadcast(conn)
                 # До появления управляемого архива августовская запись выводилась в JS.
                 if not conn.execute("SELECT 1 FROM audit_log WHERE entity_type='migration' AND entity_id='broadcast_recordings'").fetchone():
@@ -4199,6 +4205,34 @@ class Database:
                 created_at=now,
             )
             row = conn.execute("SELECT * FROM broadcast_config WHERE id = 1").fetchone()
+        return self._serialize_broadcast(row)
+
+    def close_broadcast_questions(
+        self,
+        *,
+        actor: str = "staff",
+        reason: str = "Приём вопросов закрыт после запуска студии эфира.",
+    ) -> dict[str, Any]:
+        """Persist closing of broadcast questions without altering status or validating expired dates."""
+        with self._lock, self.connect() as conn:
+            self._ensure_seed_broadcast(conn)
+            row = conn.execute("SELECT * FROM broadcast_config WHERE id = 1").fetchone()
+            if row and int(row["questions_open"]):
+                now = now_utc_iso()
+                conn.execute(
+                    "UPDATE broadcast_config SET questions_open = 0, updated_at = ? WHERE id = 1",
+                    (now,),
+                )
+                self._write_audit(
+                    conn,
+                    actor=actor,
+                    entity_type="broadcast",
+                    entity_id="1",
+                    action="update",
+                    details=reason,
+                    created_at=now,
+                )
+                row = conn.execute("SELECT * FROM broadcast_config WHERE id = 1").fetchone()
         return self._serialize_broadcast(row)
 
     def create_broadcast_question(

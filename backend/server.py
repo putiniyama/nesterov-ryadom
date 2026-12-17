@@ -722,7 +722,7 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
         if unchanged:
             self.end_headers()
             return
-        if suffix in (".html", ".js", ".css", ".svg") and 1024 <= len(data) <= 512 * 1024:
+        if suffix in (".html", ".js", ".css", ".svg") and 1024 <= len(data) <= 1024 * 1024:
             for option in self.headers.get("Accept-Encoding", "").lower().split(","):
                 name, _, params = option.strip().partition(";")
                 if name.strip() == "gzip" and not re.fullmatch(r"\s*q\s*=\s*0(?:\.0*)?\s*", params):
@@ -1370,6 +1370,7 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
                     self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только POST.", [("Allow", "POST")])
                     return
                 self._read_json_body(allow_empty=True)
+                self.server.db.close_broadcast_questions(actor=actor)
                 started = self.server.signaling.start()
                 self._send_json(HTTPStatus.OK, {"ok": True, **started})
                 return

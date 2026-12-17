@@ -104,6 +104,51 @@ def walk(p, width, engine):
                 assert (Path(__file__).resolve().parents[1] / "public" / pdf).is_file()
             p.evaluate("a=>go(a)", action)
         close()
+    if width == 320:
+        p.wait_for_function("!!window.portalPages")
+        for query, file, number in [
+            ("ул. Колхозная, д. 8", "1408", 2), ("Лесная, д.1", "1408", 2),
+            ("Лесная, д. 6", "1408", 2), ("ул. Школьная, д.9", "1408", 2),
+            ("ул. Южная, д.2", "1408", 2), ("Ясная Поляна, ул. Школьная, д.4", "1408", 2),
+            ("9 248 504,20", "1408", 2), ("4235808,89", "1408", 2),
+            ("Благоустройство территории парка", "1495", 3),
+            ("Благоустройство сквера с детской", "1495", 4),
+            ("Черняховского, д. 8", "1495", 4), ("1 714 270,02", "1495", 4),
+            ("при", "charter", 7), ("иным", "charter", 17),
+        ]:
+            result = p.evaluate("([q,f]) => pageMatches(q).get('files/'+f+'.pdf')?.page", [query,file])
+            assert result == number, (engine, query, result)
+        p.evaluate("go('docs')")
+        p.fill("#filter", "Школьная, д. 9")
+        assert p.locator('a[href="files/1408-reading.pdf#page=2"]').count()
+        p.press("#filter", "Escape")
+        p.wait_for_function("!panel.open")
+        p.set_viewport_size(dict(width=320, height=667))
+        for mode in ["big xl", "big xl maxText"]:
+            p.evaluate("mode=>{document.documentElement.className=mode; sync(); scrollTo(0,0)}", mode)
+            p.evaluate("document.fonts.ready")
+            split = p.evaluate("""() => {
+                const broken = [];
+                for (const el of document.querySelectorAll('.p-brand-copy strong, .p-title-row h1')) {
+                    const node = el.firstChild;
+                    for (const word of node.textContent.matchAll(/[А-ЯЁа-яё]+/g)) {
+                        const r = document.createRange();
+                        r.setStart(node,word.index);
+                        r.setEnd(node,word.index+word[0].length);
+                        if (r.getClientRects().length>1) broken.push(word[0]);
+                    }
+                }
+                return broken;
+            }""")
+            assert not split, (engine, mode, split)
+            p.fill("#query", "капремонт")
+            p.evaluate("document.querySelector('#query').scrollIntoView({block:'start'})")
+            btn = p.locator("#quickResults .all-results").bounding_box()
+            area = p.locator("#quickResults").bounding_box()
+            assert btn["y"] + btn["height"] <= min(667,area["y"] + area["height"] + 1), (engine, btn, area)
+            p.click("#quickResults .all-results")
+            check(mode)
+            close()
     print(engine, width, count, "homepage links, all PDFs, news, localities and search OK", flush=True)
 
 

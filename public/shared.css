@@ -2149,3 +2149,11 @@ html.dark #panel :is(#docsStatus:not(:empty), #term) { background: #111; color: 
 .pdf-match mark { background: #ffe28a; color: #172920; font-weight: 700; }
 .body .pdf-match a { display: flex; width: fit-content; }
 html.dark .pdf-match { background: #151515; color: white; }
+
+@media (max-width: 640px) {
+  dialog#panel.story-panel[open] { display: block; overflow-y: auto; }
+  dialog#panel.story-panel .body { overflow: visible; }
+  dialog#panel.story-panel .dh { align-items: start; }
+  dialog#panel.story-panel .dh h2 { margin-block: 8px; }
+  dialog#panel.story-panel .dh .iconbtn { flex-shrink: 0; }
+}

@@ -29,7 +29,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from backend.db import Database, route_report
+from backend.db import ConflictError, Database, route_report
 from backend.server import (
     DEFAULT_ADMIN_PASS,
     NesterovRequestHandler,
@@ -314,16 +314,17 @@ class TestStaticAndCatalogEndpoints(BackendTestBase):
     def test_mobile_static_transfer(self) -> None:
         import gzip
 
-        _, _, source = self.request_raw("GET", "/app.js")
-        status, headers, body = self.request_raw("GET", "/app.js", headers={"Accept-Encoding": "gzip, br"})
-        self.assertEqual(status, 200)
-        self.assertEqual(headers["Content-Encoding"], "gzip")
-        self.assertLess(len(body), len(source))
-        self.assertEqual(gzip.decompress(body), source)
-        status, _, empty = self.request_raw("GET", "/app.js", headers={"If-None-Match": headers["ETag"]})
-        self.assertEqual((status, empty), (304, b""))
-        _, _, plain = self.request_raw("GET", "/app.js", headers={"Accept-Encoding":"gzip;q=0"})
-        self.assertEqual(plain, source)
+        for path in ("/app.js", "/document-pages.js"):
+            _, _, source = self.request_raw("GET", path)
+            status, headers, body = self.request_raw("GET", path, headers={"Accept-Encoding": "gzip, br"})
+            self.assertEqual(status, 200)
+            self.assertEqual(headers["Content-Encoding"], "gzip")
+            self.assertLess(len(body), len(source))
+            self.assertEqual(gzip.decompress(body), source)
+            status, _, empty = self.request_raw("GET", path, headers={"If-None-Match": headers["ETag"]})
+            self.assertEqual((status, empty), (304, b""))
+            _, _, plain = self.request_raw("GET", path, headers={"Accept-Encoding":"gzip;q=0"})
+            self.assertEqual(plain, source)
 
     def test_static_files_and_path_traversal_blocked(self) -> None:
         status, headers, body = self.request_raw("GET", "/")
@@ -1552,6 +1553,17 @@ class TestSttGuardsAndTranscript(BackendTestBase):
 
 
 class TestCmsGuides(BackendTestBase):
+    def test_guide_school_seed_update_preserves_editor_changes(self) -> None:
+        db = self.server.db
+        old = "Начните со сквера С. К. Нестерова, исторической застройки, пожарного депо и центра «ПлатФорма»."
+        for text in [old, "Описание от редактора"]:
+            with db.connect() as conn:
+                conn.execute("UPDATE guides SET summary = ? WHERE locality = 'Нестеров'", (text,))
+            db.init_db()
+            _, _, catalog = self.request_json("GET", "/api/catalog")
+            guide = next(g for g in catalog["guides"] if g["locality"] == "Нестеров")
+            self.assertEqual(guide["summary"], text.replace('центра «ПлатФорма»', 'Школы креативных индустрий'))
+
     def test_cms_guides_crud_primary_and_photo_validation(self) -> None:
         # Public catalog includes 6 starter guides
         status, _, cat = self.request_json("GET", "/api/catalog")
@@ -1946,6 +1958,122 @@ class TestStudioSignaling(BackendTestBase):
         st, _, status_after = self.request_json("GET", "/api/broadcast/status")
         self.assertFalse(status_after["broadcast"]["studioLive"])
         self.assertEqual(status_after["broadcast"]["status"], "archive")
+
+    def test_studio_start_persists_closed_questions_after_early_stop(self) -> None:
+        _, _, login = self.request_json("POST", "/api/admin/login", payload={"password": self.admin_password})
+        auth = {"X-Admin-Token": login["token"]}
+        future = "2099-03-01T12:00"
+        next_future = "2099-05-01T12:00"
+
+        # Publish upcoming scheduled announcement with open questions
+        st, _, upd = self.request_json(
+            "PATCH",
+            "/api/admin/broadcast",
+            payload={"status": "scheduled", "title": "Прямая линия по ЖКХ", "scheduledAt": future, "questionsOpen": True},
+            headers=auth,
+        )
+        self.assertEqual(st, 200)
+        self.assertTrue(upd["broadcast"]["questionsOpen"])
+
+        # Unauthenticated studio start must not close questions
+        st, _, _ = self.request_json("POST", "/api/admin/broadcast/studio/start", payload={})
+        self.assertEqual(st, 401)
+        st, _, q_before = self.request_json("POST", "/api/broadcast/questions", payload={"question": "Вопрос до начала эфира"})
+        self.assertEqual(st, 201)
+
+        # Start studio early -> questions are closed in memory and persisted in SQLite
+        st, _, _ = self.request_json("POST", "/api/admin/broadcast/studio/start", payload={}, headers=auth)
+        self.assertEqual(st, 200)
+        with self.server.db.connect() as conn:
+            self.assertEqual(conn.execute("SELECT questions_open FROM broadcast_config WHERE id = 1").fetchone()[0], 0)
+        st, _, _ = self.request_json("POST", "/api/broadcast/questions", payload={"question": "Вопрос во время эфира"})
+        self.assertEqual(st, 409)
+
+        # Stop studio while scheduled_at is still in the future -> questions stay closed
+        st, _, _ = self.request_json("POST", "/api/admin/broadcast/studio/stop", payload={}, headers=auth)
+        self.assertEqual(st, 200)
+        st, _, after_stop = self.request_json("GET", "/api/broadcast/status")
+        self.assertEqual(st, 200)
+        self.assertFalse(after_stop["broadcast"]["studioLive"])
+        self.assertEqual(after_stop["broadcast"]["status"], "scheduled")
+        self.assertFalse(after_stop["broadcast"]["questionsOpen"])
+        st, _, cat_after = self.request_json("GET", "/api/catalog")
+        self.assertEqual(st, 200)
+        self.assertFalse(cat_after["broadcast"]["questionsOpen"])
+        st, _, _ = self.request_json("POST", "/api/broadcast/questions", payload={"question": "Вопрос после ранней остановки"})
+        self.assertEqual(st, 409)
+
+        # Restarted Database instance still sees closed questions (persisted)
+        reopened = Database(self.db_path)
+        self.assertFalse(reopened.get_broadcast()["questionsOpen"])
+        with self.assertRaises(ConflictError):
+            reopened.create_broadcast_question(question="Вопрос после перезапуска")
+
+        # Unrelated metadata PATCH does not re-open questions
+        st, _, meta_upd = self.request_json(
+            "PATCH", "/api/admin/broadcast", payload={"summary": "Уточнённая повестка"}, headers=auth
+        )
+        self.assertEqual(st, 200)
+        self.assertFalse(meta_upd["broadcast"]["questionsOpen"])
+
+        # Explicit re-opening by editor works for the same upcoming announcement
+        st, _, reopen = self.request_json(
+            "PATCH", "/api/admin/broadcast", payload={"questionsOpen": True}, headers=auth
+        )
+        self.assertEqual(st, 200)
+        self.assertTrue(reopen["broadcast"]["questionsOpen"])
+        st, _, _ = self.request_json("POST", "/api/broadcast/questions", payload={"question": "Вопрос после явного открытия"})
+        self.assertEqual(st, 201)
+
+        # Heartbeat TTL expiry (without calling /studio/stop) also keeps questions closed
+        st, _, _ = self.request_json("POST", "/api/admin/broadcast/studio/start", payload={}, headers=auth)
+        self.assertEqual(st, 200)
+        with self.server.signaling._lock:
+            self.server.signaling._last_heartbeat -= self.server.signaling.heartbeat_ttl + 1.0
+        st, _, after_ttl = self.request_json("GET", "/api/broadcast/status")
+        self.assertFalse(after_ttl["broadcast"]["studioLive"])
+        self.assertFalse(after_ttl["broadcast"]["questionsOpen"])
+        st, _, _ = self.request_json("POST", "/api/broadcast/questions", payload={"question": "Вопрос после истечения TTL"})
+        self.assertEqual(st, 409)
+
+        # Starting studio again when already closed is a no-op for audit log
+        with self.server.db.connect() as conn:
+            audit_before = conn.execute("SELECT COUNT(*) FROM audit_log WHERE entity_type = 'broadcast'").fetchone()[0]
+        st, _, _ = self.request_json("POST", "/api/admin/broadcast/studio/start", payload={}, headers=auth)
+        self.assertEqual(st, 200)
+        st, _, _ = self.request_json("POST", "/api/admin/broadcast/studio/stop", payload={}, headers=auth)
+        self.assertEqual(st, 200)
+        with self.server.db.connect() as conn:
+            audit_after = conn.execute("SELECT COUNT(*) FROM audit_log WHERE entity_type = 'broadcast'").fetchone()[0]
+        self.assertEqual(audit_before, audit_after)
+
+        # Expired scheduled row with legacy questions_open=1 does not block studio start
+        with self.server.db.connect() as conn:
+            conn.execute(
+                "UPDATE broadcast_config SET scheduled_at = '2001-01-01T12:00', questions_open = 1 WHERE id = 1"
+            )
+            conn.commit()
+        st, _, _ = self.request_json("POST", "/api/admin/broadcast/studio/start", payload={}, headers=auth)
+        self.assertEqual(st, 200)
+        with self.server.db.connect() as conn:
+            self.assertEqual(conn.execute("SELECT questions_open FROM broadcast_config WHERE id = 1").fetchone()[0], 0)
+        st, _, _ = self.request_json("POST", "/api/admin/broadcast/studio/stop", payload={}, headers=auth)
+        self.assertEqual(st, 200)
+
+        # Next announcement opens cleanly and earlier question remains intact
+        st, _, nxt = self.request_json(
+            "PATCH",
+            "/api/admin/broadcast",
+            payload={"status": "scheduled", "title": "Следующая встреча", "scheduledAt": next_future, "questionsOpen": True},
+            headers=auth,
+        )
+        self.assertEqual(st, 200)
+        self.assertTrue(nxt["broadcast"]["questionsOpen"])
+        st, _, _ = self.request_json("POST", "/api/broadcast/questions", payload={"question": "Вопрос к следующему анонсу"})
+        self.assertEqual(st, 201)
+        st, _, content = self.request_json("GET", "/api/admin/content", headers=auth)
+        self.assertEqual(st, 200)
+        self.assertTrue(any(q["id"] == q_before["id"] for q in content["broadcastQuestions"]))
 
 
 if __name__ == "__main__":

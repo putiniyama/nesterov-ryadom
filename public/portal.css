@@ -3082,12 +3082,31 @@ html.dark :is(#localActions button, .city-mobile) { color: white; background: bl
   box-shadow: 0 10px 18px #102b251c;
   z-index: 20;
 }
+#quickResults:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+#quickResults .quick-list {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 #quickResults button { width: 100%; min-height: 48px; text-align: left; padding: 10px 6px; }
 #quickResults small { display: block; }
-#quickResults .all-results { font-weight: bold; color: var(--accent); }
+#quickResults .all-results {
+  flex: none;
+  border-top: 1px solid var(--line);
+  font-weight: bold;
+  color: var(--accent);
+  line-height: 1.2;
+}
 html.dark #quickResults, html.dark #quickResults button { background: black; color: white; }
 @media (max-width: 860px) {
-  #quickResults { width: 100%; max-height: 34dvh; }
+  #quickResults { width: 100%; max-height: max(150px, 38dvh); }
+  html.xl #quickResults .all-results { font-size: .85rem; }
+  html.maxText #quickResults .row { font-size: .84rem; hyphens: auto; }
+  html.maxText #quickResults .row small { font-size: .8rem; }
+  html.maxText #quickResults .row svg { display: none; }
 }
 
 @media (min-width: 861px) and (max-width: 1130px) {
@@ -3114,3 +3133,10 @@ html.dark #quickResults, html.dark #quickResults button { background: black; col
   border-color: var(--accent);
 }
 html.dark #panel .body :is(input, select, textarea):focus-visible { outline-color: #ffe066; }
+
+/* Allow long Russian words to fit at 200% on narrow phones. */
+@media (max-width: 380px) {
+  html.maxText .p-brand-copy strong { font-size: min(.72rem, 6.4vw); }
+  html.maxText .p-title-row h1 { font-size: min(1.24rem, 10.3vw); }
+  html.maxText.spaced :is(.p-brand-copy strong, .p-title-row h1) { hyphens: auto; }
+}

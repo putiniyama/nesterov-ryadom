@@ -168,7 +168,7 @@
     ["", "Без фото"],
     ["assets/tokarevka.jpg", "Токаревский мост"],
     ["assets/photo-heritage.jpg", "Историческая застройка Нестерова"],
-    ["assets/photo-platforma.jpg", "Молодёжный центр «ПлатФорма»"],
+    ["assets/photo-platforma.jpg", "Школа креативных индустрий"],
     ["assets/photo-firehouse.jpg", "Пожарное депо с башней-каланчой"],
     ["assets/photo-monument.jpg", "Сквер и памятник С. К. Нестерову"],
     ["assets/photo-street.jpg", "Улица Нестерова"],
@@ -1342,7 +1342,7 @@
                   a.kind === "video" &&
                   /^kvadratik(?:[-_.]|$)/i.test(String(a.filename || "")),
               )
-                ? '<span class="adm-ticket-tag is-video">Квадратик 1:1</span>'
+                ? '<span class="adm-ticket-tag is-video">Видео 1:1</span>'
                 : t.attachments.some((a) => a && a.kind === "video")
                   ? '<span class="adm-ticket-tag is-video">Видео</span>'
                   : "") +
