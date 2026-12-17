@@ -4,6 +4,7 @@
 
 ## Фотографии гида и диалог подтверждения · 17 декабря (Neon)
 
+- **Затемнение фона при быстрых результатах поиска на мобильном (`public/portal.css`, `public/app.js`):** в `@media (max-width: 860px)` добавлен `body:has(#quickResults:not([hidden]))::after` (`z-index: 15`, `rgba(11, 22, 44, 0.56)`, в `dark` — `rgba(0, 0, 0, 0.8)`) под `.p-header` (`z-index: 20`), рамка `2px` для `#quickResults` в `dark`/`contrast` и усиленная тень; десктоп `> 860px` не затронут. Тап по затемнённому фону (`e.target === document.body`) скрывает `#quickResults`, снимает фокус с `#query` и подавляет ложный клик по карточкам снизу. Проверено: `node --check`, `check_catalog.py`, Playwright-проверка затемнения/тапа (Chromium + WebKit, `390×844` и `1440×900`), `tests/search.py` и `tests/portal_walk.py` (320/390/1440, Chromium + WebKit).
 - **Исправление изображений в режимах «Аа» (`public/portal.css`, `public/shared.css`, `public/admin.css`, `public/admin.js`):**
   - В `big`/`xl`/`maxText` убрана мелкая «почтовая марка» `.p-vert-media` (`object-fit: contain` в `150px` полосе): на `>= 960px` (`big`/`xl`) карточка гида остаётся горизонтальной (`42%` фото, `object-fit: cover`), на `maxText` и мобильных фото занимает всю ширину (`clamp(220px, 32vw, 340px)` / `16:9`).
   - В `.p-places-grid` при `big` ограничена высота `.p-place-img` (`clamp(200px, 26vw, 320px)` вместо `776px`), на `>= 900px` для `135%` сохранена сетка 2×2, а на `>= 960px` для `165%`/`200%` карточки `.p-place-card` переведены в горизонтальный ряд с фото `360px` (без сильной обрезки по вертикали).

@@ -6265,11 +6265,26 @@ function updateQuickResults() {
 }
 if ($("quickResults")) {
   const hide = () => { $("quickResults").hidden = true; };
+  let suppressQuickClick = false;
   $("query").addEventListener("input", updateQuickResults);
   $("search").addEventListener("keydown", e => { if (e.key === "Escape") hide(); });
   // In WebKit a tap can blur the input before the button receives its click.
   document.addEventListener("focusin", e => { if (!$("search").contains(e.target)) hide(); });
-  document.addEventListener("pointerdown", e => { if (!$("search").contains(e.target)) hide(); });
+  document.addEventListener("pointerdown", e => {
+    if ($("quickResults").hidden || $("search").contains(e.target)) return;
+    if (e.target === document.body && matchMedia("(max-width: 860px)").matches) {
+      suppressQuickClick = true;
+      window.setTimeout(() => { suppressQuickClick = false; }, 400);
+      $("query").blur();
+    }
+    hide();
+  });
+  document.addEventListener("click", e => {
+    if (!suppressQuickClick) return;
+    suppressQuickClick = false;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
 }
 window.addEventListener("portal-pages-ready", () => {
   if ($("filter")?.value) $("filter").dispatchEvent(new Event("input"));
