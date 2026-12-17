@@ -32,10 +32,22 @@ def main():
         data = get(BASE + "/" + ("" if path == "index.html" else path))
         if data != (PUBLIC / path).read_bytes():
             raise RuntimeError(f"Different deployed file: {path}")
+    for query in ("section=docs", "section=people", "section=report", "document=1224"):
+        if get(BASE + "/?" + query) != (PUBLIC / "index.html").read_bytes():
+            raise RuntimeError(f"Different entry point for {query}")
+    catalog = json.loads(get(BASE + "/api/catalog"))
+    numbers = {row["num"] for row in catalog["documents"]}
+    assert {"1526", "1495", "1441", "1493", "1408", "1407", "1224", "1003", "170"} <= numbers
+    assert len(catalog["departments"]) >= 9
+    for pdf in sorted((PUBLIC / "files").glob("*.pdf")):
+        if get(BASE + "/files/" + pdf.name) != pdf.read_bytes():
+            raise RuntimeError(f"Different PDF on portal: {pdf.name}")
+    print("Public entry points, departments, decrees and PDF copies OK.")
     assert json.loads(get(BASE + "/api/health"))["ok"]
     live = json.loads(get(BASE + "/api/broadcast/status"))["broadcast"]
     assert "158157030489559" not in json.dumps(live), "August recording is visible"
-    assert b"loginPassword" in get(BASE + "/admin")
+    admin = get(BASE + "/admin")
+    assert b"loginPassword" in admin and b"deleteTicketBtn" in admin
     get("https://chislomania.ru/")
     print("Portal files match. August recording is hidden. Both hosts responded.")
 
