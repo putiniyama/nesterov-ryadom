@@ -80,7 +80,8 @@ def check_engine(page, engine):
 
         # Keyboard-activate appeal button and verify transfer into empty draft
         page.press('dialog [data-go="reportFromSearch"]', "Enter")
-        assert page.inner_text("#title") == "Подготовить обращение"
+        assert page.inner_text("#title") == "Подать обращение"
+        assert page.locator('.official-reception a').get_attribute("href") == "https://admnesterov.ru/?page_id=12944"
         assert page.input_value("#draft") == uk_query, (engine, width, "empty draft transfer")
         assert not page.locator("#draft").is_disabled()
         assert "перенесён в черновик" in page.inner_text("#transferNotice")
@@ -403,9 +404,11 @@ def check_engine(page, engine):
     page.locator('[data-go="docs"]:visible').first.click()
     docs_txt = page.inner_text("#content")
     assert "Постановления" in docs_txt and "Устав, бюджет и бланки" in docs_txt
-    assert page.locator('dialog [data-go^="doc"]').count() == 3
+    assert page.locator('dialog [data-go^="doc"]').count() == 9
     assert page.locator('dialog [data-go^="ref"]').count() == 3
-    for fq, expected_go in (("устав", "ref0"), ("бюджет", "ref1"), ("бланк", "ref2"), ("1526", "doc0")):
+    for fq, expected_go in (("устав", "ref0"), ("бюджет", "ref1"), ("бланк", "ref2"), ("1526", "doc0"),
+                             ("финансы", "doc3"), ("капремонт", "doc4"), ("волонтёры", "doc5"),
+                             ("отопление", "doc6"), ("питание", "doc7"), ("ОВЗ", "doc8")):
         page.fill("#filter", fq)
         assert page.locator(f'dialog [data-go="{expected_go}"]').count() == 1, (engine, "docs filter", fq)
     page.fill("#filter", "")

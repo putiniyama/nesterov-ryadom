@@ -2313,6 +2313,54 @@ const docs = [
     base + "?p=55961",
     "зим лед водн водоем",
   ],
+  [
+    "1493",
+    "Программа «Эффективные финансы» на 2027–2029 годы",
+    "26 ноября 2026",
+    "Постановление утверждает муниципальную программу управления финансами округа на 2027–2029 годы. Текст программы приведён в приложении.",
+    "https://admnesterov.ru/?p=55956",
+    "финанс",
+  ],
+  [
+    "1408",
+    "Капитальный ремонт многоквартирных домов",
+    "16 ноября 2026",
+    "В приложении перечислены дома, где общее имущество будут ремонтировать по решению администрации. Список относится к домам, где собственники сами не приняли решение о ремонте.",
+    "https://admnesterov.ru/?p=55927",
+    "капремонт капремонтн",
+  ],
+  [
+    "1407",
+    "Меры поддержки волонтёров",
+    "13 ноября 2026",
+    "В приложении перечислены меры поддержки, которые администрация округа предоставляет участникам добровольческой деятельности.",
+    "https://admnesterov.ru/?p=55920",
+    "волонтер доброволь",
+  ],
+  [
+    "1224",
+    "Начало отопительного сезона 2026–2027 годов",
+    "13 октября 2026",
+    "Администрация установила дату начала отопительного сезона в округе на 14 октября 2026 года. В постановлении указана дата перехода на круглосуточное отопление.",
+    "https://admnesterov.ru/?p=55377",
+    "отоплен отопительн теплоснабж батаре",
+  ],
+  [
+    "1003",
+    "Норматив на горячее питание в детских садах",
+    "28 августа 2026",
+    "Документ устанавливает норматив на организацию горячего питания в муниципальных дошкольных учреждениях с 1 октября 2026 года.",
+    "https://admnesterov.ru/?p=54841",
+    "питани детсад дошкольн",
+  ],
+  [
+    "170",
+    "Квоты на отдых для детей с инвалидностью и ОВЗ",
+    "2 марта 2026",
+    "В приложении указаны квоты на 2026 год для детей с инвалидностью и ограниченными возможностями здоровья в муниципальных организациях отдыха и оздоровления.",
+    "https://admnesterov.ru/?p=53206",
+    "квот овз инвалидност оздоровлен лагерь лагеря",
+  ],
 ];
 
 const catalog = docs.map(([n, t, s], i) => [
@@ -2430,7 +2478,7 @@ function contact(dept) {
   );
 }
 
-const docDeptMap = { 0: 1 };
+const docDeptMap = { 0: 1, 3: 0, 4: 1, 5: 3, 6: 1, 7: 5, 8: 5 };
 
 const roadLightStems = [
   "дорожн",
@@ -2627,7 +2675,11 @@ function matchDocs(q, { partial = false } = {}) {
   if (!parsed.rawNorm) return partial ? docs.map((_, i) => i) : [];
   const res = [];
   docs.forEach((doc, i) => {
-    const strictHit = docRules[i] ? docRules[i](parsed) : false;
+    const strictHit = docRules[i]
+      ? docRules[i](parsed)
+      : parsed.topicWords.includes(doc[0]) ||
+        hasAnyStem(parsed.topicWords, doc[5].split(" ")) ||
+        (doc[0] === "1408" && /капитальн[а-я]* ремонт/.test(parsed.topicNorm));
     const partialHit =
       partial &&
       parsed.rawNorm.length >= 2 &&
@@ -3571,8 +3623,11 @@ function reportForm(prefillQuery = "") {
     .join("");
 
   show(
-    "Подготовить обращение",
+    "Подать обращение",
     (transferNotice ? '<p id="transferNotice" role="status">' + escapeHtml(transferNotice) + '</p>' : "") +
+      '<div class="official-reception">' + ext(pub, "Открыть интернет-приёмную администрации") +
+      '<p class="note">Официальное обращение подаётся на сайте администрации. Здесь можно подготовить текст и скопировать его в форму приёмной.</p></div>' +
+      '<h3>Черновик обращения</h3>' +
       (!apiReady
         ? '<p class="note">Черновик хранится только до обновления страницы и никуда не отправляется.</p>'
         : "") +
@@ -3667,7 +3722,7 @@ function reportForm(prefillQuery = "") {
           '<h3 class="search-label">Отправка обращения</h3>' +
           '<button type="button" class="primary" data-go="submitDemoReport"' +
           (isSubmittingReport ? " disabled" : "") +
-          ">Отправить обращение</button>" +
+          ">Отправить пробную заявку</button>" +
           '<p class="note">Демо-режим: заявка сохраняется на сервере прототипа и не передаётся в официальную канцелярию. Не указывайте реальные персональные данные.</p>' +
           '<div id="crmResult" role="status"></div>' +
           '<details class="source-check"><summary>Проверить статус заявки</summary>' +
@@ -3940,7 +3995,7 @@ offline();
 const cards = (a) => a.map((v) => row(...v)).join("");
 
 function list(q) {
-  const docMatches = matchDocs(q, { partial: true });
+  const docMatches = matchDocs(q, { partial: true }).sort((a, b) => Number(docs[b][0]) - Number(docs[a][0]));
   const refMatches = matchReferenceDocs(q, { partial: true });
   let html = "";
   if (docMatches.length) {
@@ -3961,6 +4016,12 @@ function clearVideoUrl() {
 if (d) {
   d.onclose = () => {
     if (!d.open) {
+      const current = new URL(location.href);
+      if (current.searchParams.has("section") || current.searchParams.has("document")) {
+        current.searchParams.delete("section");
+        current.searchParams.delete("document");
+        history.replaceState(history.state, "", current.href);
+      }
       document.body.style.paddingRight = "";
       clearVideoUrl();
       stopVoiceRecording(true);
@@ -4639,6 +4700,12 @@ function publicationValidityNote(postId) {
 }
 
 const documentsByNumber = {
+  1493: ["files/1493.pdf", "5,1 МБ", "12 страниц", "27 ноября 2026"],
+  1408: ["files/1408.pdf", "873 КБ", "2 страницы", "17 ноября 2026"],
+  1407: ["files/1407.pdf", "3,4 МБ", "9 страниц", "14 ноября 2026"],
+  1224: ["files/1224.pdf", "559 КБ", "1 страница", "14 октября 2026"],
+  1003: ["files/1003.pdf", "1,1 МБ", "2 страницы", "29 августа 2026"],
+  170: ["files/170.pdf", "2,8 МБ", "6 страниц", "3 марта 2026"],
   1526: ["files/1526-1.pdf", "852 КБ", "2 страницы", "2 декабря 2026"],
   1495: ["files/1495.pdf", "1,7 МБ", "5 страниц", "28 ноября 2026"],
   1441: ["files/1441.pdf", "3,8 МБ", "8 страниц", "19 ноября 2026"],
@@ -4830,8 +4897,9 @@ function go(k, photoIndex) {
         cards([["docs", "Все документы"], people]),
     );
   }
-  if (k.match(/^doc[0-2]$/)) {
-    const [num, t, date, txt, link] = docs[+k[3]];
+  if (/^doc\d+$/.test(k) && docs[k.slice(3)]) {
+    const index = k.slice(3);
+    const [num, t, date, txt, link] = docs[index];
     const ev = Object.hasOwn(docEvidence, String(num ?? ""))
       ? docEvidence[String(num ?? "")]
       : null;
@@ -4846,11 +4914,12 @@ function go(k, photoIndex) {
         (ev ? "<br><small>" + escapeHtml(ev.limit) + "</small>" : "") +
         "</div>" +
         downloadDocument(num) +
-        (num === "1526" ? contact(departments[1]) : "") +
+        ext(link, "На сайте администрации") +
+        (index in docDeptMap ? contact(departments[docDeptMap[index]]) : "") +
         cards([
           people,
           [
-            "reportFromDoc" + k[3],
+            "reportFromDoc" + index,
             "Написать обращение по постановлению № " + num,
             "Откроет черновик без отправки",
           ],
@@ -4858,9 +4927,10 @@ function go(k, photoIndex) {
         ]),
     );
   }
-  if (k.match(/^reportFromDoc[0-2]$/)) {
-    const num = docs[+k.slice(-1)][0];
-    return reportForm(docDraftTemplates[num] || "");
+  if (/^reportFromDoc\d+$/.test(k) && docs[k.slice(13)]) {
+    const [num, title, date] = docs[k.slice(13)];
+    return reportForm(docDraftTemplates[num] ||
+      "Прошу разъяснить положения постановления № " + num + " от " + date + " года («" + title + "»).");
   }
   switch (k) {
     case "close":
@@ -5098,7 +5168,7 @@ function go(k, photoIndex) {
     case "docs":
       show(
         "Документы",
-        '<label for="filter">Номер или тема</label><input id="filter" type="search" placeholder="Например, 1526"><p id="docsStatus" class="sub" role="status"></p><div id="docsList">' +
+        '<label for="filter">Номер или тема</label><input id="filter" type="search" placeholder="Например, 1526 или отопление"><p id="docsStatus" class="sub" role="status"></p><div id="docsList">' +
           list("") +
           "</div>",
       );
@@ -6400,6 +6470,16 @@ async function hydrateFromApi() {
 
 renderHomepageBroadcast();
 hydrateFromApi();
+
+// Постоянные ссылки на разделы и документы по номеру, без привязки к порядку выдачи.
+function openPublicSection() {
+  const params = new URLSearchParams(location.search);
+  const section = params.get("section");
+  const index = docs.findIndex(([num]) => num === params.get("document"));
+  if (index >= 0) go("doc" + index);
+  else if (["docs", "people", "report"].includes(section)) go(section);
+}
+openPublicSection();
 
 /* Variant B: Real-photo city gallery switcher (01 / 02 / 03) */
 const citySlides = [

@@ -52,6 +52,29 @@ def run_e2e(page, engine, base_url):
         else None,
     )
 
+    # Public links for the three mobile journeys. Never submit to the official reception.
+    page.set_viewport_size(dict(width=390, height=844))
+    for section, control in (("docs", "#filter"), ("people", "#dept"), ("report", "#draft")):
+        page.goto(base_url + "/?section=" + section, wait_until="networkidle")
+        page.wait_for_selector(control)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        if section == "docs":
+            page.fill(control, "отопление")
+            page.click('#docsList [data-go="doc6"]')
+            assert page.locator(".doc-download").get_attribute("href") == "files/1224.pdf"
+            assert page.locator('dialog a[href="tel:+74014421122"]').is_visible()
+            page.click('dialog [data-go="reportFromDoc6"]')
+            assert "1224" in page.input_value("#draft")
+        elif section == "people":
+            page.fill(control, "дороги")
+            assert page.locator('dialog a[href="tel:+74014421122"]').is_visible()
+        else:
+            assert page.locator(".official-reception a").get_attribute("href") == "https://admnesterov.ru/?page_id=12944"
+        page.click('dialog [data-go="close"]')
+        page.wait_for_function("!location.search")
+    page.goto(base_url + "/?document=170", wait_until="networkidle")
+    assert page.locator(".doc-download").get_attribute("href") == "files/170.pdf"
+
     # 1. Open resident portal connected to live SQLite backend
     page.set_viewport_size(dict(width=1440, height=900))
     page.goto(base_url + "/", wait_until="networkidle")
@@ -341,6 +364,10 @@ def run_e2e(page, engine, base_url):
     assert page.request.get(sq_vid.evaluate("v => v.src")).body() == sample.read_bytes()
 
     # Exercise cancellation and scoped deletion using the temporary database only.
+    original_size = page.viewport_size
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.locator(".adm-detail-head #deleteTicketBtn").is_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     page.once("dialog", lambda prompt: prompt.dismiss())
     page.click("#deleteTicketBtn")
     assert sq_id in page.inner_text("#detailId")
@@ -349,6 +376,7 @@ def run_e2e(page, engine, base_url):
     page.wait_for_selector("#detailAttachments video", state="detached")
     page.click("#deleteTicketBtn")
     sq_row.wait_for(state="detached")
+    page.set_viewport_size(original_size)
     page.locator(f'#ticketList button:has-text("{ticket_id}")').first.click()
     page.click('[data-clear-field="publicReply"]')
     page.wait_for_function("!document.getElementById('editTicketPublicReply').value")

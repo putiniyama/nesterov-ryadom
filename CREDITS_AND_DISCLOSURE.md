@@ -113,3 +113,21 @@ Codex подготовил синтетические примеры обращ�
 ## Карта обращения
 
 Используется [Leaflet 1.9.4](https://leafletjs.com/) с [лицензией BSD-2-Clause](public/vendor/leaflet/LICENSE). JS и CSS поставляются локально. При открытии карты браузер запрашивает тайлы [OpenStreetMap](https://www.openstreetmap.org/copyright). На карте видна атрибуция. Для публичной нагрузки необходимо учитывать [условия сервиса тайлов](https://operations.osmfoundation.org/policies/tiles/).
+
+## Постановления от 17 декабря 2026 года (дата загрузки)
+
+- [files/1493.pdf](https://admnesterov.ru/wp-content/uploads/2026/11/1493.pdf) · [№ 1493 от 26 ноября 2026](https://admnesterov.ru/?p=55956)
+- [files/1408.pdf](https://admnesterov.ru/wp-content/uploads/2026/11/1408.pdf) · [№ 1408 от 16 ноября 2026](https://admnesterov.ru/?p=55927)
+- [files/1407.pdf](https://admnesterov.ru/wp-content/uploads/2026/11/1407.pdf) · [№ 1407 от 13 ноября 2026](https://admnesterov.ru/?p=55920)
+- [files/1224.pdf](https://admnesterov.ru/wp-content/uploads/2026/10/1224.pdf) · [№ 1224 от 13 октября 2026](https://admnesterov.ru/?p=55377)
+- [files/1003.pdf](https://admnesterov.ru/wp-content/uploads/2026/09/1003.pdf) · [№ 1003 от 28 августа 2026](https://admnesterov.ru/?p=54841)
+- [files/170.pdf](https://admnesterov.ru/wp-content/uploads/2026/03/170.pdf) · [№ 170 от 2 марта 2026](https://admnesterov.ru/?p=53206)
+
+SHA-256
+
+- files/1493.pdf  `b00f2922a503738707c15e7a970c37e6760ff9e3d3d0cacded9a2c244cfbe2e7`
+- files/1408.pdf  `51e7c320a989def28b7fd618ce3b12bb4ed95a2d570765f6660682be8b0b93e9`
+- files/1407.pdf  `457ccfb12866e361fa2518f0c8c00398f1ad8b9f99767b0d806faa75be4d911e`
+- files/1224.pdf  `b551eeaa22f18c89e18a2c17569c98e8bd0c521bde5481f8c611ad9ae1d0da1f`
+- files/1003.pdf  `d2bb99561c9fe1d4242cd0445b6716fb3779f20763f05a1a77de7dc1a8a7207a`
+- files/170.pdf  `8deb7f9d71f8093fd155a0d4eb4f30bbcc7332257b212b1cd74324a9759f62a4`

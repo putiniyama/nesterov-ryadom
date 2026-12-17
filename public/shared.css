@@ -2101,3 +2101,14 @@ html.dark #mapPicker input { background: black; color: white; }
 @media (max-width: 360px) {
   .map-fields { grid-template-columns: minmax(0,1fr); }
 }
+
+.body .official-reception {
+  padding: 0 14px 12px;
+  border-left: 4px solid currentColor;
+  background: var(--warm);
+  margin-bottom: 20px;
+}
+.body .official-reception a { display: flex; justify-content: space-between; }
+.body .official-reception .note { margin: 0; }
+.body .official-reception svg { flex: none; }
+html.dark .official-reception { background: black; }

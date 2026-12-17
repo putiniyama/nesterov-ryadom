@@ -237,7 +237,7 @@ SEED_DEPARTMENTS: tuple[tuple[int, str, str, str, str], ...] = (
     ),
 )
 
-# 3 проверенных постановления из public/app.js (docs + documentsByNumber + docEvidence)
+# Проверенные постановления из public/app.js (docs + documentsByNumber + docEvidence)
 SEED_DOCUMENTS: tuple[dict[str, Any], ...] = (
     {
         "num": "1526",
@@ -300,6 +300,90 @@ SEED_DOCUMENTS: tuple[dict[str, Any], ...] = (
             "толщину льда на конкретном водоёме."
         ),
         "department_id": None,
+    },
+    {
+        "num": "1493",
+        "title": "Программа «Эффективные финансы» на 2027–2029 годы",
+        "doc_date": "26 ноября 2026",
+        "summary": "Постановление утверждает муниципальную программу управления финансами округа на 2027–2029 годы. Текст программы приведён в приложении.",
+        "source_url": "https://admnesterov.ru/?p=55956",
+        "pdf_path": "files/1493.pdf",
+        "pdf_size": "5,1 МБ",
+        "pdf_pages": "12 страниц",
+        "pub_date": "27 ноября 2026",
+        "verified_pages": "стр. 1 PDF",
+        "limit_note": "",
+        "department_id": 0,
+    },
+    {
+        "num": "1408",
+        "title": "Капитальный ремонт многоквартирных домов",
+        "doc_date": "16 ноября 2026",
+        "summary": "В приложении перечислены дома, где общее имущество будут ремонтировать по решению администрации. Список относится к домам, где собственники сами не приняли решение о ремонте.",
+        "source_url": "https://admnesterov.ru/?p=55927",
+        "pdf_path": "files/1408.pdf",
+        "pdf_size": "873 КБ",
+        "pdf_pages": "2 страницы",
+        "pub_date": "17 ноября 2026",
+        "verified_pages": "стр. 1 PDF",
+        "limit_note": "",
+        "department_id": 1,
+    },
+    {
+        "num": "1407",
+        "title": "Меры поддержки волонтёров",
+        "doc_date": "13 ноября 2026",
+        "summary": "В приложении перечислены меры поддержки, которые администрация округа предоставляет участникам добровольческой деятельности.",
+        "source_url": "https://admnesterov.ru/?p=55920",
+        "pdf_path": "files/1407.pdf",
+        "pdf_size": "3,4 МБ",
+        "pdf_pages": "9 страниц",
+        "pub_date": "14 ноября 2026",
+        "verified_pages": "стр. 1 PDF",
+        "limit_note": "",
+        "department_id": 3,
+    },
+    {
+        "num": "1224",
+        "title": "Начало отопительного сезона 2026–2027 годов",
+        "doc_date": "13 октября 2026",
+        "summary": "Администрация установила дату начала отопительного сезона в округе на 14 октября 2026 года. В постановлении указана дата перехода на круглосуточное отопление.",
+        "source_url": "https://admnesterov.ru/?p=55377",
+        "pdf_path": "files/1224.pdf",
+        "pdf_size": "559 КБ",
+        "pdf_pages": "1 страница",
+        "pub_date": "14 октября 2026",
+        "verified_pages": "стр. 1 PDF",
+        "limit_note": "",
+        "department_id": 1,
+    },
+    {
+        "num": "1003",
+        "title": "Норматив на горячее питание в детских садах",
+        "doc_date": "28 августа 2026",
+        "summary": "Документ устанавливает норматив на организацию горячего питания в муниципальных дошкольных учреждениях с 1 октября 2026 года.",
+        "source_url": "https://admnesterov.ru/?p=54841",
+        "pdf_path": "files/1003.pdf",
+        "pdf_size": "1,1 МБ",
+        "pdf_pages": "2 страницы",
+        "pub_date": "29 августа 2026",
+        "verified_pages": "стр. 1 PDF",
+        "limit_note": "",
+        "department_id": 5,
+    },
+    {
+        "num": "170",
+        "title": "Квоты на отдых для детей с инвалидностью и ОВЗ",
+        "doc_date": "2 марта 2026",
+        "summary": "В приложении указаны квоты на 2026 год для детей с инвалидностью и ограниченными возможностями здоровья в муниципальных организациях отдыха и оздоровления.",
+        "source_url": "https://admnesterov.ru/?p=53206",
+        "pdf_path": "files/170.pdf",
+        "pdf_size": "2,8 МБ",
+        "pdf_pages": "6 страниц",
+        "pub_date": "3 марта 2026",
+        "verified_pages": "стр. 1 PDF",
+        "limit_note": "",
+        "department_id": 5,
     },
 )
 
@@ -1318,6 +1402,7 @@ class Database:
                 dept_count = conn.execute("SELECT COUNT(*) FROM departments").fetchone()[0]
                 if dept_count == 0:
                     self._seed_initial_data(conn)
+                self._ensure_documents(conn)
                 self._ensure_import_16_publications(conn)
                 self._ensure_seed_guides(conn)
                 self._ensure_seed_broadcast(conn)
@@ -1470,18 +1555,8 @@ class Database:
             created_at=IMPORT_16_UPDATED_AT,
         )
 
-    def _seed_initial_data(self, conn: sqlite3.Connection) -> None:
-        conn.executemany(
-            """
-            INSERT INTO departments (id, name, phone, keys, meta, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            [
-                (dept_id, name, phone, keys, meta, SEED_UPDATED_AT)
-                for dept_id, name, phone, keys, meta in SEED_DEPARTMENTS
-            ],
-        )
-
+    def _ensure_documents(self, conn: sqlite3.Connection) -> None:
+        """Дополняет существующий каталог, сохраняя правки сотрудников."""
         conn.executemany(
             """
             INSERT INTO documents (
@@ -1490,6 +1565,7 @@ class Database:
                 verified_pages, limit_note, department_id, updated_at
             )
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(num) DO NOTHING
             """,
             [
                 (
@@ -1508,6 +1584,18 @@ class Database:
                     SEED_UPDATED_AT,
                 )
                 for doc in SEED_DOCUMENTS
+            ],
+        )
+
+    def _seed_initial_data(self, conn: sqlite3.Connection) -> None:
+        conn.executemany(
+            """
+            INSERT INTO departments (id, name, phone, keys, meta, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            [
+                (dept_id, name, phone, keys, meta, SEED_UPDATED_AT)
+                for dept_id, name, phone, keys, meta in SEED_DEPARTMENTS
             ],
         )
 

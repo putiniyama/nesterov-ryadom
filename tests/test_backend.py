@@ -129,6 +129,20 @@ class BackendTestBase(unittest.TestCase):
 
 
 class TestDatabaseAndRouting(unittest.TestCase):
+    def test_document_import_preserves_edited_titles(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "existing.db"
+            db = Database(path)
+            with db.connect() as conn:
+                conn.execute("DELETE FROM documents WHERE num NOT IN ('1526', '1495', '1441')")
+                conn.execute("UPDATE documents SET title = 'Правка редактора' WHERE num = '1526'")
+            Database(path)
+            db = Database(path)
+            with db.connect() as conn:
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0], 9)
+                self.assertEqual(conn.execute("SELECT title FROM documents WHERE num = '1526'").fetchone()[0],
+                                 "Правка редактора")
+
     def test_seed_data_and_sqlite_pragmas(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "seed.db"
@@ -141,7 +155,7 @@ class TestDatabaseAndRouting(unittest.TestCase):
                 self.assertEqual(journal, "wal")
 
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM departments").fetchone()[0], 9)
-                self.assertEqual(conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0], 3)
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0], 9)
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM publications").fetchone()[0], 11)
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM tickets").fetchone()[0], 2)
 
@@ -284,7 +298,7 @@ class TestStaticAndCatalogEndpoints(BackendTestBase):
         self.assertEqual([d["id"] for d in cat["departments"]], list(range(9)))
         self.assertEqual(cat["departments"][0]["phoneFormatted"], "+7 (40144) 2-22-35")
 
-        self.assertEqual([d["num"] for d in cat["documents"]], ["1526", "1495", "1441"])
+        self.assertEqual([d["num"] for d in cat["documents"]], ["1526", "1495", "1493", "1441", "1408", "1407", "1224", "1003", "170"])
         self.assertEqual(cat["documents"][0]["verifiedPages"], "стр. 2 PDF")
         self.assertEqual(cat["documents"][0]["pdfPath"], "files/1526-1.pdf")
 

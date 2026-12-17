@@ -17,6 +17,12 @@ REQUIRED_CREDIT_FILES = (
     "files/1526-1.pdf",
     "files/1495.pdf",
     "files/1441.pdf",
+    "files/1493.pdf",
+    "files/1408.pdf",
+    "files/1407.pdf",
+    "files/1224.pdf",
+    "files/1003.pdf",
+    "files/170.pdf",
 )
 
 RU_MONTHS = {

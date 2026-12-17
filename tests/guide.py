@@ -21,7 +21,7 @@ with sync_playwright() as pw:
    assert page.evaluate("Array.from(document.querySelectorAll('.p-pills button')).every(b=>b.scrollWidth<=b.clientWidth+1)"), (width,name)
    assert page.evaluate("document.querySelector('.p-nav').scrollWidth<=document.querySelector('.p-nav').clientWidth+1"), (width,name,'navigation')
    rows=page.evaluate("new Set([...document.querySelectorAll('.p-pills button')].map(b=>b.offsetTop)).size")
-   assert rows == (1 if width>1100 else 2 if width>640 else 3), (width,rows)
+   assert rows == (1 if width>1100 else 2 if width>640 else 4), (width,rows)
   for width in [937,390]:
    page.set_viewport_size(dict(width=width,height=844))
    for n in [2,3,4,5,1,0]:
