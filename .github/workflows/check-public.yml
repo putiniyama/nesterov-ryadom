@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   workflow_call:
   push:
-    branches: [feature/municipal-portal]
+    branches: [main]
     paths:
       - ".github/workflows/check-public.yml"
       - "deploy/check_public.py"

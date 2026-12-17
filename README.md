@@ -3,7 +3,6 @@
 Прототип портала администрации **Нестеровского муниципального округа** Калининградской области с локальным кабинетом сотрудника (CRM, CMS и студия прямого эфира). Проект создан для Первого ИИ-хакатона Калининградской области (**Space × Sea Lab**, 14–18 декабря 2026).
 
 - Демонстрационная версия: https://adminnesterov.chislomania.ru/
-- Актуальная рабочая ветка: `feature/municipal-portal`
 
 > [!NOTE]
 > Это учебный прототип: официальные обращения по 59-ФЗ он не принимает и в администрацию их не пересылает. В серверном режиме заявки и вложения сохраняются только в локальной базе SQLite; в статическом режиме форма работает как локальный черновик. Кнопки входа «Госуслуги» и «MAX» — демонстрационные заглушки без ввода реальных учётных данных и без OAuth.
@@ -133,7 +132,7 @@
 ### 1. Клонирование
 
 ```sh
-git clone -b feature/municipal-portal https://github.com/putiniyama/nesterov-ryadom.git
+git clone https://github.com/putiniyama/nesterov-ryadom.git
 cd nesterov-ryadom
 ```
 
@@ -212,7 +211,7 @@ python3 scripts/build_router.py
 
 Подробная инструкция по структуре релизов (`/opt/adminnesterov/releases/<sha12>`), `systemd`, Nginx и резервному копированию находится в [deploy/README.md](deploy/README.md). Поддерживаются три способа:
 
-1. **Автоматически через GitHub Actions** ([.github/workflows/deploy.yml](.github/workflows/deploy.yml)): запускается при `push` в `feature/municipal-portal` (при изменении кода, статики, данных или скриптов выкладки) или вручную (`workflow_dispatch`). Прогоняет статические и бэкенд-проверки, собирает архив `deploy/package.py` и применяет его через `deploy/update.sh --apply` с резервной копией SQLite и автооткатом при сбое.
+1. **Автоматически через GitHub Actions** ([.github/workflows/deploy.yml](.github/workflows/deploy.yml)): запускается при `push` в `main` (при изменении кода, статики, данных или скриптов выкладки) или вручную (`workflow_dispatch`). Прогоняет статические и бэкенд-проверки, собирает архив `deploy/package.py` и применяет его через `deploy/update.sh --apply` с резервной копией SQLite и автооткатом при сбое.
    Необходимые GitHub Secrets: `VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY`, `VPS_SSH_KNOWN_HOSTS` (и опционально `VPS_PORT`).
 2. **Вручную по SSH с локальной машины:** `./deploy/update.sh <user>@<host>` (есть флаги `--dry-run`, `--build-only`, `--help`).
 3. **Прямо на сервере из приватного GitHub** (по read-only Deploy Key): `sudo bash /opt/adminnesterov/repo/deploy/pull-update.sh`.

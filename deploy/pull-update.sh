@@ -7,7 +7,7 @@
 # Переменные окружения (необязательно):
 #   REPO_DIR=/opt/adminnesterov/repo
 #   REPO_URL=git@github.com:putiniyama/nesterov-ryadom.git
-#   BRANCH=feature/municipal-portal
+#   BRANCH=main
 #   DEPLOY_KEY=/root/.ssh/nesterov_deploy_ro
 #
 # Секреты и ключи в скрипт не записываются. Перед переключением вызывается
@@ -17,7 +17,7 @@ set -euo pipefail
 
 REPO_DIR="${REPO_DIR:-/opt/adminnesterov/repo}"
 REPO_URL="${REPO_URL:-git@github.com:putiniyama/nesterov-ryadom.git}"
-BRANCH="${BRANCH:-feature/municipal-portal}"
+BRANCH="${BRANCH:-main}"
 DEPLOY_KEY="${DEPLOY_KEY:-/root/.ssh/nesterov_deploy_ro}"
 
 if [ "$(id -u)" -ne 0 ]; then
