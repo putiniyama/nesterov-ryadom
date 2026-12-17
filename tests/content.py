@@ -44,7 +44,7 @@ with sync_playwright() as pw:
   assert page.evaluate('document.activeElement.dataset.placeChip==="5"')
   page.focus('[data-place-chip="0"]')
   page.keyboard.press('Enter')
-  assert page.text_content('#locality')=='Весь округ'
+  assert page.text_content('#locality')=='Все населённые пункты'
   for q,k in [('Родин','head'),('хвойные','story1'),('Кадастр','story3'),('Уварово','story0'),('Темп','doc0'),('герб','symbols')]:
    page.fill('#query',q)
    page.keyboard.press('Enter')
@@ -53,7 +53,7 @@ with sync_playwright() as pw:
    assert page.evaluate('panel.scrollWidth<=panel.clientWidth+1'),(eng,k,'overflow')
    page.keyboard.press('Escape')
   page.locator('.bulletin .p-sec-link').click()
-  assert page.locator('dialog [data-go^=story]').count()==6
+  assert page.locator('dialog [data-go^=story]').count()==11
   page.keyboard.press('Escape')
   ctx.set_offline(page_url.startswith('file:'))
   for n,file in enumerate(['1526-1','1495','1441']):
@@ -67,6 +67,19 @@ with sync_playwright() as pw:
    else:
     with page.expect_download() as save:
      page.click('dialog a[download]')
+    assert save.value.path().read_bytes()==pdf.read_bytes()
+   page.keyboard.press('Escape')
+  for n, (q, fname) in enumerate([('устав', 'charter'), ('бюджет', 'budget'), ('бланк', 'form')]):
+   page.fill('#query', q)
+   page.keyboard.press('Enter')
+   page.click('dialog [data-go="ref'+str(n)+'"]')
+   pdf=base/'files'/(fname+'.pdf')
+   if page_url== (base/'index.html').as_uri():
+    assert page.locator('dialog .doc-download').evaluate('(a)=>a.href') == pdf.as_uri()
+    assert pdf.read_bytes().startswith(b'%PDF')
+   else:
+    with page.expect_download() as save:
+     page.click('dialog a.doc-download[download]')
     assert save.value.path().read_bytes()==pdf.read_bytes()
    page.keyboard.press('Escape')
   ctx.set_offline(False)

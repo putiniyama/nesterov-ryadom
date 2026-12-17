@@ -1,0 +1,31 @@
+[Unit]
+Description=Nesterov municipal portal demo
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=adminnesterov
+StateDirectoryMode=0700
+WorkingDirectory=/opt/adminnesterov/current
+EnvironmentFile=/etc/adminnesterov/portal.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=NESTEROV_DB=/var/lib/adminnesterov/portal.db
+ExecStartPre=/usr/bin/python3 -c "import os,sys; sys.exit(len(os.getenv('NESTEROV_ADMIN_PASS','')) < 24)"
+ExecStart=/usr/bin/python3 backend/server.py --host 127.0.0.1 --port ${PORT} --quiet
+Restart=on-failure
+RestartSec=5
+UMask=0077
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_UNIX
+MemoryMax=256M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

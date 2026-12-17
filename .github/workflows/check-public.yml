@@ -1,0 +1,22 @@
+name: Check public portal from outside the VPS
+on:
+  workflow_dispatch:
+  workflow_call:
+  push:
+    branches: [feature/municipal-portal]
+    paths:
+      - ".github/workflows/check-public.yml"
+      - "deploy/check_public.py"
+
+permissions:
+  contents: read
+
+jobs:
+  public-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: python3 deploy/check_public.py

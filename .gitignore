@@ -12,3 +12,8 @@ test-results/
 /archive/
 /Экспорт без названия/
 *.log
+
+# Local runtime SQLite database files (auto-seeded by backend/server.py)
+data/*.db
+data/*.db-wal
+data/*.db-shm

@@ -3,12 +3,25 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Нестеровский муниципальный округ · Прототип портала</title>
+    <title>Нестеровский муниципальный округ · Портал администрации</title>
+    <link rel="icon" href="favicon.ico" sizes="any" />
+    <link rel="icon" type="image/png" href="assets/favicon-32.png" sizes="32x32" />
+    <link rel="icon" type="image/png" href="assets/favicon-192.png" sizes="192x192" />
+    <link rel="apple-touch-icon" href="assets/apple-touch-icon.png" />
     <link rel="stylesheet" href="shared.css" />
     <link rel="stylesheet" href="portal.css" />
+    <script defer src="router.js"></script>
+    <script defer src="report-map.js"></script>
+    <script defer src="app.js"></script>
+    <script async fetchpriority="low" src="document-pages.js"></script>
   </head>
   <body>
     <a class="jump" href="#main">К содержанию</a>
+
+    <button class="jump" data-jump="access">Настроить чтение</button>
+    <button class="jump" data-jump="docs">Найти документ</button>
+    <button class="jump" data-jump="people">Контакты отделов</button>
+    <button class="jump" data-jump="report">Написать обращение</button>
 
     <header class="p-header">
       <div class="p-topbar">
@@ -22,7 +35,7 @@
               />
             </span>
             <span class="p-brand-copy">
-              <strong>НЕСТЕРОВСКИЙ ОКРУГ</strong>
+              <strong>НЕСТЕРОВСКИЙ МУНИЦИПАЛЬНЫЙ ОКРУГ</strong>
               <small
                 >Администрация<span class="region">
                   · Калининградская область</span
@@ -43,19 +56,32 @@
             </span>
 
             <button
+              type="button"
               class="place p-top-btn"
               data-go="place"
               title="Выбрать населённый пункт"
             >
               <i data-icon="pin"></i>
-              <span id="locality">Весь округ</span>
+              <span id="locality">Все населённые пункты</span>
               <i data-icon="down"></i>
             </button>
 
             <button
+              type="button"
+              class="p-top-btn p-auth-btn"
+              data-go="auth"
+              aria-label="Вход в личный кабинет (учебный)"
+              title="Учебный вход"
+            >
+              <i data-icon="user"></i>
+              <span class="p-btn-lbl" id="authTopLabel">Войти</span>
+            </button>
+
+            <button
+              type="button"
               class="p-top-btn p-access-btn"
               data-go="access"
-              aria-label="Версия для слабовидящих и настройки доступности"
+              aria-label="Аа. Доступность и версия для слабовидящих" aria-haspopup="dialog"
               title="Доступность"
             >
               <span class="p-aa">Аа</span>
@@ -63,6 +89,7 @@
             </button>
 
             <button
+              type="button"
               class="p-top-btn p-menu-btn"
               data-go="menu"
               aria-label="Меню"
@@ -75,24 +102,24 @@
       <div class="p-nav-bar">
         <div class="p-wrap p-nav-in">
           <nav class="p-nav" aria-label="Основные разделы">
-            <button data-go="docs">Документы</button>
-            <button data-go="people">Контакты</button>
-            <button data-go="report">Обращения</button>
-            <button data-go="news">Новости</button
-            ><button data-go="head">Глава администрации</button>
-            <button data-go="visit">Гид по округу</button>
+            <button type="button" data-go="docs">Документы</button>
+            <button type="button" data-go="people">Контакты</button>
+            <button type="button" data-go="report">Обращения</button>
+            <button type="button" data-go="news">Новости</button
+            ><button type="button" data-go="head">Глава администрации</button>
+            <button type="button" data-go="visit" aria-label="Гид по муниципальному округу">Гид</button>
           </nav>
 
           <form class="p-search" role="search" id="search">
             <input
               type="search"
-              id="query"
-              placeholder="Поиск по сайту"
-              data-placeholder="Поиск по сайту"
-              aria-label="Поиск по сайту округа"
+              id="query" enterkeyhint="search"
+              placeholder="Поиск по сайту, № 1526"
+              aria-label="Поиск по сайту муниципального округа"
               autocomplete="off"
               maxlength="160"
             />
+            <div id="quickResults" hidden></div>
             <button type="submit" class="p-search-btn" aria-label="Найти">
               <i data-icon="search"></i>
             </button>
@@ -104,58 +131,56 @@
     <main id="main" tabindex="-1">
       <div class="net" role="status" hidden></div>
 
-      <section class="p-hero" aria-label="Главное в округе">
+      <div class="p-wrap" id="announcement" hidden>
+        <button type="button" class="event-notice" data-go="live">
+          <span>Видеоконференция · <time id="eventTime"></time></span>
+          <strong id="eventTitle"></strong>
+          <span id="eventAction"></span>
+        </button>
+      </div>
+      <section class="p-hero" aria-label="Главное в муниципальном округе">
         <div class="p-wrap">
           <div class="p-title-row">
-            <h1>Портал Нестеровского округа</h1>
-            <span class="p-proto-note"
-              >Прототип · Обращения не отправляются</span
-            >
+            <h1>Портал Нестеровского муниципального округа</h1>
           </div>
 
           <button
+            type="button"
             class="city-mobile"
             data-go="place"
             title="Выбрать населённый пункт"
           >
-            <i data-icon="pin"></i><span data-locality>Весь округ</span
+            <i data-icon="pin"></i><span data-locality>Все населённые пункты</span
             ><i data-icon="down"></i>
           </button>
-          <div class="p-pills" aria-label="Быстрые переходы">
-            <button type="button" data-go="doc0">
-              Постановление №&nbsp;1526
-            </button>
-            <button type="button" data-go="people">Телефоны отделов</button>
-            <button type="button" data-go="report">Написать обращение</button>
+          <nav class="p-pills" aria-label="Быстрые переходы">
+            <button type="button" data-go="docs"><i data-icon="doc"></i>Найти документ</button>
+            <button type="button" data-go="people"><i data-icon="phone"></i>Контакты отделов</button>
+            <button type="button" data-go="report"><i data-icon="write"></i>Подать обращение</button>
             <button type="button" data-dept="дороги">Дороги и свет</button>
             <button type="button" data-go="live">Эфир главы</button>
-            <button type="button" data-go="visit">Гид по округу</button>
-          </div>
+            <button type="button" data-go="visit">Гид по муниципальному округу</button>
+          </nav>
 
           <div class="p-bento">
-            <button class="p-vert-card" data-go="visit">
-              <div class="p-vert-copy">
+            <button type="button" class="p-vert-card" data-go="visit">
+              <span class="p-vert-copy">
                 <span class="p-cat-meta" id="placeGuideSpot"
-                  >Гид по округу · Токаревка</span
+                  >Гид по муниципальному округу · Токаревка</span
                 >
-                <strong aria-live="polite" id="placeGuideTitle"
-                  >Железнодорожный мост в Токаревке</strong
+                <strong id="placeGuideTitle"
+                  >Железнодорожный мост у посёлка Токаревка</strong
                 >
                 <span class="p-vert-sub" id="placeGuideText">
-                  Мост через реку Красную — один из самых высоких в области. Его
-                  высота — 21 метр, длина — 106 метров.
+                  Арочный мост начала XX века через реку Красную. Действующий
+                  ж/д путь; подход и доступность маршрута не проверялись.
                 </span>
                 <span class="guide-action"
                   ><span id="placeGuideAction">Открыть гид</span
                   ><i data-icon="arrow"></i
                 ></span>
-              </div>
-              <span id="guideContact" hidden
-                >Управление культуры и туризма<br /><b
-                  >+7 (40144) 2-26-86</b
-                ></span
-              >
-              <div class="p-vert-media">
+              </span>
+              <span class="p-vert-media">
                 <img
                   id="placeGuidePhoto"
                   src="assets/tokarevka.jpg"
@@ -163,27 +188,28 @@
                   width="768"
                   height="432"
                 />
-              </div>
+                <span id="guideCaption" hidden></span>
+              </span>
             </button>
 
             <div class="p-center-col">
-              <button class="p-lead-story" data-go="doc1">
+              <button type="button" class="p-lead-story" data-go="doc1">
                 <img
                   src="assets/photo-street.jpg"
-                  alt="Улица Нестерова. Иллюстрация к материалу о благоустройстве"
+                  alt=""
                   width="1600"
                   height="1056"
                 />
-                <div class="p-lead-scrim" aria-hidden="true"></div>
-                <div class="p-lead-caption">
+                <span class="p-lead-scrim" aria-hidden="true"></span>
+                <span class="p-lead-caption">
                   <span class="p-lead-meta"
                     >Благоустройство · Постановление № 1495 от 27 ноября
                     2026</span
                   >
-                  <h2>
-                    Какие территории вошли в программу благоустройства округа
-                  </h2>
-                </div>
+                  <span class="p-lead-title">
+                    Какие территории вошли в программу благоустройства муниципального округа
+                  </span>
+                </span>
               </button>
 
               <section class="bulletin" id="news" aria-labelledby="latest">
@@ -219,11 +245,9 @@
                     </button>
                   </li>
                   <li>
-                    <button data-go="story3">
-                      <span>4 декабря<small>Кадастр</small></span
-                      ><strong
-                        >Обновлена кадастровая стоимость земельных
-                        участков</strong
+                    <button data-go="story6">
+                      <span>9 декабря<small>Извещение</small></span
+                      ><strong>Участки в Нестерове и Вознесенском</strong
                       ><i data-icon="right"></i>
                     </button>
                   </li>
@@ -235,24 +259,23 @@
               class="p-side-col"
               aria-label="Приёмная, глава администрации и выбор населённого пункта"
             >
-              <button class="act p-reception-card" data-go="report">
-                <div class="p-rec-top">
+              <button type="button" class="act p-reception-card" data-go="report">
+                <span class="p-rec-top">
                   <span class="p-rec-ic" data-icon="write"></span>
                   <span class="p-rec-kicker">Электронная приёмная</span>
-                </div>
+                </span>
                 <strong>Подготовить обращение</strong>
                 <small>
-                  Опишите проблему. Если есть видео, сохраните из него кадр для
-                  отправки в приёмную.
+                  Опишите проблему, приложите фото, видео или голосовое сообщение.
                 </small>
                 <span class="p-rec-cta"
-                  >Начать черновик <i data-icon="arrow"></i
+                  >Написать обращение <i data-icon="arrow"></i
                 ></span>
               </button>
 
               <section class="chief" aria-labelledby="chiefName">
                 <button class="chief-id" data-go="head">
-                  <img
+                  <img loading="lazy" decoding="async"
                     src="assets/rodin.jpg"
                     width="92"
                     height="111"
@@ -268,15 +291,15 @@
                 <div class="chief-links">
                   <button data-go="head">
                     Личный приём <i data-icon="arrow"></i></button
-                  ><button data-go="live">
+                  ><button data-go="live" id="chiefLiveBtn">
                     <i data-icon="radio"></i> Эфиры
                   </button>
                 </div>
               </section>
               <div class="p-side-box">
                 <div class="p-side-box-head">
-                  <h3>Выберите населённый пункт</h3>
-                  <small id="heroPlaceTitle">Весь Нестеровский округ</small>
+                  <h2>Выберите населённый пункт</h2>
+                  <small id="heroPlaceTitle">Весь Нестеровский муниципальный округ</small>
                 </div>
                 <div
                   class="p-place-grid"
@@ -284,7 +307,7 @@
                   aria-label="Выбор населённого пункта"
                 >
                   <button type="button" data-place-chip="0" aria-pressed="true">
-                    Весь округ
+                    Все населённые пункты
                   </button>
                   <button
                     type="button"
@@ -322,12 +345,57 @@
                     Чистые Пруды
                   </button>
                 </div>
+                <div id="localActions" hidden></div>
                 <p class="p-place-hint" aria-live="polite" id="heroPlaceNote">
-                  Все постановления и 9 отделов администрации доступны без
-                  регистрации.
+                  Документы и контакты отделов доступны без регистрации.
                 </p>
               </div>
             </aside>
+          </div>
+        </div>
+      </section>
+
+      <section
+        class="p-band-white p-border-top"
+        id="liveBand"
+        aria-labelledby="liveBandTitle"
+        hidden
+      >
+        <div class="p-wrap">
+          <div class="p-live-card" id="liveCard" data-live-status="archive">
+            <div class="p-live-copy">
+              <div class="p-live-kicker-row">
+                <span class="p-live-badge" id="liveStatusBadge"
+                  ><span class="p-live-dot" aria-hidden="true"></span
+                  ><span id="liveStatusText">Запись эфира</span></span
+                >
+                <span class="p-live-meta" id="liveScheduledText"></span>
+              </div>
+              <h2 id="liveBandTitle">Прямой эфир</h2>
+              <p class="p-live-speaker" id="liveSpeakerText"></p>
+              <p class="p-live-summary" id="liveSummaryText"></p>
+              <div class="p-live-actions" id="liveActions">
+                <button
+                  type="button"
+                  class="p-live-btn-secondary"
+                  data-go="live"
+                >
+                  Подробнее и вопрос к эфиру
+                </button>
+              </div>
+            </div>
+            <div class="p-live-stage" id="liveStage">
+              <div class="p-live-poster">
+                <img loading="lazy" decoding="async"
+                  class="p-live-avatar"
+                  src="assets/rodin.jpg"
+                  alt=""
+                  width="64"
+                  height="76"
+                />
+                <span class="p-live-stage-label" id="liveStageLabel">Прямой эфир</span>
+              </div>
+            </div>
           </div>
         </div>
       </section>
@@ -343,21 +411,21 @@
             <button class="act p-srv-card" data-go="docs">
               <span class="p-srv-ic" data-icon="doc"></span>
               <strong>Найти документ</strong>
-              <small>Постановления № 1526, 1495, 1441 и поиск по номеру</small>
+              <small>Постановления, устав, бюджет и бланки</small>
               <span class="p-srv-go">Открыть <i data-icon="right"></i></span>
             </button>
 
             <button class="act p-srv-card" data-go="people">
               <span class="p-srv-ic" data-icon="phone"></span>
               <strong>Контакты отделов</strong>
-              <small>Приёмная и 8 подразделений, фильтр по теме</small>
+              <small>Телефоны приёмной и отделов</small>
               <span class="p-srv-go">Позвонить <i data-icon="right"></i></span>
             </button>
 
             <button class="act p-srv-card" data-go="report">
               <span class="p-srv-ic brick" data-icon="write"></span>
               <strong>Подать обращение</strong>
-              <small>Черновик, кадр JPG из видео и переход в приёмную</small>
+              <small>Черновик, фото, видео и голосовое</small>
               <span class="p-srv-go"
                 >Подготовить <i data-icon="right"></i
               ></span>
@@ -366,9 +434,7 @@
             <button class="p-srv-card" data-go="live">
               <span class="p-srv-ic slate" data-icon="radio"></span>
               <strong>Эфиры главы администрации</strong>
-              <small
-                >Прямая линия с Алексеем Родиным от 7 августа · 32 мин</small
-              >
+              <small>Записи и вопросы к эфиру</small>
               <span class="p-srv-go"
                 >Где смотреть <i data-icon="right"></i
               ></span>
@@ -381,7 +447,7 @@
         <div class="p-wrap">
           <div class="p-sec-head">
             <h2 id="hotTitle">Телефоны администрации</h2>
-            <button class="p-sec-link" data-go="people">Все 9 отделов →</button>
+            <button class="p-sec-link" data-go="people">Все отделы →</button>
           </div>
 
           <div class="p-hot-grid">
@@ -427,56 +493,57 @@
             <button class="p-sec-link" data-go="docs">Все документы →</button>
           </div>
 
-          <button class="p-hit-card" data-go="doc0">
-            <div class="p-hit-left">
+          <button type="button" class="p-hit-card" data-go="doc0">
+            <span class="p-hit-left">
               <span class="p-hit-tag"
-                >Часто ищут · Постановление № 1526 от 1 декабря 2026</span
+                >Постановление № 1526 · 1 декабря 2026</span
               >
-              <h3>Управляющие организации для многоквартирных домов</h3>
-              <p>
+              <span class="p-hit-title"
+                >Управляющие организации для многоквартирных домов</span
+              >
+              <span class="p-hit-desc">
                 Перечень для домов, где собственники не выбрали способ
-                управления. В карточке — ссылка на оригинал, телефон отдела ЖКХ
-                и переход к обращению.
-              </p>
-            </div>
+                управления.
+              </span>
+            </span>
             <span class="p-hit-action"
-              >Открыть карточку <i data-icon="arrow"></i
+              >Открыть <i data-icon="arrow"></i
             ></span>
           </button>
 
           <div class="p-dir-cols">
-            <button class="p-dir-item" data-dept="дороги">
+            <a href="?department=1" class="p-dir-item" data-dept="дороги">
               <i data-icon="doc"></i>
               <span>ЖКХ, капитальный ремонт и дорожное хозяйство</span>
-            </button>
-            <button class="p-dir-item" data-dept="земел">
+            <i data-icon="right"></i></a>
+            <a href="?department=2" class="p-dir-item" data-dept="земел">
               <i data-icon="map"></i>
               <span>Земельные отношения и муниципальный контроль</span>
-            </button>
-            <button class="p-dir-item" data-dept="образован">
+            <i data-icon="right"></i></a>
+            <a href="?department=5" class="p-dir-item" data-dept="образован">
               <i data-icon="doc"></i>
               <span>Управление образования: школы и детские сады</span>
-            </button>
-            <button class="p-dir-item" data-dept="соцзащит">
+            <i data-icon="right"></i></a>
+            <a href="?department=4" class="p-dir-item" data-dept="соцзащит">
               <i data-icon="phone"></i>
               <span>Социальная защита, льготы и пособия</span>
-            </button>
-            <button class="p-dir-item" data-dept="архитектур">
+            <i data-icon="right"></i></a>
+            <a href="?department=6" class="p-dir-item" data-dept="архитектур">
               <i data-icon="doc"></i>
               <span>Архитектура, строительство и газификация</span>
-            </button>
-            <button class="p-dir-item" data-dept="туризм">
+            <i data-icon="right"></i></a>
+            <a href="?department=3" class="p-dir-item" data-dept="туризм">
               <i data-icon="map"></i>
               <span>Культура, молодёжная политика и туризм</span>
-            </button>
-            <button class="p-dir-item" data-dept="архив">
+            <i data-icon="right"></i></a>
+            <a href="?department=7" class="p-dir-item" data-dept="архив">
               <i data-icon="doc"></i>
               <span>Архивный отдел — справки и выписки</span>
-            </button>
-            <button class="p-dir-item" data-dept="загс">
+            <i data-icon="right"></i></a>
+            <a href="?department=8" class="p-dir-item" data-dept="загс">
               <i data-icon="write"></i>
-              <span>Отдел ЗАГС Нестеровского округа</span>
-            </button>
+              <span>Отдел ЗАГС Нестеровского муниципального округа</span>
+            <i data-icon="right"></i></a>
             <button class="p-dir-item" data-go="doc2">
               <i data-icon="doc"></i>
               <span>Постановление № 1441 · Безопасность на воде зимой</span>
@@ -484,7 +551,7 @@
             <button class="p-dir-item" data-go="live">
               <i data-icon="radio"></i>
               <span
-                >Прямая линия с главой администрации (эфир от 7 августа)</span
+                >Прямая линия с главой администрации</span
               >
             </button>
           </div>
@@ -493,79 +560,78 @@
 
       <section class="p-band-gray" aria-labelledby="placesTitle">
         <div class="p-wrap">
-          <div class="p-sec-head">
+          <div class="p-sec-head photo-heading">
             <h2 id="placesTitle">Нестеров в фотографиях</h2>
-            <button class="p-sec-link" data-go="visit">Гид по округу →</button>
+            <button class="p-sec-link" data-go="visit">Гид по муниципальному округу →</button>
           </div>
 
           <div class="p-places-grid">
-            <button class="p-place-card" data-go="photo" data-photo="0">
-              <div class="p-place-img">
-                <img
+            <button type="button" class="p-place-card" data-go="photo" data-photo="0">
+              <span class="p-place-img">
+                <img loading="lazy" decoding="async"
                   src="assets/photo-platforma.jpg"
-                  alt="Молодёжный центр «ПлатФорма» в Нестерове"
+                  alt="Школа креативных индустрий в Нестерове"
                   width="1400"
                   height="934"
                 />
-              </div>
-              <div class="p-place-body">
-                <small>Общественное пространство</small>
-                <strong>Молодёжный центр «ПлатФорма»</strong>
+              </span>
+              <span class="p-place-body">
+                <small>Образование</small>
+                <strong>Школа креативных индустрий</strong>
                 <span
-                  >Современная площадка для событий и встреч в центре
-                  Нестерова</span
+                  >Творческое образование для подростков в Нестерове</span
                 >
-              </div>
+              </span>
             </button>
 
-            <button class="p-place-card" data-go="photo" data-photo="1">
-              <div class="p-place-img">
-                <img
+            <button type="button" class="p-place-card" data-go="photo" data-photo="1">
+              <span class="p-place-img">
+                <img loading="lazy" decoding="async"
                   src="assets/photo-firehouse.jpg"
                   alt="Историческое пожарное депо с башней-каланчой на ул. Загородной, 1"
                   width="1600"
                   height="1070"
                 />
-              </div>
-              <div class="p-place-body">
+              </span>
+              <span class="p-place-body">
                 <small>Ул. Загородная, 1</small>
                 <strong>Пожарное депо с башней-каланчой</strong>
                 <span>Узнаваемый исторический ориентир старого Нестерова</span>
-              </div>
+              </span>
             </button>
 
-            <button class="p-place-card" data-go="photo" data-photo="2">
-              <div class="p-place-img">
-                <img
+            <button type="button" class="p-place-card" data-go="photo" data-photo="2">
+              <span class="p-place-img">
+                <img loading="lazy" decoding="async"
                   src="assets/photo-heritage.jpg"
                   alt="Исторический краснокирпичный корпус и брусчатая дорожка в Нестерове"
                   width="1200"
                   height="761"
                 />
-              </div>
-              <div class="p-place-body">
+              </span>
+              <span class="p-place-body">
                 <small>Архитектурное наследие</small>
                 <strong>Историческая кирпичная застройка</strong>
                 <span
                   >Краснокирпичные фасады и обновлённые пешеходные дорожки</span
                 >
-              </div>
+              </span>
             </button>
 
-            <button class="p-place-card" data-go="photo" data-photo="3">
-              <div class="p-place-img">
-                <img
+            <button type="button" class="p-place-card" data-go="photo" data-photo="3">
+              <span class="p-place-img">
+                <img loading="lazy" decoding="async"
                   src="assets/photo-monument.jpg"
                   alt="Сквер и памятник Герою Советского Союза С. К. Нестерову"
                   width="1000"
                   height="1499"
                 />
-              </div>
-              <div class="p-place-body">
+              </span>
+              <span class="p-place-body">
                 <small>Памятное место</small>
                 <strong>Сквер и памятник С. К. Нестерову</strong>
                 <span>Точка притяжения и тихий прогулочный маршрут города</span>
-              </div>
+              </span>
             </button>
           </div>
         </div>
@@ -574,24 +640,24 @@
 
     <footer class="p-foot">
       <div class="p-wrap">
+        <h2 class="sr-only">Навигация и контакты администрации</h2>
         <div class="p-foot-grid">
           <div class="p-foot-brand">
             <div class="p-foot-id">
               <span class="p-crest-box small">
-                <img
+                <img loading="lazy" decoding="async"
                   class="crest"
                   src="assets/crest.jpg"
                   alt="Герб Нестеровского муниципального округа"
                 />
               </span>
               <div>
-                <strong>Нестеровский округ</strong>
+                <strong>Нестеровский муниципальный округ</strong>
                 <small>Калининградская область</small>
               </div>
             </div>
             <p>
-              Локальный прототип портала администрации. Обращения не
-              отправляются, выбранные файлы не передаются на сервер.
+              Прототип портала Нестеровского муниципального округа.
             </p>
             <button class="p-foot-access" data-go="access">
               <strong>Аа</strong>
@@ -602,50 +668,37 @@
           <div class="p-foot-col">
             <h3 class="p-foot-h">Разделы портала</h3>
             <button data-go="docs">Документы и постановления</button>
-            <button data-go="people">Справочник отделов (9)</button>
+            <button data-go="people">Контакты отделов</button>
             <button data-go="report">Написать обращение</button>
             <button data-go="head">Глава администрации</button
             ><button data-go="news">Новости и извещения</button
             ><button data-go="live">Прямая линия</button>
-            <button data-go="visit">Гид по округу</button>
+            <button data-go="visit">Гид по муниципальному округу</button>
           </div>
 
           <div class="p-foot-col">
-            <h3 class="p-foot-h">Контакты и официальный сайт</h3>
+            <h3 class="p-foot-h">Контакты</h3>
             <p class="p-foot-addr">
               238010, г. Нестеров, ул. Черняховского, 20
             </p>
             <a href="tel:+74014422235">Приёмная: +7 (40144) 2-22-35</a>
-            <a
-              href="https://admnesterov.ru/"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Действующий сайт admnesterov.ru <i data-icon="out"></i>
-            </a>
-            <a
-              href="https://admnesterov.ru/?page_id=12944"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Электронная приёмная <i data-icon="out"></i>
-            </a>
-            <a
-              href="https://admnesterov.ru/?page_id=45916"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              График личного приёма <i data-icon="out"></i>
-            </a>
+            <a href="tel:+74014421235">Запись на приём: +7 (40144) 2-12-35</a>
+            <a href="mailto:admnesterov@gov39.ru">admnesterov@gov39.ru</a>
+            <button type="button" data-go="reception">
+              График личного приёма
+            </button>
+            <button type="button" data-go="report">Написать обращение</button>
           </div>
         </div>
 
         <div class="p-foot-bottom">
-          <button data-go="symbols" class="state-symbols">
+          <button type="button" data-go="symbols" class="state-symbols">
             <img src="assets/flag.svg" alt="" width="30" height="20" />
-            Символика округа и России
+            Символика муниципального округа и России
           </button>
-          <a href="variants.html">Архив черновых макетов (А / Б / В)</a>
+          <div class="p-foot-bottom-links">
+            <button type="button" data-go="about">О прототипе</button>
+          </div>
         </div>
       </div>
     </footer>
@@ -664,6 +717,6 @@
       <div class="body" id="content"></div>
     </dialog>
 
-    <script src="app.js"></script>
+
   </body>
 </html>

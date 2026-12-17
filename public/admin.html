@@ -1,0 +1,1498 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Нестеровский муниципальный округ · Кабинет сотрудника</title>
+    <link rel="icon" href="favicon.ico" sizes="any" />
+    <link rel="icon" type="image/png" href="assets/favicon-32.png" sizes="32x32" />
+    <link rel="icon" type="image/png" href="assets/favicon-192.png" sizes="192x192" />
+    <link rel="apple-touch-icon" href="assets/apple-touch-icon.png" />
+    <link rel="stylesheet" href="shared.css" />
+    <link rel="stylesheet" href="admin.css" />
+  </head>
+  <body>
+    <a class="jump" href="#main">К содержанию</a>
+
+    <header class="adm-header">
+      <div class="adm-topbar">
+        <div class="adm-wrap adm-topbar-in">
+          <div class="adm-brand">
+            <span class="adm-crest-box">
+              <img
+                class="crest"
+                src="assets/crest.jpg"
+                alt="Герб Нестеровского муниципального округа"
+                width="34"
+                height="41"
+              />
+            </span>
+            <div class="adm-brand-copy">
+              <strong>НЕСТЕРОВСКИЙ МУНИЦИПАЛЬНЫЙ ОКРУГ · Кабинет сотрудника</strong>
+              <span class="adm-contour">Учебный кабинет · Без реальных персональных данных</span>
+            </div>
+          </div>
+
+          <div class="adm-topbar-actions">
+            <a class="adm-top-link" href="index.html">← На портал</a>
+            <button
+              type="button"
+              class="adm-top-btn"
+              id="accessBtn"
+              aria-label="Версия для слабовидящих и настройки доступности"
+              title="Настройки доступности"
+            >
+              <span class="adm-aa" aria-hidden="true">Аа</span>
+              <span class="adm-top-lbl">Доступность</span>
+            </button>
+            <button
+              type="button"
+              class="adm-top-btn adm-logout-btn"
+              id="logoutBtn"
+              hidden
+            >
+              Выйти
+            </button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main id="main" class="adm-main" tabindex="-1">
+      <div class="net" id="netBanner" role="status" hidden></div>
+
+      <!-- Экран загрузки -->
+      <section id="loadingView" class="adm-state-wrap" aria-label="Загрузка">
+        <div class="adm-wrap">
+          <div class="adm-card adm-narrow-card">
+            <p class="adm-loading-text" role="status">
+              Проверка подключения…
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Экран недоступности сервера / file:// -->
+      <section
+        id="offlineView"
+        class="adm-state-wrap"
+        aria-labelledby="offlineHeading"
+        hidden
+      >
+        <div class="adm-wrap">
+          <div class="adm-card adm-narrow-card adm-offline-card">
+            <span class="adm-kicker">Нет подключения</span>
+            <h1 id="offlineHeading">Кабинет сотрудника недоступен</h1>
+            <p class="adm-lead">
+              Не удалось связаться с сервером. Откройте кабинет по рабочему
+              адресу портала или вернитесь на главную страницу.
+            </p>
+            <p id="offlineReason" class="adm-muted-note"></p>
+            <div class="adm-btn-row">
+              <button type="button" class="adm-btn-primary" id="retryHealthBtn">
+                Проверить подключение снова
+              </button>
+              <a class="adm-btn-link" href="index.html">← На портал</a>
+            </div>
+            <p
+              id="offlineStatus"
+              class="adm-status"
+              role="status"
+              aria-live="polite"
+            ></p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Экран входа -->
+      <section
+        id="loginView"
+        class="adm-state-wrap"
+        aria-labelledby="loginHeading"
+        hidden
+      >
+        <div class="adm-wrap">
+          <div class="adm-card adm-narrow-card">
+            <span class="adm-kicker">Учебный кабинет</span>
+            <h1 id="loginHeading">Вход в кабинет сотрудника</h1>
+            <div class="adm-callout" id="demoPwHint">
+              <strong>Учебный доступ:</strong>
+              пароль по умолчанию
+              <code>nesterov2026</code>. Не вводите реальные персональные данные
+              граждан — обращения в этом кабинете не поступают в администрацию.
+            </div>
+
+            <form id="loginForm" class="adm-form" novalidate>
+              <div class="adm-field">
+                <label for="loginPassword">Пароль сотрудника</label>
+                <div class="adm-password-row">
+                  <input
+                    id="loginPassword"
+                    name="password"
+                    type="password"
+                    autocomplete="current-password"
+                    required
+                    placeholder="Введите пароль"
+                  />
+                  <button
+                    type="button"
+                    class="adm-btn-secondary adm-toggle-pw"
+                    id="togglePwBtn"
+                    aria-pressed="false"
+                    aria-label="Показать или скрыть пароль"
+                  >
+                    Показать
+                  </button>
+                </div>
+              </div>
+
+              <div class="adm-btn-row">
+                <button
+                  type="submit"
+                  class="adm-btn-primary"
+                  id="loginSubmitBtn"
+                >
+                  Войти в кабинет
+                </button>
+                <button
+                  type="button"
+                  class="adm-btn-secondary"
+                  id="fillDemoPwBtn"
+                >
+                  Подставить учебный пароль
+                </button>
+              </div>
+
+              <p
+                id="loginStatus"
+                class="adm-status"
+                role="status"
+                aria-live="polite"
+              ></p>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- Рабочая область сотрудника -->
+      <div id="workspaceView" class="adm-workspace" hidden>
+        <div class="adm-tabs-strip">
+          <div class="adm-wrap adm-tabs-in">
+            <h1 class="sr-only">
+              Кабинет сотрудника Нестеровского муниципального округа
+            </h1>
+            <div
+              class="adm-tabs"
+              role="tablist"
+              aria-label="Разделы кабинета сотрудника"
+            >
+              <button
+                type="button"
+                role="tab"
+                id="tab-tickets"
+                class="adm-tab"
+                aria-selected="true"
+                aria-controls="panel-tickets"
+                data-tab="tickets"
+              >
+                <span>Заявки</span>
+                <span class="adm-tab-badge" id="tabTicketsCount">0</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="tab-publications"
+                class="adm-tab"
+                aria-selected="false"
+                aria-controls="panel-publications"
+                data-tab="publications"
+                tabindex="-1"
+              >
+                <span>Новости и извещения</span>
+                <span class="adm-tab-badge" id="tabPubsCount">0</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="tab-guides"
+                class="adm-tab"
+                aria-selected="false"
+                aria-controls="panel-guides"
+                data-tab="guides"
+                tabindex="-1"
+              >
+                <span>Гид по муниципальному округу</span>
+                <span class="adm-tab-badge" id="tabGuidesCount">0</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="tab-broadcast"
+                class="adm-tab"
+                aria-selected="false"
+                aria-controls="panel-broadcast"
+                data-tab="broadcast"
+                tabindex="-1"
+              >
+                <span>Эфиры и ВКС</span>
+                <span class="adm-tab-badge" id="tabBroadcastCount">0</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="tab-directory"
+                class="adm-tab"
+                aria-selected="false"
+                aria-controls="panel-directory"
+                data-tab="directory"
+                tabindex="-1"
+              >
+                <span>Документы и отделы</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="tab-audit"
+                class="adm-tab"
+                aria-selected="false"
+                aria-controls="panel-audit"
+                data-tab="audit"
+                tabindex="-1"
+              >
+                <span>Журнал аудита</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="adm-wrap adm-content-wrap">
+          <div
+            id="globalStatus"
+            class="adm-global-status"
+            role="status"
+            aria-live="polite"
+          ></div>
+
+          <!-- Вкладка 1: CRM Заявки -->
+          <section
+            id="panel-tickets"
+            class="adm-panel"
+            role="tabpanel"
+            aria-labelledby="tab-tickets"
+          >
+            <div class="adm-sec-head">
+              <div>
+                <h2>Заявки граждан</h2>
+                <p class="adm-sec-sub">
+                  Учебные обращения: распределение по отделам, статусы и ответы
+                  по коду проверки.
+                </p>
+              </div>
+              <div class="adm-sec-actions">
+                <button
+                  type="button"
+                  class="adm-btn-secondary adm-live-btn"
+                  id="autoRefreshBtn"
+                  aria-pressed="true"
+                >
+                  Автообновление: вкл.
+                </button>
+                <button
+                  type="button"
+                  class="adm-btn-secondary"
+                  id="refreshTicketsBtn"
+                >
+                  Обновить список
+                </button>
+                <button
+                  type="button"
+                  class="adm-btn-secondary"
+                  id="exportTicketsCsvBtn"
+                >
+                  Экспорт CSV
+                </button>
+              </div>
+            </div>
+
+            <!-- Счётчики статусов -->
+            <div
+              class="adm-counters"
+              id="ticketCounters"
+              role="group"
+              aria-label="Счётчики заявок по статусам"
+            >
+              <button
+                type="button"
+                class="adm-counter-card"
+                data-count-status=""
+                aria-pressed="true"
+              >
+                <span class="adm-counter-lbl">Всего заявок</span>
+                <strong class="adm-counter-val" id="cntTotal">0</strong>
+              </button>
+              <button
+                type="button"
+                class="adm-counter-card is-new"
+                data-count-status="new"
+                aria-pressed="false"
+              >
+                <span class="adm-counter-lbl">Новые</span>
+                <strong class="adm-counter-val" id="cntNew">0</strong>
+              </button>
+              <button
+                type="button"
+                class="adm-counter-card is-progress"
+                data-count-status="in_progress"
+                aria-pressed="false"
+              >
+                <span class="adm-counter-lbl">В работе</span>
+                <strong class="adm-counter-val" id="cntInProgress">0</strong>
+              </button>
+              <button
+                type="button"
+                class="adm-counter-card is-linked"
+                data-count-status="linked"
+                aria-pressed="false"
+              >
+                <span class="adm-counter-lbl">Связаны с дублем</span>
+                <strong class="adm-counter-val" id="cntLinked">0</strong>
+              </button>
+              <button
+                type="button"
+                class="adm-counter-card is-resolved"
+                data-count-status="resolved"
+                aria-pressed="false"
+              >
+                <span class="adm-counter-lbl">Решены</span>
+                <strong class="adm-counter-val" id="cntResolved">0</strong>
+              </button>
+              <button
+                type="button"
+                class="adm-counter-card is-archived"
+                data-count-status="archived"
+                aria-pressed="false"
+              >
+                <span class="adm-counter-lbl">В архиве</span>
+                <strong class="adm-counter-val" id="cntArchived">0</strong>
+              </button>
+            </div>
+
+            <!-- Фильтры CRM -->
+            <form
+              id="ticketFiltersForm"
+              class="adm-filter-bar"
+              role="search"
+              aria-label="Фильтр заявок"
+            >
+              <div class="adm-filter-field">
+                <label for="filterStatus">Статус</label>
+                <select id="filterStatus" name="status">
+                  <option value="active" selected>Без архива</option>
+                  <option value="">Все (с архивом)</option>
+                  <option value="new">Новая</option>
+                  <option value="in_progress">В работе</option>
+                  <option value="linked">Связана с дублем</option>
+                  <option value="resolved">Решена</option>
+                  <option value="archived">В архиве</option>
+                </select>
+              </div>
+
+              <div class="adm-filter-field">
+                <label for="filterDept">Отдел</label>
+                <select id="filterDept" name="department_id">
+                  <option value="">Все отделы</option>
+                </select>
+              </div>
+
+              <div class="adm-filter-field">
+                <label for="filterSort">Сортировка</label>
+                <select id="filterSort" name="sort">
+                  <option value="newest">Сначала новые</option>
+                  <option value="oldest">Сначала старые</option>
+                  <option value="status">По приоритету статуса</option>
+                  <option value="department">По отделу (А–Я)</option>
+                  <option value="locality">По посёлку (А–Я)</option>
+                  <option value="attachments">С вложениями выше</option>
+                </select>
+              </div>
+
+              <div class="adm-filter-field adm-filter-grow">
+                <label for="filterQuery">Поиск</label>
+                <input
+                  id="filterQuery"
+                  name="q"
+                  type="search"
+                  placeholder="Код, текст, населённый пункт"
+                  autocomplete="off"
+                />
+              </div>
+
+              <div class="adm-filter-actions">
+                <button type="submit" class="adm-btn-primary">Найти</button>
+                <button
+                  type="button"
+                  class="adm-btn-secondary"
+                  id="resetFiltersBtn"
+                >
+                  Сбросить
+                </button>
+              </div>
+            </form>
+
+            <!-- Список + Детальная карточка -->
+            <div class="adm-crm-grid">
+              <div class="adm-crm-list-col">
+                <div class="adm-list-meta" id="ticketListMeta" role="status">
+                  Загрузка заявок…
+                </div>
+                <ul class="adm-ticket-list" id="ticketList"></ul>
+                <nav
+                  class="adm-pager"
+                  id="ticketPager"
+                  aria-label="Страницы списка заявок"
+                  hidden
+                ></nav>
+              </div>
+
+              <section
+                class="adm-card adm-ticket-detail"
+                id="ticketDetail"
+                aria-label="Карточка редактирования заявки"
+              >
+                <div id="ticketEmptyState" class="adm-empty-box">
+                  <h3>Выберите заявку из списка</h3>
+                  <p>
+                    Нажмите на любую учебную заявку слева, чтобы проверить
+                    маршрутизацию, сменить статус, связать дубль или опубликовать
+                    ответ заявителю.
+                  </p>
+                </div>
+
+                <div id="ticketEditorWrap" hidden>
+                  <div class="adm-detail-head">
+                    <div>
+                      <div class="adm-detail-title-row">
+                        <h3 id="detailId">Заявка</h3>
+                        <span class="adm-badge" id="detailBadge"></span>
+                        <button type="button" class="adm-btn-danger" id="deleteTicketBtn">Удалить заявку</button>
+                      </div>
+                      <p class="adm-detail-meta" id="detailMeta"></p>
+                    </div>
+                  </div>
+
+                  <div class="adm-phrase-box">
+                    <span class="adm-field-kicker">Текст обращения</span>
+                    <p id="detailText" class="adm-phrase-text"></p>
+                    <a id="detailPoint" target="_blank" rel="noopener noreferrer" hidden></a>
+                  </div>
+
+                  <div class="adm-callout" id="detailRoutingBox">
+                    <strong>Основание маршрутизации:</strong>
+                    <span id="detailRoutingReason"></span>
+                  </div>
+
+                  <div class="adm-dup-callout" id="detailDupBox" hidden>
+                    <span id="detailDupText"></span>
+                    <button type="button" class="adm-btn-secondary" id="linkDupQuickBtn">Связать как дубль</button>
+                  </div>
+
+                  <div class="adm-dup-group" id="detailDupGroup" hidden></div>
+
+                  <div
+                    class="adm-attachments-box"
+                    id="detailAttachmentsBox"
+                    hidden
+                  >
+                    <span class="adm-field-kicker"
+                      >Прикреплённые файлы</span
+                    >
+                    <div
+                      class="adm-attachments-grid"
+                      id="detailAttachments"
+                    ></div>
+                  </div>
+
+                  <form id="ticketEditForm" class="adm-form">
+                    <div class="adm-form-grid-2">
+                      <div class="adm-field">
+                        <label for="editTicketStatus">Статус заявки</label>
+                        <select id="editTicketStatus" name="status">
+                          <option value="new">Новая</option>
+                          <option value="in_progress">В работе</option>
+                          <option value="linked">Связана с дублем</option>
+                          <option value="resolved">Решена</option>
+                          <option value="archived">В архиве</option>
+                        </select>
+                      </div>
+
+                      <div class="adm-field">
+                        <label for="editTicketTopic">Тема обращения</label>
+                        <select id="editTicketTopic" name="topic"></select>
+                      </div>
+                    </div>
+
+                    <div class="adm-form-grid-2">
+                      <div class="adm-field">
+                        <label for="editTicketDept">Ответственный отдел</label>
+                        <select id="editTicketDept" name="departmentId"></select>
+                        <small
+                          id="editTicketDeptHint"
+                          class="adm-field-hint"
+                        ></small>
+                      </div>
+
+                      <div class="adm-field">
+                        <label for="editTicketLinked"
+                          >Связывание с другой заявкой</label
+                        >
+                        <select
+                          id="editTicketLinked"
+                          name="linkedToId"
+                        ></select>
+                      </div>
+                    </div>
+
+                    <div class="adm-field">
+                      <label for="editTicketStaffNote"
+                        >Внутренний комментарий сотрудника</label
+                      >
+                      <textarea
+                        id="editTicketStaffNote"
+                        name="staffNote"
+                        rows="3"
+                        placeholder="Служебная заметка по отработке (не видна заявителю)"
+                      ></textarea>
+                      <button type="button" class="adm-btn-danger" data-clear-field="staffNote" hidden>Удалить комментарий</button>
+                    </div>
+
+                    <div class="adm-field">
+                      <label for="editTicketPublicReply"
+                        >Публичный ответ заявителю</label
+                      >
+                      <textarea
+                        id="editTicketPublicReply"
+                        name="publicReply"
+                        rows="3"
+                        placeholder="Этот ответ увидит заявитель при проверке статуса по своему коду"
+                      ></textarea>
+                      <button type="button" class="adm-btn-danger" data-clear-field="publicReply" hidden>Удалить ответ</button>
+                    </div>
+
+                    <div class="adm-btn-row">
+                      <button
+                        type="submit"
+                        class="adm-btn-primary"
+                        id="saveTicketBtn"
+                      >
+                        Сохранить изменения
+                      </button>
+                      <button
+                        type="button"
+                        class="adm-btn-secondary"
+                        id="toggleArchiveTicketBtn"
+                      >
+                        В архив
+                      </button>
+                    </div>
+                    <p
+                      id="ticketSaveStatus"
+                      class="adm-status"
+                      role="status"
+                      aria-live="polite"
+                    ></p>
+                  </form>
+
+                  <div class="adm-history-block">
+                    <h4>Хронология по заявке</h4>
+                    <ol class="adm-history-list" id="detailHistory"></ol>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </section>
+
+          <!-- Вкладка 2: CMS Новости и извещения -->
+          <section
+            id="panel-publications"
+            class="adm-panel"
+            role="tabpanel"
+            aria-labelledby="tab-publications"
+            hidden
+          >
+            <div class="adm-sec-head">
+              <div>
+                <h2>Новости и извещения</h2>
+                <p class="adm-sec-sub">
+                  Публикации, которые отображаются на портале и участвуют в
+                  поиске.
+                </p>
+              </div>
+              <div class="adm-btn-row">
+                <button
+                  type="button"
+                  class="adm-btn-primary"
+                  id="newPubBtn"
+                >
+                  + Новая публикация
+                </button>
+                <button
+                  type="button"
+                  class="adm-btn-secondary"
+                  id="refreshPubsBtn"
+                >
+                  Обновить
+                </button>
+              </div>
+            </div>
+
+            <div class="adm-cms-grid">
+              <div class="adm-cms-list-col">
+                <div class="adm-list-meta" id="pubListMeta" role="status">
+                  Загрузка публикаций…
+                </div>
+                <p
+                  id="pubActionStatus"
+                  class="adm-status"
+                  role="status"
+                  aria-live="polite"
+                ></p>
+                <div class="adm-pub-list" id="pubList"></div>
+              </div>
+
+              <section
+                class="adm-card adm-editor-card"
+                id="pubEditorCard"
+                aria-labelledby="pubFormTitle"
+              >
+                <h3 id="pubFormTitle">Новая публикация</h3>
+                <form id="pubForm" class="adm-form" novalidate>
+                  <input type="hidden" id="pubEditId" value="" />
+
+                  <div class="adm-form-grid-2">
+                    <div class="adm-field">
+                      <label for="pubDate">Дата публикации</label>
+                      <input
+                        id="pubDate"
+                        name="pubDate"
+                        type="text"
+                        required
+                        placeholder="Например, 15 декабря 2026"
+                      />
+                    </div>
+
+                    <div class="adm-field">
+                      <label for="pubCategory">Рубрика</label>
+                      <input
+                        id="pubCategory"
+                        name="category"
+                        type="text"
+                        list="pubCategoryList"
+                        required
+                        placeholder="Например, Извещение"
+                      />
+                      <datalist id="pubCategoryList">
+                        <option value="Извещение"></option>
+                        <option value="ЖКХ"></option>
+                        <option value="Благоустройство"></option>
+                        <option value="Транспорт"></option>
+                        <option value="Земля"></option>
+                        <option value="Леса"></option>
+                        <option value="Росреестр"></option>
+                        <option value="Кадастр"></option>
+                        <option value="Культура"></option>
+                        <option value="Образование"></option>
+                        <option value="Новости"></option>
+                      </datalist>
+                    </div>
+                  </div>
+
+                  <div class="adm-field">
+                    <label for="pubTitle">Заголовок</label>
+                    <input
+                      id="pubTitle"
+                      name="title"
+                      type="text"
+                      required
+                      maxlength="220"
+                      placeholder="Краткий понятный заголовок"
+                    />
+                  </div>
+
+                  <div class="adm-field">
+                    <label for="pubSummary">Краткий текст</label>
+                    <textarea
+                      id="pubSummary"
+                      name="summary"
+                      rows="4"
+                      required
+                      placeholder="Суть новости или извещения"
+                    ></textarea>
+                  </div>
+
+                  <div class="adm-field">
+                    <label for="pubKeywords">Ключевые слова для поиска</label>
+                    <input
+                      id="pubKeywords"
+                      name="keywords"
+                      type="text"
+                      placeholder="Через пробел: жкх дом управляющ 1526"
+                    />
+                  </div>
+
+                  <div class="adm-form-grid-2">
+                    <div class="adm-field">
+                      <label for="pubValidUntil"
+                        >Срок актуальности (необязательно)</label
+                      >
+                      <input
+                        id="pubValidUntil"
+                        name="validUntil"
+                        type="date"
+                      />
+                    </div>
+
+                    <div class="adm-field adm-field-check-wrap">
+                      <span class="adm-field-spacer" aria-hidden="true"
+                        >Видимость</span
+                      >
+                      <label class="adm-check" for="pubPublished">
+                        <input
+                          id="pubPublished"
+                          name="published"
+                          type="checkbox"
+                          checked
+                        />
+                        <span>Опубликовано</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div class="adm-btn-row">
+                    <button
+                      type="submit"
+                      class="adm-btn-primary"
+                      id="pubSubmitBtn"
+                    >
+                      Добавить публикацию
+                    </button>
+                    <button
+                      type="button"
+                      class="adm-btn-secondary"
+                      id="pubCancelBtn"
+                      hidden
+                    >
+                      Отменить редактирование
+                    </button>
+                  </div>
+
+                  <p
+                    id="pubFormStatus"
+                    class="adm-status"
+                    role="status"
+                    aria-live="polite"
+                  ></p>
+                </form>
+              </section>
+            </div>
+          </section>
+
+          <!-- Вкладка 3: CMS Гид по муниципальному округу -->
+          <section
+            id="panel-guides"
+            class="adm-panel"
+            role="tabpanel"
+            aria-labelledby="tab-guides"
+            hidden
+          >
+            <div class="adm-sec-head">
+              <div>
+                <h2>Гид по муниципальному округу</h2>
+                <p class="adm-sec-sub">
+                  Карточки мест и достопримечательностей с привязкой к
+                  населённому пункту. Основная карточка отображается на главной
+                  при выборе посёлка.
+                </p>
+              </div>
+              <div class="adm-btn-row">
+                <button
+                  type="button"
+                  class="adm-btn-primary"
+                  id="newGuideBtn"
+                >
+                  + Новая карточка гида
+                </button>
+                <button
+                  type="button"
+                  class="adm-btn-secondary"
+                  id="refreshGuidesBtn"
+                >
+                  Обновить
+                </button>
+              </div>
+            </div>
+
+            <div class="adm-cms-grid">
+              <div class="adm-cms-list-col">
+                <div class="adm-guide-filter-row">
+                  <div class="adm-field">
+                    <label for="guideFilterLocality">Населённый пункт</label>
+                    <select id="guideFilterLocality">
+                      <option value="">Все населённые пункты</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="adm-list-meta" id="guideListMeta" role="status">
+                  Загрузка карточек гида…
+                </div>
+                <p
+                  id="guideActionStatus"
+                  class="adm-status"
+                  role="status"
+                  aria-live="polite"
+                ></p>
+                <div class="adm-pub-list" id="guideList"></div>
+              </div>
+
+              <section
+                class="adm-card adm-editor-card"
+                id="guideEditorCard"
+                aria-labelledby="guideFormTitle"
+              >
+                <h3 id="guideFormTitle">Новая карточка гида</h3>
+                <form id="guideForm" class="adm-form" novalidate>
+                  <input type="hidden" id="guideEditId" value="" />
+
+                  <div class="adm-field">
+                    <label for="guideLocality">Населённый пункт</label>
+                    <select id="guideLocality" name="locality" required></select>
+                  </div>
+
+                  <div class="adm-field">
+                    <label for="guideTitle">Название места или маршрута</label>
+                    <input
+                      id="guideTitle"
+                      name="title"
+                      type="text"
+                      required
+                      maxlength="200"
+                      placeholder="Например, Исторический центр Нестерова"
+                    />
+                  </div>
+
+                  <div class="adm-field">
+                    <label for="guideSpot">Короткая подпись (необязательно)</label>
+                    <input
+                      id="guideSpot"
+                      name="spot"
+                      type="text"
+                      maxlength="160"
+                      placeholder="Например, п. Илюшино · центр посёлка"
+                    />
+                  </div>
+
+                  <div class="adm-field">
+                    <label for="guideSummary">Описание</label>
+                    <textarea
+                      id="guideSummary"
+                      name="summary"
+                      rows="4"
+                      required
+                      maxlength="2000"
+                      placeholder="Что посмотреть и как добраться"
+                    ></textarea>
+                  </div>
+
+                  <div class="adm-field">
+                    <label for="guideNote">Памятка для посетителей (необязательно)</label>
+                    <textarea
+                      id="guideNote"
+                      name="note"
+                      rows="2"
+                      maxlength="600"
+                      placeholder="Режим работы, доступность, правила посещения"
+                    ></textarea>
+                  </div>
+
+                  <div class="adm-form-grid-2">
+                    <div class="adm-field">
+                      <label for="guidePhoto">Фотография из галереи</label>
+                      <select id="guidePhoto" name="photo"></select>
+                    </div>
+                    <div class="adm-field">
+                      <label for="guidePhotoAlt">Подпись к фото (alt)</label>
+                      <input
+                        id="guidePhotoAlt"
+                        name="photoAlt"
+                        type="text"
+                        maxlength="220"
+                        placeholder="Кратко: что изображено"
+                      />
+                    </div>
+                  </div>
+
+                  <div class="adm-form-grid-2">
+                    <div class="adm-field adm-field-check-wrap">
+                      <label class="adm-check" for="guideIsPrimary">
+                        <input
+                          id="guideIsPrimary"
+                          name="isPrimary"
+                          type="checkbox"
+                        />
+                        <span>Основная карточка посёлка</span>
+                      </label>
+                    </div>
+                    <div class="adm-field adm-field-check-wrap">
+                      <label class="adm-check" for="guidePublished">
+                        <input
+                          id="guidePublished"
+                          name="published"
+                          type="checkbox"
+                          checked
+                        />
+                        <span>Опубликовано</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div class="adm-btn-row">
+                    <button
+                      type="submit"
+                      class="adm-btn-primary"
+                      id="guideSubmitBtn"
+                    >
+                      Добавить карточку
+                    </button>
+                    <button
+                      type="button"
+                      class="adm-btn-secondary"
+                      id="guideCancelBtn"
+                      hidden
+                    >
+                      Отменить редактирование
+                    </button>
+                  </div>
+
+                  <p
+                    id="guideFormStatus"
+                    class="adm-status"
+                    role="status"
+                    aria-live="polite"
+                  ></p>
+                </form>
+              </section>
+            </div>
+          </section>
+
+          <!-- Вкладка 4: Прямые эфиры и видеоконференции -->
+          <section
+            id="panel-broadcast"
+            class="adm-panel"
+            role="tabpanel"
+            aria-labelledby="tab-broadcast"
+            hidden
+          >
+            <div class="adm-sec-head">
+              <div>
+                <h2>Прямые эфиры и видеоконференции</h2>
+                <p class="adm-sec-sub">
+                  Блок трансляции появляется на главной странице только пока
+                  идёт эфир. Запустите эфир прямо из студии ниже или укажите
+                  внешнюю ссылку.
+                </p>
+              </div>
+              <div class="adm-btn-row">
+                <button
+                  type="button"
+                  class="adm-btn-secondary"
+                  id="refreshBroadcastBtn"
+                >
+                  Обновить
+                </button>
+              </div>
+            </div>
+
+            <section
+              class="adm-card adm-studio-card"
+              id="studioCard"
+              aria-labelledby="studioTitle"
+            >
+              <div class="adm-studio-grid">
+                <div class="adm-studio-stage">
+                  <video
+                    id="studioPreview"
+                    class="adm-studio-video is-mirror"
+                    muted
+                    playsinline
+                    autoplay
+                  ></video>
+                  <div class="adm-studio-placeholder" id="studioPlaceholder">
+                    <span>Камера выключена</span>
+                  </div>
+                </div>
+                <div class="adm-studio-controls">
+                  <div class="adm-studio-head">
+                    <h3 id="studioTitle">Студия прямого эфира</h3>
+                    <span class="adm-badge adm-badge-hidden" id="studioBadge"
+                      >Не в эфире</span
+                    >
+                  </div>
+                  <p class="adm-field-hint" id="studioMeta">
+                    При нажатии «Начать эфир с камеры» блок сразу появится на
+                    главной. После завершения или закрытия вкладки он скроется.
+                  </p>
+                  <div class="adm-btn-row">
+                    <button
+                      type="button"
+                      class="adm-btn-primary"
+                      id="studioStartBtn"
+                    >
+                      Начать эфир с камеры
+                    </button>
+                    <button
+                      type="button"
+                      class="adm-btn-danger"
+                      id="studioStopBtn"
+                      hidden
+                    >
+                      Завершить эфир
+                    </button>
+                  </div>
+                  <div class="adm-btn-row" id="studioLiveTools" hidden>
+                    <button
+                      type="button"
+                      class="adm-btn-secondary"
+                      id="studioMuteBtn"
+                      aria-pressed="false"
+                    >
+                      Выкл. микрофон
+                    </button>
+                    <button
+                      type="button"
+                      class="adm-btn-secondary"
+                      id="studioCamBtn"
+                      aria-pressed="false"
+                    >
+                      Выкл. камеру
+                    </button>
+                    <button
+                      type="button"
+                      class="adm-btn-secondary"
+                      id="studioScreenBtn"
+                      aria-pressed="false"
+                    >
+                      Показать экран
+                    </button>
+                  </div>
+                  <p class="adm-field-hint">
+                    Прямое WebRTC-подключение (до 15 зрителей, без хранения
+                    видео на сервере). Для большей аудитории или мобильных сетей
+                    без TURN используйте внешнюю ссылку ниже (VK Видео, Rutube,
+                    Телемост).
+                  </p>
+                  <p
+                    id="studioStatus"
+                    class="adm-status"
+                    role="status"
+                    aria-live="polite"
+                  ></p>
+                </div>
+              </div>
+            </section>
+
+            <section
+              class="adm-card adm-live-comments-card"
+              id="admLiveCommentsCard"
+              aria-labelledby="admLcTitle"
+            >
+              <div class="adm-subsec-head adm-lc-head">
+                <div>
+                  <h3 id="admLcTitle">Комментарии в прямом эфире</h3>
+                  <span class="adm-list-meta" id="admLcMeta" role="status"
+                    >Загрузка комментариев…</span
+                  >
+                </div>
+                <div class="adm-btn-row">
+                  <button
+                    type="button"
+                    class="adm-btn-secondary"
+                    id="admLcRefreshBtn"
+                  >
+                    Обновить чат
+                  </button>
+                  <button
+                    type="button"
+                    class="adm-btn-danger"
+                    id="admLcClearBtn"
+                    hidden
+                  >
+                    Очистить чат
+                  </button>
+                </div>
+              </div>
+              <form id="admLcForm" class="adm-lc-form" novalidate>
+                <label class="sr-only" for="admLcText"
+                  >Ответ зрителям от имени администрации</label
+                >
+                <input
+                  id="admLcText"
+                  type="text"
+                  maxlength="400"
+                  placeholder="Написать зрителям от имени администрации…"
+                />
+                <button
+                  type="submit"
+                  class="adm-btn-primary"
+                  id="admLcSendBtn"
+                >
+                  Отправить в чат
+                </button>
+              </form>
+              <p class="adm-field-hint" id="admLcHint"></p>
+              <p
+                id="admLcStatus"
+                class="adm-status"
+                role="status"
+                aria-live="polite"
+              ></p>
+              <div class="adm-lc-list" id="admLcList"></div>
+            </section>
+
+            <div class="adm-cms-grid">
+              <div class="adm-cms-list-col">
+                <div class="adm-list-meta" id="bqListMeta" role="status">
+                  Загрузка вопросов…
+                </div>
+                <p
+                  id="bqActionStatus"
+                  class="adm-status"
+                  role="status"
+                  aria-live="polite"
+                ></p>
+                <div class="adm-pub-list" id="bqList"></div>
+              </div>
+
+              <section
+                class="adm-card adm-editor-card"
+                id="broadcastEditorCard"
+                aria-labelledby="broadcastFormTitle"
+              >
+                <h3 id="broadcastFormTitle">Анонс и трансляция</h3>
+                <form id="broadcastForm" class="adm-form" novalidate>
+                  <div class="adm-field">
+                    <label for="bcStatus">Статус на главной</label>
+                    <select id="bcStatus" name="status">
+                      <option value="archive">Архив (на главной скрыт)</option>
+                      <option value="scheduled">Анонс видеоконференции на главной</option>
+                      <option value="live">В эфире по внешней ссылке (на главной)</option>
+                      <option value="hidden">Скрыть везде</option>
+                    </select>
+                  </div>
+
+                  <div class="adm-field">
+                    <label for="bcTitle">Заголовок эфира или ВКС</label>
+                    <input
+                      id="bcTitle"
+                      name="title"
+                      type="text"
+                      required
+                      maxlength="200"
+                      placeholder="Например, Прямая линия с главой администрации"
+                    />
+                  </div>
+
+                  <div class="adm-field">
+                    <label for="bcSpeaker">Спикер / ведущий</label>
+                    <input
+                      id="bcSpeaker"
+                      name="speaker"
+                      type="text"
+                      maxlength="200"
+                      placeholder="Алексей Владимирович Родин"
+                    />
+                  </div>
+
+                  <div class="adm-field">
+                    <label for="bcScheduledAt">Дата и время встречи по Калининграду</label>
+                    <input
+                      id="bcScheduledAt"
+                      name="scheduledAt"
+                      type="datetime-local"
+                      aria-describedby="bcScheduleHint"
+                    />
+                  </div>
+
+                  <div class="adm-field">
+                    <p id="bcScheduleHint" class="adm-detail-meta" role="status"></p>
+                    <label for="bcSummary">Темы и краткое описание</label>
+                    <textarea
+                      id="bcSummary"
+                      name="summary"
+                      rows="3"
+                      maxlength="1000"
+                      placeholder="О чём пойдёт речь на встрече или трансляции"
+                    ></textarea>
+                  </div>
+
+                  <div class="adm-field">
+                    <label for="bcStreamUrl">Ссылка на эфир / видеоконференцию (https://)</label>
+                    <input
+                      id="bcStreamUrl"
+                      name="streamUrl"
+                      type="url"
+                      maxlength="2000"
+                      placeholder="https://telemost.yandex.ru/…"
+                    />
+                    <p class="adm-field-hint" id="bcUrlHint">
+                      VK Видео, Rutube, OK (видео), YouTube и Jitsi откроются плеером по клику. Телемост, Контур.Толк, Сферум и записи постов — кнопкой перехода.
+                    </p>
+                  </div>
+
+                  <div class="adm-field">
+                    <label for="bcPlatformLabel">Название площадки (необязательно)</label>
+                    <input
+                      id="bcPlatformLabel"
+                      name="platformLabel"
+                      type="text"
+                      maxlength="80"
+                      placeholder="Например, Яндекс Телемост"
+                    />
+                  </div>
+
+                  <div class="adm-field">
+                    <label class="adm-check" for="bcQuestionsOpen">
+                      <input
+                        id="bcQuestionsOpen"
+                        name="questionsOpen"
+                        type="checkbox"
+                        checked
+                      />
+                      <span>Принимать вопросы до начала видеоконференции</span>
+                    </label>
+                  </div>
+
+                  <div class="adm-btn-row">
+                    <button
+                      type="submit"
+                      class="adm-btn-primary"
+                      id="bcSubmitBtn"
+                    >
+                      Сохранить настройки
+                    </button>
+                    <button type="button" class="adm-btn-secondary" id="bcArchive" hidden>Перенести запись в архив</button>
+                    <button type="button" class="adm-btn-danger" id="bcDelete" hidden>Удалить эфир</button>
+                  </div>
+                  <p
+                    id="bcFormStatus"
+                    class="adm-status"
+                    role="status"
+                    aria-live="polite"
+                  ></p>
+                </form>
+                <section id="recordingArchive" hidden>
+                  <h3>Архив записей</h3>
+                  <div class="adm-pub-list" id="recordingList"></div>
+                </section>
+              </section>
+            </div>
+          </section>
+
+          <!-- Вкладка 3: CMS Документы и отделы -->
+          <section
+            id="panel-directory"
+            class="adm-panel"
+            role="tabpanel"
+            aria-labelledby="tab-directory"
+            hidden
+          >
+            <div class="adm-sec-head">
+              <div>
+                <h2>Документы и отделы</h2>
+                <p class="adm-sec-sub">
+                  Редактирование карточек постановлений и справочника отделов
+                  администрации.
+                </p>
+              </div>
+              <button
+                type="button"
+                class="adm-btn-secondary"
+                id="refreshDirectoryBtn"
+              >
+                Обновить данные
+              </button>
+            </div>
+
+            <section class="adm-subsec" aria-labelledby="docsSubheading">
+              <div class="adm-subsec-head">
+                <h3 id="docsSubheading">Постановления администрации</h3>
+                <span class="adm-list-meta" id="docsCountMeta"></span>
+              </div>
+              <div class="adm-docs-grid" id="docsList"></div>
+            </section>
+
+            <section class="adm-subsec" aria-labelledby="deptsSubheading">
+              <div class="adm-subsec-head">
+                <h3 id="deptsSubheading">Отделы и контактные телефоны</h3>
+                <span class="adm-list-meta" id="deptsCountMeta"></span>
+              </div>
+              <div class="adm-depts-grid" id="deptsList"></div>
+            </section>
+          </section>
+
+          <!-- Вкладка 4: Журнал аудита -->
+          <section
+            id="panel-audit"
+            class="adm-panel"
+            role="tabpanel"
+            aria-labelledby="tab-audit"
+            hidden
+          >
+            <div class="adm-sec-head">
+              <div>
+                <h2>Журнал аудита</h2>
+                <p class="adm-sec-sub">
+                  История действий в учебном кабинете сотрудника.
+                </p>
+              </div>
+              <div class="adm-sec-actions">
+                <button
+                  type="button"
+                  class="adm-btn-secondary"
+                  id="refreshAuditBtn"
+                >
+                  Обновить
+                </button>
+                <button
+                  type="button"
+                  class="adm-btn-secondary"
+                  id="exportAuditCsvBtn"
+                >
+                  Экспорт CSV
+                </button>
+              </div>
+            </div>
+
+            <div class="adm-list-meta" id="auditMeta" role="status">
+              Загрузка журнала…
+            </div>
+            <p
+              id="auditStatus"
+              class="adm-status"
+              role="status"
+              aria-live="polite"
+            ></p>
+
+            <div class="adm-card adm-audit-card">
+              <table class="adm-audit-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Время</th>
+                    <th scope="col">Исполнитель</th>
+                    <th scope="col">Сущность</th>
+                    <th scope="col">Действие</th>
+                    <th scope="col">Подробности</th>
+                  </tr>
+                </thead>
+                <tbody id="auditTableBody"></tbody>
+              </table>
+            </div>
+            <nav
+              class="adm-pager"
+              id="auditPager"
+              aria-label="Страницы журнала аудита"
+              hidden
+            ></nav>
+          </section>
+        </div>
+      </div>
+    </main>
+
+    <footer class="adm-footer">
+      <div class="adm-wrap adm-footer-in">
+        <span>Администрация Нестеровского муниципального округа · Кабинет сотрудника</span>
+        <span>Учебный кабинет · Без реальных персональных данных</span>
+      </div>
+    </footer>
+
+    <!-- Диалог настроек доступности (совместим с shared.css) -->
+    <dialog id="panel" aria-labelledby="title">
+      <div class="dh">
+        <h2 id="title" tabindex="-1">Доступность</h2>
+        <button
+          type="button"
+          class="iconbtn"
+          id="closeDialogBtn"
+          aria-label="Закрыть окно"
+        >
+          <svg
+            class="ic"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            stroke-width="2"
+            aria-hidden="true"
+          >
+            <path d="M5 5l14 14M19 5L5 19" />
+          </svg>
+        </button>
+      </div>
+      <div class="body" id="dialogContent"></div>
+    </dialog>
+
+    <!-- Диалог подтверждения действий (удаление / архивация) -->
+    <dialog
+      id="confirmDialog"
+      class="adm-confirm-dialog"
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="confirmDialogTitle"
+      aria-describedby="confirmDialogText"
+    >
+      <div class="dh">
+        <h2 id="confirmDialogTitle" tabindex="-1">Подтвердите действие</h2>
+        <button
+          type="button"
+          class="iconbtn"
+          id="confirmCloseBtn"
+          aria-label="Закрыть окно"
+        >
+          <svg
+            class="ic"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            stroke-width="2"
+            aria-hidden="true"
+          >
+            <path d="M5 5l14 14M19 5L5 19" />
+          </svg>
+        </button>
+      </div>
+      <div class="adm-confirm-body">
+        <p id="confirmDialogText" class="adm-confirm-text"></p>
+        <p id="confirmDialogNote" class="adm-confirm-note" hidden></p>
+        <div class="adm-confirm-actions">
+          <button
+            type="button"
+            class="adm-btn-secondary"
+            id="confirmCancelBtn"
+          >
+            Отмена
+          </button>
+          <button
+            type="button"
+            class="adm-btn-danger adm-btn-danger-solid"
+            id="confirmOkBtn"
+          >
+            Удалить
+          </button>
+        </div>
+      </div>
+    </dialog>
+
+    <script src="admin.js" defer></script>
+  </body>
+</html>

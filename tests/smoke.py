@@ -29,6 +29,9 @@ def check_variant(page, engine, name, html_path):
     )
 
     page.goto(url)
+    # Force below-the-fold images to load before validating every source.
+    page.evaluate("document.querySelectorAll('img[loading=lazy]').forEach(i => i.loading='eager')")
+    page.wait_for_function("Array.from(document.images).every(i => i.complete)")
     assert page.evaluate(
         "Array.from(document.images).every(i => i.complete && i.naturalWidth > 0)"
     ), f"{name}: broken image"
@@ -67,7 +70,7 @@ def check_variant(page, engine, name, html_path):
         page.click('[data-city-slide="1"]')
         assert "Пожарное депо" in page.inner_text("#citySlideTitle")
         page.click('[data-city-slide="0"]')
-        assert "ПлатФорма" in page.inner_text("#citySlideTitle")
+        assert "Школа креативных индустрий" in page.inner_text("#citySlideTitle")
 
     # Test 390px mobile flows
     page.set_viewport_size(dict(width=390, height=844))

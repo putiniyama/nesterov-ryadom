@@ -1,0 +1,47 @@
+#!/bin/bash
+# Enable only this site's certificate after DNS is live.
+set -euo pipefail
+domain=adminnesterov.chislomania.ru
+address=185.192.247.35
+webroot=/var/www/adminnesterov-acme
+site=/etc/nginx/sites-available/z-adminnesterov.conf
+cert=/etc/letsencrypt/live/$domain
+pending=/etc/adminnesterov/pending.conf
+final=/etc/adminnesterov/https.conf
+marker=/etc/adminnesterov/https-enabled
+if [[ -f $marker ]]; then exit 0; fi
+if ! cmp -s "$site" "$pending"; then echo 'Site modified, skipping automatic changes'; exit 1; fi
+# A different address, including an IPv6 address, needs manual review.
+for ns in '' '@ns1.timeweb.ru' '@ns2.timeweb.ru'; do
+    if [[ $(dig +time=4 +tries=1 +short $ns "$domain" A) != "$address" ]]; then
+        echo 'Waiting for DNS A'; exit 0
+    fi
+    if [[ -n $(dig +time=4 +tries=1 +short $ns "$domain" AAAA) ]]; then
+        echo 'Check AAAA record'; exit 0
+    fi
+done
+nginx -t
+curl -fsS --max-time 8 http://127.0.0.1:18476/api/health >/dev/null
+if [[ ! -s $cert/fullchain.pem ]]; then
+    # Keep unsuccessful certbot attempts at least an hour apart.
+    if [[ -n $(find /etc/adminnesterov -name last-attempt -mmin -60 -print -quit) ]]; then exit 0; fi
+    touch /etc/adminnesterov/last-attempt
+    certbot certonly --non-interactive --webroot -w "$webroot" --cert-name "$domain" -d "$domain" --keep-until-expiring
+fi
+openssl x509 -in "$cert/fullchain.pem" -noout -checkhost "$domain" | grep -q 'does match'
+replace_site() {
+    install -m 644 "$1" "$site.tmp"
+    mv -f "$site.tmp" "$site"
+}
+replace_site "$final"
+if nginx -t && systemctl reload nginx && sleep 2 &&
+   curl -fsS --max-time 8 --resolve "$domain:443:127.0.0.1" "https://$domain/api/health" >/dev/null &&
+   curl -fsS --max-time 8 --resolve chislomania.ru:443:127.0.0.1 https://chislomania.ru/ >/dev/null; then
+    touch "$marker"
+    systemctl disable --now adminnesterov-https.timer
+    echo 'TLS ready'
+else
+    replace_site "$pending"
+    nginx -t && systemctl reload nginx
+    exit 1
+fi
