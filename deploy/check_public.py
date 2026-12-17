@@ -28,11 +28,12 @@ def get(url):
 
 
 def main():
-    for path in ("index.html", "app.js", "report-map.js", "admin.js", "vendor/leaflet/leaflet.js"):
+    for path in ("index.html", "app.js", "document-pages.js", "shared.css", "portal.css",
+                 "report-map.js", "admin.js", "admin.css", "vendor/leaflet/leaflet.js"):
         data = get(BASE + "/" + ("" if path == "index.html" else path))
         if data != (PUBLIC / path).read_bytes():
             raise RuntimeError(f"Different deployed file: {path}")
-    for query in ("section=docs", "section=people", "section=report", "document=1224"):
+    for query in ("section=docs", "section=people", "section=report", "document=1224", "department=1"):
         if get(BASE + "/?" + query) != (PUBLIC / "index.html").read_bytes():
             raise RuntimeError(f"Different entry point for {query}")
     catalog = json.loads(get(BASE + "/api/catalog"))
@@ -47,7 +48,10 @@ def main():
     live = json.loads(get(BASE + "/api/broadcast/status"))["broadcast"]
     assert "158157030489559" not in json.dumps(live), "August recording is visible"
     admin = get(BASE + "/admin")
+    assert admin == (PUBLIC / "admin.html").read_bytes()
     assert b"loginPassword" in admin and b"deleteTicketBtn" in admin
+    if live["status"] != "scheduled":
+        assert not live["questionsOpen"], "Questions open without an announcement"
     get("https://chislomania.ru/")
     print("Portal files match. August recording is hidden. Both hosts responded.")
 
