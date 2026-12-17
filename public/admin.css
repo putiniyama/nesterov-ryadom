@@ -1947,6 +1947,10 @@ html.dark textarea::placeholder {
   border: 1px solid var(--line);
 }
 
+html.noimg .adm-guide-thumb {
+  display: none !important;
+}
+
 .adm-attachments-box {
   margin: 14px 0;
   padding: 14px;

@@ -4,6 +4,13 @@
 
 ## Фотографии гида и диалог подтверждения · 17 декабря (Neon)
 
+- **Исправление изображений в режимах «Аа» (`public/portal.css`, `public/shared.css`, `public/admin.css`, `public/admin.js`):**
+  - В `big`/`xl`/`maxText` убрана мелкая «почтовая марка» `.p-vert-media` (`object-fit: contain` в `150px` полосе): на `>= 960px` (`big`/`xl`) карточка гида остаётся горизонтальной (`42%` фото, `object-fit: cover`), на `maxText` и мобильных фото занимает всю ширину (`clamp(220px, 32vw, 340px)` / `16:9`).
+  - В `.p-places-grid` при `big` ограничена высота `.p-place-img` (`clamp(200px, 26vw, 320px)` вместо `776px`), на `>= 900px` для `135%` сохранена сетка 2×2, а на `>= 960px` для `165%`/`200%` карточки `.p-place-card` переведены в горизонтальный ряд с фото `360px` (без сильной обрезки по вертикали).
+  - В `contrast` и `dark` (при выключенном `noimg`) возвращена видимость фото в `.p-lead-story`: вместо сплошной чёрной заливки поверх снимка сделана непрозрачная чёрная плашка под `.p-lead-caption` (`21:1` белый на чёрном) и рамка `2px` (`#000` / `#fff`).
+  - В `noimg` скрывается `.p-lead-scrim` и схлопывается пустая высота `.p-lead-story` (`348px → ~141px`), а в диалоге гида скрываются `.guide-media-col` и `.guide-credit` с переходом `.guide-layout` в 1 колонку; в `big`/`spaced` `.guide-media-col .guide-photo` выровнено по всей ширине (`object-fit: cover`).
+  - В `/admin` синхронизированы `noimg`, `maxText` и `spaced` из `localStorage` и скрываются миниатюры `.adm-guide-thumb` при `html.noimg`.
+  - Проверки: `node --check`, `check_catalog.py`, `accessibility.py`, `guide.py`, `search.py` (Chromium + WebKit) и 12 скриншотов `1440×900` / `390×844` (`0px` переполнения). *(Локальный `axe.min.js` в папке не найден, `tests/axe.py` не запускался.)*
 - **Комментарии в прямом эфире:**
   - `backend/db.py` — добавлена таблица `broadcast_comments` (`id`, `author_name`, `locality`, `body`, `is_staff`, `status IN ('visible','hidden')`, `created_at`), `broadcastComments` в `get_admin_content()` и методы списка/создания/скрытия/удаления/очистки с записью модерации в `audit_log`.
   - `backend/server.py` — публичные `GET/POST /api/broadcast/comments` (активны только при запущенной студии или `status='live'` с `https://`-ссылкой; офлайн `GET` возвращает `[]`, `POST` — `409`; `POST` защищён CSRF-проверкой и отдельным лимитом `10/мин` на браузер и `60/мин` на сеть) и админские `GET/POST/PATCH/DELETE /api/admin/broadcast/comments` (плюс `DELETE` всего чата). Вопросы до эфира (`broadcast_questions`) не затронуты.

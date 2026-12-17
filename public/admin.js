@@ -515,9 +515,10 @@
 
   function loadAccessFlags() {
     try {
-      for (const key of ["big", "xl", "contrast", "dark"]) {
+      for (const key of ["big", "xl", "maxText", "contrast", "dark", "noimg", "spaced"]) {
         root.classList.toggle(key, localStorage["nest" + key] === "1");
       }
+      if (root.classList.contains("maxText")) root.classList.add("xl", "big");
       if (root.classList.contains("xl")) root.classList.add("big");
       if (root.classList.contains("dark")) root.classList.remove("contrast");
     } catch {}
@@ -525,7 +526,7 @@
 
   function saveAccessFlags() {
     try {
-      for (const key of ["big", "xl", "contrast", "dark"]) {
+      for (const key of ["big", "xl", "maxText", "contrast", "dark", "noimg", "spaced"]) {
         localStorage["nest" + key] = root.classList.contains(key) ? "1" : "0";
       }
     } catch {}
@@ -536,10 +537,11 @@
       const next = !root.classList.contains("xl");
       root.classList.toggle("xl", next);
       root.classList.toggle("big", next);
+      if (!next) root.classList.remove("maxText");
     } else if (key === "big") {
       const next = !root.classList.contains("big");
       root.classList.toggle("big", next);
-      if (!next) root.classList.remove("xl");
+      if (!next) root.classList.remove("xl", "maxText");
     } else if (key === "contrast") {
       const next = !root.classList.contains("contrast");
       root.classList.toggle("contrast", next);
@@ -549,7 +551,7 @@
       root.classList.toggle("dark", next);
       if (next) root.classList.remove("contrast");
     } else if (key === "resetAccess") {
-      for (const k of ["big", "xl", "contrast", "dark"]) {
+      for (const k of ["big", "xl", "maxText", "contrast", "dark", "noimg", "spaced"]) {
         root.classList.remove(k);
       }
     }
