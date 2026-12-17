@@ -561,6 +561,7 @@
                         rows="3"
                         placeholder="Служебная заметка по отработке (не видна заявителю)"
                       ></textarea>
+                      <button type="button" class="adm-btn-danger" data-clear-field="staffNote" hidden>Удалить комментарий</button>
                     </div>
 
                     <div class="adm-field">
@@ -573,6 +574,7 @@
                         rows="3"
                         placeholder="Этот ответ увидит заявитель при проверке статуса по своему коду"
                       ></textarea>
+                      <button type="button" class="adm-btn-danger" data-clear-field="publicReply" hidden>Удалить ответ</button>
                     </div>
 
                     <div class="adm-btn-row">
@@ -590,6 +592,7 @@
                       >
                         В архив
                       </button>
+                      <button type="button" class="adm-btn-danger" id="deleteTicketBtn">Удалить заявку</button>
                     </div>
                     <p
                       id="ticketSaveStatus"
@@ -1217,6 +1220,8 @@
                     >
                       Сохранить настройки
                     </button>
+                    <button type="button" class="adm-btn-secondary" id="bcArchive" hidden>Перенести запись в архив</button>
+                    <button type="button" class="adm-btn-danger" id="bcDelete" hidden>Удалить эфир</button>
                   </div>
                   <p
                     id="bcFormStatus"
@@ -1225,6 +1230,10 @@
                     aria-live="polite"
                   ></p>
                 </form>
+                <section id="recordingArchive" hidden>
+                  <h3>Архив записей</h3>
+                  <div class="adm-pub-list" id="recordingList"></div>
+                </section>
               </section>
             </div>
           </section>

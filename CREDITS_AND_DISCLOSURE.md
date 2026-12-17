@@ -108,3 +108,8 @@ Codex подготовил синтетические примеры обращ�
 - files/charter.pdf  `16f5a936d5a318669f1a964f56edc20d81011965b6c4a9a12d02ef90e52c7de6`
 - files/budget.pdf  `5adb9d08bcb9f9221800a5be75085279ab831a8c12bc0dd170b181b49201a09f`
 - files/form.pdf  `13c10eeb3f143f06630a9fd6cd4f3f92df3c4019fcd660694bf8bbf846b2ddec`
+
+
+## Карта обращения
+
+Используется [Leaflet 1.9.4](https://leafletjs.com/) с [лицензией BSD-2-Clause](public/vendor/leaflet/LICENSE). JS и CSS поставляются локально. При открытии карты браузер запрашивает тайлы [OpenStreetMap](https://www.openstreetmap.org/copyright). На карте видна атрибуция. Для публичной нагрузки необходимо учитывать [условия сервиса тайлов](https://operations.osmfoundation.org/policies/tiles/).

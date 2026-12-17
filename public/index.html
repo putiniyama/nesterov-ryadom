@@ -10,6 +10,9 @@
     <link rel="apple-touch-icon" href="assets/apple-touch-icon.png" />
     <link rel="stylesheet" href="shared.css" />
     <link rel="stylesheet" href="portal.css" />
+    <script defer src="router.js"></script>
+    <script defer src="report-map.js"></script>
+    <script defer src="app.js"></script>
   </head>
   <body>
     <a class="jump" href="#main">К содержанию</a>
@@ -269,7 +272,7 @@
 
               <section class="chief" aria-labelledby="chiefName">
                 <button class="chief-id" data-go="head">
-                  <img
+                  <img loading="lazy" decoding="async"
                     src="assets/rodin.jpg"
                     width="92"
                     height="111"
@@ -362,29 +365,12 @@
                   ><span class="p-live-dot" aria-hidden="true"></span
                   ><span id="liveStatusText">Запись эфира</span></span
                 >
-                <span class="p-live-meta" id="liveScheduledText"
-                  >7 августа 2026 года · 32 минуты 31 секунда · ЦУР
-                  Калининградской области</span
-                >
+                <span class="p-live-meta" id="liveScheduledText"></span>
               </div>
-              <h2 id="liveBandTitle">Прямая линия с Алексеем Родиным</h2>
-              <p class="p-live-speaker" id="liveSpeakerText">
-                Алексей Владимирович Родин · глава администрации
-              </p>
-              <p class="p-live-summary" id="liveSummaryText">
-                Темы эфира — водоснабжение и ремонт дорог в Нестеровском
-                муниципальном округе.
-              </p>
+              <h2 id="liveBandTitle">Прямой эфир</h2>
+              <p class="p-live-speaker" id="liveSpeakerText"></p>
+              <p class="p-live-summary" id="liveSummaryText"></p>
               <div class="p-live-actions" id="liveActions">
-                <a
-                  class="p-live-btn-primary"
-                  href="https://ok.ru/nesterovonline/topic/158157030489559"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  >Смотреть запись в Одноклассниках<span class="sr-only">
-                    (откроется в новой вкладке)</span
-                  ></a
-                >
                 <button
                   type="button"
                   class="p-live-btn-secondary"
@@ -396,26 +382,14 @@
             </div>
             <div class="p-live-stage" id="liveStage">
               <div class="p-live-poster">
-                <img
+                <img loading="lazy" decoding="async"
                   class="p-live-avatar"
                   src="assets/rodin.jpg"
                   alt=""
                   width="64"
                   height="76"
                 />
-                <span class="p-live-stage-label" id="liveStageLabel"
-                  >Прямой эфир · Одноклассники</span
-                >
-                <a
-                  class="p-live-play-btn"
-                  href="https://ok.ru/nesterovonline/topic/158157030489559"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  ><span class="p-live-play-ic" aria-hidden="true">▶</span>
-                  Открыть запись<span class="sr-only">
-                    (откроется в новой вкладке)</span
-                  ></a
-                >
+                <span class="p-live-stage-label" id="liveStageLabel">Прямой эфир</span>
               </div>
             </div>
           </div>
@@ -456,7 +430,7 @@
             <button class="p-srv-card" data-go="live">
               <span class="p-srv-ic slate" data-icon="radio"></span>
               <strong>Эфиры главы администрации</strong>
-              <small>Прямая линия от 7 августа 2026</small>
+              <small>Записи и вопросы к эфиру</small>
               <span class="p-srv-go"
                 >Где смотреть <i data-icon="right"></i
               ></span>
@@ -573,8 +547,7 @@
             <button class="p-dir-item" data-go="live">
               <i data-icon="radio"></i>
               <span
-                >Прямая линия с главой администрации (эфир от 7 августа
-                2026)</span
+                >Прямая линия с главой администрации</span
               >
             </button>
           </div>
@@ -591,26 +564,25 @@
           <div class="p-places-grid">
             <button type="button" class="p-place-card" data-go="photo" data-photo="0">
               <span class="p-place-img">
-                <img
+                <img loading="lazy" decoding="async"
                   src="assets/photo-platforma.jpg"
-                  alt="Молодёжный центр «ПлатФорма» в Нестерове"
+                  alt="Школа креативных индустрий в Нестерове"
                   width="1400"
                   height="934"
                 />
               </span>
               <span class="p-place-body">
-                <small>Общественное пространство</small>
-                <strong>Молодёжный центр «ПлатФорма»</strong>
+                <small>Образование</small>
+                <strong>Школа креативных индустрий</strong>
                 <span
-                  >Современная площадка для событий и встреч в центре
-                  Нестерова</span
+                  >Творческое образование для подростков в Нестерове</span
                 >
               </span>
             </button>
 
             <button type="button" class="p-place-card" data-go="photo" data-photo="1">
               <span class="p-place-img">
-                <img
+                <img loading="lazy" decoding="async"
                   src="assets/photo-firehouse.jpg"
                   alt="Историческое пожарное депо с башней-каланчой на ул. Загородной, 1"
                   width="1600"
@@ -626,7 +598,7 @@
 
             <button type="button" class="p-place-card" data-go="photo" data-photo="2">
               <span class="p-place-img">
-                <img
+                <img loading="lazy" decoding="async"
                   src="assets/photo-heritage.jpg"
                   alt="Исторический краснокирпичный корпус и брусчатая дорожка в Нестерове"
                   width="1200"
@@ -644,7 +616,7 @@
 
             <button type="button" class="p-place-card" data-go="photo" data-photo="3">
               <span class="p-place-img">
-                <img
+                <img loading="lazy" decoding="async"
                   src="assets/photo-monument.jpg"
                   alt="Сквер и памятник Герою Советского Союза С. К. Нестерову"
                   width="1000"
@@ -669,7 +641,7 @@
           <div class="p-foot-brand">
             <div class="p-foot-id">
               <span class="p-crest-box small">
-                <img
+                <img loading="lazy" decoding="async"
                   class="crest"
                   src="assets/crest.jpg"
                   alt="Герб Нестеровского муниципального округа"
@@ -741,7 +713,6 @@
       <div class="body" id="content"></div>
     </dialog>
 
-    <script src="router.js"></script>
-    <script src="app.js"></script>
+
   </body>
 </html>

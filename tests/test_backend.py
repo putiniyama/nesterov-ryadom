@@ -297,6 +297,20 @@ class TestStaticAndCatalogEndpoints(BackendTestBase):
         self.assertIs(cat["publications"][0]["expired"], False)
         self.assertTrue(cat["updatedAt"])
 
+    def test_mobile_static_transfer(self) -> None:
+        import gzip
+
+        _, _, source = self.request_raw("GET", "/app.js")
+        status, headers, body = self.request_raw("GET", "/app.js", headers={"Accept-Encoding": "gzip, br"})
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Content-Encoding"], "gzip")
+        self.assertLess(len(body), len(source))
+        self.assertEqual(gzip.decompress(body), source)
+        status, _, empty = self.request_raw("GET", "/app.js", headers={"If-None-Match": headers["ETag"]})
+        self.assertEqual((status, empty), (304, b""))
+        _, _, plain = self.request_raw("GET", "/app.js", headers={"Accept-Encoding":"gzip;q=0"})
+        self.assertEqual(plain, source)
+
     def test_static_files_and_path_traversal_blocked(self) -> None:
         status, headers, body = self.request_raw("GET", "/")
         self.assertEqual(status, 200)
@@ -1675,6 +1689,47 @@ class TestBroadcastAndQuestions(BackendTestBase):
         self.assertEqual(q_upd["question"]["status"], "answered")
         status, _, _ = self.request_json("DELETE", f"/api/admin/broadcast/questions/{qid}", headers=auth)
         self.assertEqual(status, 200)
+
+
+class TestModeration(BackendTestBase):
+    def test_ticket_and_recording_deletion(self):
+        db = self.server.db
+        child, _ = db.create_report(text="Соседнее обращение о фонаре")
+        parent, _ = db.create_report(text="Не горит фонарь у дома")
+        db.update_ticket(child["id"], {"status": "linked", "linkedToId": parent["id"]})
+        path = "/api/admin/tickets/" + quote(parent["id"])
+        db.add_report_attachment(parent["id"], parent["trackToken"], kind="photo", filename="a.jpg",
+                                 mime_type="image/jpeg", data_b64="/9j/AA==")
+        for endpoint in (path, "/api/admin/attachments/1", "/api/admin/broadcast", "/api/admin/recordings/1"):
+            self.assertEqual(self.request_json("DELETE", endpoint)[0], 401)
+        _, _, session = self.request_json("POST", "/api/admin/login", payload={"password": self.admin_password})
+        auth = {"X-Admin-Token": session["token"]}
+        self.assertEqual(self.request_json("DELETE", path, headers=auth)[0], 200)
+        self.assertEqual(self.request_json("DELETE", path, headers=auth)[0], 404)
+        with db.connect() as conn:
+            for table in ("ticket_history", "ticket_attachments"):
+                self.assertEqual(conn.execute(f"SELECT count(*) FROM {table} WHERE ticket_id=?", (parent["id"],)).fetchone()[0], 0)
+            row = conn.execute("SELECT status,linked_to_id FROM tickets WHERE id=?", (child["id"],)).fetchone()
+            self.assertEqual(tuple(row), ("new", None))
+        latest, _ = db.create_report(text="Повторная заявка о фонаре")
+        self.assertNotEqual(parent["id"], latest["id"])
+        self.assertEqual(db.list_recordings(), [])
+        old = db.list_recordings(include_hidden=True)[0]
+        self.assertTrue(old["hidden"])
+        self.assertEqual(self.request_json("DELETE", "/api/admin/recordings/" + str(old["id"]), headers=auth)[0], 200)
+        for url in ("/api/catalog", "/api/broadcast/status"):
+            self.assertNotIn("ok.ru/nesterovonline", str(self.request_json("GET", url)[2]["broadcast"]))
+        data = {"status":"archive", "title":"Запись встречи", "streamUrl":"https://example.org/meeting"}
+        db.update_broadcast(data)
+        self.assertEqual(self.request_json("POST", "/api/admin/broadcast/archive", headers=auth)[0], 200)
+        archived = db.list_recordings()[0]
+        self.assertEqual(archived["streamUrl"], data["streamUrl"])
+        self.assertEqual(self.request_json("DELETE", "/api/admin/recordings/" + str(archived["id"]), headers=auth)[0], 200)
+        db.update_broadcast(data)
+        self.assertEqual(self.request_json("DELETE", "/api/admin/broadcast", headers=auth)[0], 200)
+        db.init_db()
+        self.assertFalse(db.get_broadcast()["streamUrl"])
+        self.assertEqual(db.list_recordings(include_hidden=True), [])
 
 
 class TestTicketArchiveAndMigration(BackendTestBase):

@@ -11,6 +11,8 @@ files = [
     'backend/stt.py', 'data/routing.json', 'public/admin.html', 'public/admin.css',
     'public/admin.js', 'public/index.html', 'public/app.js', 'public/router.js',
     'public/portal.css', 'public/shared.css', 'public/favicon.ico', 'deploy/adminnesterov.service',
+    'public/vendor/leaflet/leaflet.js', 'public/vendor/leaflet/leaflet.css',
+    'public/vendor/leaflet/LICENSE', 'public/report-map.js',
     'deploy/nginx.conf.in'
 ]
 for folder, types in [('assets', {'.png','.jpg','.svg','.webp'}), ('fonts', {'.txt','.woff2'}),

@@ -95,11 +95,40 @@ def run_e2e(page, engine, base_url):
     page.evaluate("""() => Object.defineProperty(navigator, 'geolocation', {configurable:true, value:{
         getCurrentPosition: ok => ok({coords:{latitude:54.63, longitude:22.57, accuracy:11}})
     }})""")
+    # No requests go to the tile service during tests. Exercise tap, cancel and manual input.
+    def tile(route):
+        route.fulfill(status=200, content_type="image/png", body=_tiny_png_bytes())
+    page.route("https://tile.openstreetmap.org/**", tile)
+    assert not external_reqs
+    page.click("#openReportMap")
+    page.wait_for_selector("#pointCanvas.leaflet-container")
+    page.locator("#pointCanvas").click(position={"x": 180, "y": 120})
+    assert page.is_enabled("#pinApply") and page.input_value("#pinLat")
+    page.click("#pinApply")
+    page.wait_for_selector("#mapPicker", state="detached")
+    assert "Метка добавлена" in page.inner_text("#pointStatus")
+    page.click("#pointRemove")
     page.click("#locateReport")
+    page.click("#locateReport")
+    page.wait_for_selector("#pointCanvas.leaflet-container")
+    page.fill("#pinLat", "54.7")
+    page.click("#pinCancel")
+    page.wait_for_selector("#mapPicker", state="detached")
+    assert external_reqs and all(u.startswith("https://tile.openstreetmap.org/") for u in external_reqs)
+    external_reqs.clear()
     assert "22.57,54.63" in page.get_attribute("#pointMap", "href")
     page.click("#pointRemove")
     assert page.is_hidden("#pointMap")
-    page.click("#locateReport")
+    page.click("#openReportMap")
+    page.wait_for_selector("#pointCanvas.leaflet-container")
+    page.fill("#pinLat", "91")
+    page.fill("#pinLon", "22,57")
+    assert page.is_disabled("#pinApply")
+    page.fill("#pinLat", "54,63")
+    page.click("#pinApply")
+    page.wait_for_selector("#mapPicker", state="detached")
+    assert all(u.startswith("https://tile.openstreetmap.org/") for u in external_reqs)
+    external_reqs.clear()
     # Потеря связи при первой загрузке видео не должна создать вторую заявку.
     page.route("**/attachments", lambda route: route.abort(), times=1)
     page.click('dialog [data-go="submitDemoReport"]')
@@ -110,6 +139,7 @@ def run_e2e(page, engine, base_url):
     page.click('dialog [data-go="submitDemoReport"]')
     page.wait_for_selector("#crmResult .info")
     crm_txt = page.inner_text("#crmResult")
+    assert "Открыть в кабинете сотрудника" not in crm_txt
     assert "УЧ-2026-" in crm_txt, (engine, crm_txt)
     assert "УЧ-2026-0001" in crm_txt, (engine, "expected duplicate candidate")
     assert "Прикреплено файлов: 1" in crm_txt, (engine, crm_txt)
@@ -310,13 +340,30 @@ def run_e2e(page, engine, base_url):
     assert box and abs(box["width"] - box["height"]) <= 2.5 and 180 <= box["width"] <= 305, (engine, box)
     assert page.request.get(sq_vid.evaluate("v => v.src")).body() == sample.read_bytes()
 
+    # Exercise cancellation and scoped deletion using the temporary database only.
+    page.once("dialog", lambda prompt: prompt.dismiss())
+    page.click("#deleteTicketBtn")
+    assert sq_id in page.inner_text("#detailId")
+    page.on("dialog", lambda prompt: prompt.accept())
+    page.click("[data-remove-file]")
+    page.wait_for_selector("#detailAttachments video", state="detached")
+    page.click("#deleteTicketBtn")
+    sq_row.wait_for(state="detached")
+    page.locator(f'#ticketList button:has-text("{ticket_id}")').first.click()
+    page.click('[data-clear-field="publicReply"]')
+    page.wait_for_function("!document.getElementById('editTicketPublicReply').value")
+    page.click('[data-tab="broadcast"]')
+    page.wait_for_selector("#recordingArchive:not([hidden])")
+    assert "Скрыта" in page.inner_text("#recordingArchive")
+    page.click("[data-remove-recording]")
+    page.wait_for_selector("#recordingArchive", state="hidden")
     assert not external_reqs, f"{engine} external requests: {external_reqs}"
     assert not errors, f"{engine} JS errors: {errors}"
     print(f"  {engine} / fullstack: OK", flush=True)
 
 
 def run_pagination_check(page, engine: str, base_url: str, db: Database):
-    for i in range(21):
+    for i in range(22):
         db.create_report(text=f"Учебная заявка для проверки пагинации № {i + 1}", locality="Нестеров")
     with db.connect() as conn:
         for i in range(18):
@@ -328,7 +375,7 @@ def run_pagination_check(page, engine: str, base_url: str, db: Database):
     page.set_viewport_size(dict(width=1280, height=900))
     page.goto(base_url + "/admin", wait_until="networkidle")
     page.wait_for_selector("#workspaceView:not([hidden])")
-    # 2 seed + 2 from run_e2e + 1 square + 21 = 26 tickets -> 3 pages (10, 10, 6)
+    # 2 seed + 2 from run_e2e + 22 = 26 tickets -> 3 pages (10, 10, 6)
     page.wait_for_function("() => document.querySelectorAll('#ticketList > li').length === 10")
     assert not page.is_hidden("#ticketPager"), engine
     meta1 = page.inner_text("#ticketListMeta")

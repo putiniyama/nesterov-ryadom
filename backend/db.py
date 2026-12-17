@@ -1142,6 +1142,14 @@ CREATE TABLE IF NOT EXISTS broadcast_config (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS broadcast_recordings (
+    hidden INTEGER NOT NULL DEFAULT 0,
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    stream_url TEXT NOT NULL UNIQUE,
+    scheduled_at TEXT NOT NULL DEFAULT ''
+);
+
 CREATE TABLE IF NOT EXISTS broadcast_questions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     author_name TEXT NOT NULL DEFAULT '',
@@ -1313,6 +1321,16 @@ class Database:
                 self._ensure_import_16_publications(conn)
                 self._ensure_seed_guides(conn)
                 self._ensure_seed_broadcast(conn)
+                # До появления управляемого архива августовская запись выводилась в JS.
+                if not conn.execute("SELECT 1 FROM audit_log WHERE entity_type='migration' AND entity_id='broadcast_recordings'").fetchone():
+                    cfg = conn.execute("SELECT * FROM broadcast_config WHERE id=1").fetchone()
+                    if cfg["stream_url"] == DEFAULT_BROADCAST["stream_url"] and cfg["status"] in ("archive", "hidden"):
+                        conn.execute("""INSERT OR IGNORE INTO broadcast_recordings(title, stream_url, scheduled_at, hidden)
+                                        VALUES (?,?,?,1)""", (cfg["title"], cfg["stream_url"], cfg["scheduled_at"]))
+                        conn.execute("""UPDATE broadcast_config SET title='', speaker='', summary='', scheduled_at='',
+                                      stream_url='', platform_label='', updated_at=? WHERE id=1""", (now_utc_iso(),))
+                    self._write_audit(conn, actor="system", entity_type="migration", entity_id="broadcast_recordings",
+                                      action="create", details="Создан архив эфиров.", created_at=now_utc_iso())
 
     def _ensure_seed_broadcast(self, conn: sqlite3.Connection) -> None:
         """Гарантирует наличие единственной записи настроек эфира/ВКС без перезаписи правок."""
@@ -1862,8 +1880,10 @@ class Database:
         year = datetime.now(timezone.utc).year
         prefix = f"УЧ-{year}-"
         rows = conn.execute(
-            "SELECT id FROM tickets WHERE id LIKE ?",
-            (prefix + "%",),
+            """SELECT id FROM tickets WHERE id LIKE ?
+               UNION ALL SELECT entity_id FROM audit_log
+               WHERE entity_type='ticket' AND action='delete' AND entity_id LIKE ?""",
+            (prefix + "%", prefix + "%"),
         ).fetchall()
         max_seq = 0
         for row in rows:
@@ -2775,6 +2795,38 @@ class Database:
             filtered.sort(key=lambda item: -int(item["attachmentCount"]))
 
         return {"tickets": filtered, "counts": counts, "sort": clean_sort}
+
+    def delete_ticket(self, ticket_id: str, actor: str = "staff") -> None:
+        now = now_utc_iso()
+        with self._lock, self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if not conn.execute("SELECT 1 FROM tickets WHERE id=?", (ticket_id,)).fetchone():
+                raise NotFoundError("Заявка не найдена.")
+            conn.execute("""INSERT INTO ticket_history(ticket_id, actor, action, details, created_at)
+                            SELECT id, ?, 'update', 'Связь с удалённой заявкой снята.', ?
+                            FROM tickets WHERE linked_to_id=?""", (actor, now, ticket_id))
+            conn.execute("""UPDATE tickets SET linked_to_id=NULL, updated_at=?,
+                            status=CASE WHEN status='linked' THEN 'new' ELSE status END
+                            WHERE linked_to_id=?""", (now, ticket_id))
+            # Вложения и хронология удаляются каскадно. Номер остаётся зарезервирован в журнале.
+            conn.execute("DELETE FROM tickets WHERE id=?", (ticket_id,))
+            self._write_audit(conn, actor=actor, entity_type="ticket", entity_id=ticket_id,
+                              action="delete", details="Заявка удалена вместе с вложениями.", created_at=now)
+
+    def delete_attachment(self, attachment_id: int, actor: str = "staff") -> None:
+        now = now_utc_iso()
+        with self._lock, self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT ticket_id FROM ticket_attachments WHERE id=?", (attachment_id,)).fetchone()
+            if not row:
+                raise NotFoundError("Файл не найден.")
+            conn.execute("DELETE FROM ticket_attachments WHERE id=?", (attachment_id,))
+            conn.execute("UPDATE tickets SET updated_at=? WHERE id=?", (now, row["ticket_id"]))
+            conn.execute("""INSERT INTO ticket_history(ticket_id, actor, action, details, created_at)
+                            VALUES (?, ?, 'attachment_deleted', 'Удалено вложение.', ?)""",
+                         (row["ticket_id"], actor, now))
+            self._write_audit(conn, actor=actor, entity_type="ticket", entity_id=row["ticket_id"],
+                              action="delete_attachment", details=f"Удалено вложение № {attachment_id}.", created_at=now)
 
     def update_ticket(
         self,
@@ -3861,6 +3913,44 @@ class Database:
     # ------------------------------------------------------------------
     # Прямые эфиры, видеоконференции и вопросы жителей
     # ------------------------------------------------------------------
+
+    def list_recordings(self, *, include_hidden: bool = False) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            return [dict(row) for row in conn.execute(
+                """SELECT id, title, stream_url AS streamUrl, scheduled_at AS scheduledAt, hidden
+                   FROM broadcast_recordings WHERE hidden=0 OR ? ORDER BY id DESC""", (include_hidden,)
+            )]
+
+    def remove_broadcast(self, *, archive: bool, actor: str) -> None:
+        now = now_utc_iso()
+        with self._lock, self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT * FROM broadcast_config WHERE id=1").fetchone()
+            if not row or not (row["title"] or row["stream_url"]):
+                raise NotFoundError("Запись уже удалена.")
+            if row["status"] == "live":
+                raise ConflictError("Сначала завершите прямой эфир.")
+            if archive:
+                if not row["stream_url"] or row["status"] != "archive":
+                    raise ValidationError("В архив можно перенести только запись со ссылкой.")
+                conn.execute("""INSERT INTO broadcast_recordings(title, stream_url, scheduled_at) VALUES (?,?,?)
+                                ON CONFLICT(stream_url) DO UPDATE SET title=excluded.title, scheduled_at=excluded.scheduled_at, hidden=0""",
+                             (row["title"], row["stream_url"], row["scheduled_at"]))
+            else:
+                conn.execute("DELETE FROM broadcast_recordings WHERE stream_url=?", (row["stream_url"],))
+            # Пустые настройки не дают начальным данным вернуться при перезапуске.
+            conn.execute("""UPDATE broadcast_config SET status='hidden', title='', speaker='', scheduled_at='',
+                            summary='', stream_url='', platform_label='', questions_open=0, updated_at=? WHERE id=1""", (now,))
+            self._write_audit(conn, actor=actor, entity_type="broadcast", entity_id="1",
+                              action="archive" if archive else "delete",
+                              details="Запись перенесена в архив." if archive else "Запись удалена.", created_at=now)
+
+    def delete_recording(self, recording_id: int, actor: str) -> None:
+        with self._lock, self.connect() as conn:
+            if not conn.execute("DELETE FROM broadcast_recordings WHERE id=?", (recording_id,)).rowcount:
+                raise NotFoundError("Запись не найдена.")
+            self._write_audit(conn, actor=actor, entity_type="broadcast", entity_id=str(recording_id),
+                              action="delete", details="Удалена запись из архива.", created_at=now_utc_iso())
 
     def get_broadcast(self) -> dict[str, Any]:
         with self.connect() as conn:

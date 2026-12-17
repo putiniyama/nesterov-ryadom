@@ -264,16 +264,11 @@ let loc = 0,
   apiReady = false,
   catalogGuides = null,
   broadcastConfig = {
-    status: "archive",
-    title: "Прямая линия с Алексеем Родиным",
-    speaker: "Алексей Владимирович Родин · глава администрации",
-    scheduledAt:
-      "7 августа 2026 года · 32 минуты 31 секунда · ЦУР Калининградской области",
-    summary:
-      "Темы эфира — водоснабжение и ремонт дорог в Нестеровском муниципальном округе.",
-    streamUrl: "https://ok.ru/nesterovonline/topic/158157030489559",
-    platformLabel: "Одноклассники",
-    questionsOpen: true,
+    status: "hidden",
+    title: "",
+    streamUrl: "",
+    recordings: [],
+    questionsOpen: false,
     studioLive: false,
     studioViewers: 0,
     studioSessionId: "",
@@ -2335,7 +2330,7 @@ const people = [
   live = [
     "live",
     "Прямая линия с главой администрации",
-    "Запись эфира 7 августа 2026 года",
+    "Эфиры, видеоконференции и вопросы",
   ],
   visit = ["visit", "Гид по округу", "Места для прогулок и поездок"];
 
@@ -3209,8 +3204,8 @@ const directoryIndex = [
   {
     letter: "Э",
     topic: "Культура, туризм и эфиры",
-    title: "Эфир с главой администрации Алексеем Родиным (7 августа 2026)",
-    meta: "32 мин 31 сек · ok.ru/nesterovonline",
+    title: "Эфиры с главой администрации",
+    meta: "Расписание и вопросы к эфиру",
     action: "Смотреть",
     go: "live",
   },
@@ -3592,6 +3587,8 @@ function reportForm(prefillQuery = "") {
       (apiReady ? '<section class="media-section"><h4>Место происшествия</h4>' +
         '<p class="note">Если вы на месте, добавьте геопозицию. Координаты получит сотрудник при отправке заявки. Можно просто указать адрес в тексте.</p>' +
         '<button type="button" class="secondary" id="locateReport">Добавить мою геопозицию</button>' +
+        '<button type="button" class="secondary" id="openReportMap">Выбрать на карте</button>' +
+        '<p class="note">При открытии карты OpenStreetMap получит запросы для показанной области.</p>' +
         '<p id="pointStatus" class="sub" role="status"></p>' +
         '<a id="pointMap" target="_blank" rel="noopener noreferrer" hidden>Проверить на Яндекс Картах ↗</a> ' +
         '<button type="button" id="pointRemove" hidden>Убрать метку</button></section>' : "") +
@@ -3641,7 +3638,7 @@ function reportForm(prefillQuery = "") {
       "<h4>Видео и видеоквадратик</h4>" +
       '<p class="note" id="filehint">' +
       (apiReady
-        ? "Запишите квадратик 1:1 (до 45 сек) с камеры или выберите готовый ролик MP4, WebM, MOV до 10 МБ. К заявке прикрепляется одно видео — оно откроется в кабинете сотрудника."
+        ? "Запишите квадратик 1:1 (до 45 сек) с камеры или выберите готовый ролик MP4, WebM, MOV до 10 МБ. К заявке можно прикрепить один ролик."
         : "Видео и квадратик остаются на устройстве. Можно скачать файл или сохранить кадр в JPG.") +
       "</p>" +
       '<div class="voice-row square-row"><button type="button" class="secondary" id="squareBtn" data-go="toggleSquare">' +
@@ -3703,7 +3700,12 @@ function reportForm(prefillQuery = "") {
   }
   if ($("locateReport")) {
     renderReportPoint();
-    $("locateReport").onclick = locateReport;
+    const choosePoint = () => window.openReportMap(reportPoint, (point) => {
+      reportPoint = point;
+      renderReportPoint();
+    });
+    $("locateReport").onclick = () => reportPoint ? choosePoint() : locateReport();
+    $("openReportMap").onclick = choosePoint;
     $("pointRemove").onclick = () => {
       reportPoint = null;
       renderReportPoint();
@@ -5227,17 +5229,16 @@ function go(k, photoIndex) {
     case "live": {
       const cfg = broadcastConfig;
       const isStudio = Boolean(cfg && cfg.studioLive);
-      const status = isStudio
-        ? "live"
-        : cfg && cfg.status && cfg.status !== "hidden"
-          ? cfg.status
-          : "archive";
-      const streamUrl = safeLink(cfg.streamUrl);
+      const status = isStudio ? "live" : cfg.status;
+      const visible = isStudio || (status !== "hidden" && Boolean(cfg.title || cfg.streamUrl));
+      const streamUrl = visible ? safeLink(cfg.streamUrl) : "";
       const hasUrl = streamUrl && streamUrl !== "#" && streamUrl.startsWith("https://");
       const embed = !isStudio && hasUrl ? resolveBroadcastEmbed(streamUrl) : null;
       const platform = isStudio ? "Студия портала" : cfg.platformLabel || (embed ? embed.platform : "");
-      const archiveUrl = "https://ok.ru/nesterovonline/topic/158157030489559";
-      const isArchiveActive = !isStudio && streamUrl === archiveUrl;
+      const archive = (cfg.recordings || [])
+        .filter(item => !item.hidden && item.streamUrl !== streamUrl)
+        .map(item => ext(item.streamUrl, item.title + (item.scheduledAt ? " · " + item.scheduledAt : "")))
+        .join("");
 
       const stageHtml =
         isStudio || embed
@@ -5287,21 +5288,15 @@ function go(k, photoIndex) {
             '<label for="bqText">Ваш вопрос</label>' +
             '<textarea id="bqText" rows="3" maxlength="1000" placeholder="Кратко сформулируйте вопрос к следующему эфиру"></textarea>' +
             '<button type="button" class="primary" id="bqSubmitBtn">Отправить вопрос</button>' +
-            '<p class="note">Демо-режим: вопрос сохраняется на сервере прототипа и не передаётся в официальную канцелярию. Не указывайте реальные персональные данные.</p>' +
+            '<p class="note">Вопрос останется в демоверсии. Не указывайте личные данные.</p>' +
             '<div id="bqStatus" role="status"></div>' +
             "</section>"
           : "";
 
-      const archiveHtml = !isArchiveActive
-        ? '<section class="dept" style="margin-top:16px"><h3>Предыдущий эфир · 7 августа 2026 года</h3>' +
-          '<p class="note">Прямая линия с Алексеем Родиным (32 минуты 31 секунда · ЦУР Калининградской области). Темы эфира — водоснабжение и ремонт дорог в Нестеровском округе.</p>' +
-          ext(archiveUrl, "Смотреть запись в Одноклассниках") +
-          "</section>"
-        : "";
-
       show(
         "Эфиры и видеоконференции",
-        '<span class="live-pill' +
+        '<div class="broadcast-details">' +
+        (visible ? '<span class="live-pill' +
           (status === "live" ? " is-live" : status === "scheduled" ? " is-scheduled" : "") +
           '">' +
           escapeHtml(broadcastStatusLabel(status)) +
@@ -5316,15 +5311,12 @@ function go(k, photoIndex) {
           (hasUrl
             ? ext(
                 streamUrl,
-                isArchiveActive
-                  ? "Смотреть запись в Одноклассниках"
-                  : (status === "live" ? "Подключиться к эфиру" : status === "scheduled" ? "Открыть страницу эфира" : "Смотреть запись") +
-                      (platform ? " (" + platform + ")" : ""),
+                status === "live" ? "Подключиться к эфиру" : status === "scheduled" ? "Открыть страницу эфира" : "Смотреть запись",
               )
-            : "") +
-          ext("https://ok.ru/nesterovonline", "Сообщество округа в Одноклассниках") +
+            : "") : '<p class="note">Сейчас нет запланированных эфиров.</p>') +
+          (archive ? "<h3>Записи эфиров</h3>" + archive : "") +
+          "</div>" +
           questionFormHtml +
-          archiveHtml +
           cards([report, people]),
       );
 
@@ -5828,13 +5820,15 @@ const ticketStatusLabels = {
 
 function renderReportPoint() {
   if (!$("locateReport")) return;
+  $("openReportMap").hidden = Boolean(reportPoint);
+  $("openReportMap").disabled = $("locateReport").disabled;
   $("pointMap").hidden = $("pointRemove").hidden = !reportPoint;
   $("pointMap").removeAttribute("href");
   $("pointStatus").textContent = "";
   $("locateReport").textContent = reportPoint ? "Уточнить геопозицию" : "Добавить мою геопозицию";
   if (!reportPoint) return;
   const { lat, lon, accuracy } = reportPoint;
-  $("pointStatus").textContent = "Метка добавлена · " + lat + ", " + lon + " · точность около " + accuracy + " м";
+  $("pointStatus").textContent = "Метка добавлена · " + lat + ", " + lon + (accuracy ? " · точность около " + accuracy + " м" : "");
   $("pointMap").href = "https://yandex.ru/maps/?pt=" + lon + "," + lat + ",pm2rdm&z=17";
 }
 
@@ -5855,7 +5849,7 @@ function locateReport() {
         : "Браузер не поддерживает геолокацию. Укажите адрес в тексте.",
     );
   }
-  btn.disabled = $("pointRemove").disabled = true;
+  btn.disabled = $("pointRemove").disabled = $("openReportMap").disabled = true;
   $("pointStatus").textContent = "Определяем местоположение…";
   const onSuccess = ({ coords }) => {
     if (!btn.isConnected) return;
@@ -5869,9 +5863,9 @@ function locateReport() {
   };
   const onFinalError = (err) => {
     if (err && err.code === 1) {
-      return showErr("Доступ к геолокации запрещён. Разрешите его в настройках сайта или укажите адрес в тексте.");
+      return showErr("Доступ к геолокации запрещён. Выберите точку на карте или укажите адрес в тексте.");
     }
-    showErr("Не удалось определить место. Проверьте разрешение браузера или укажите адрес в тексте.");
+    showErr("Не удалось определить место. Выберите точку на карте или укажите адрес в тексте.");
   };
   navigator.geolocation.getCurrentPosition(
     onSuccess,
@@ -6076,10 +6070,7 @@ async function submitDemoReport() {
         : "") +
       "<br><small>" +
       escapeHtml(data.demoNotice || "") +
-      "</small></div>" +
-      '<a class="doc-download" href="admin.html">' +
-      svg("write") +
-      "<span>Открыть в кабинете сотрудника</span></a>";
+      "</small></div>";
   } catch {
     out.textContent =
       "Не удалось отправить заявку. Скопируйте текст для официальной приёмной.";
@@ -6246,9 +6237,9 @@ function renderBulletinFromPublications() {
         escapeHtml(item[2]) +
         "</small></span><strong>" +
         escapeHtml(item[3]) +
-        "</strong>" +
+        '</strong><i data-icon="right">' +
         svg("right") +
-        "</button></li>"
+        "</i></button></li>"
       );
     })
     .join("");
@@ -6292,7 +6283,7 @@ async function hydrateFromApi() {
   // Если житель успел открыть форму обращения или окно эфира до ответа /api/health — обновим их без потери текста
   if (d && d.open && $("draft") && !$("locateReport")) {
     draft = $("draft").value;
-    report();
+    reportForm();
   } else if (d && d.open && $("title") && $("title").textContent.includes("Эфиры") && !$("bqSubmitBtn")) {
     go("live");
   }
@@ -6400,6 +6391,7 @@ async function hydrateFromApi() {
     if (cat.broadcast && typeof cat.broadcast === "object") {
       broadcastConfig = { ...broadcastConfig, ...cat.broadcast };
       renderHomepageBroadcast();
+      if (d?.open && $("title")?.textContent === "Эфиры и видеоконференции" && !$("bqText")) go("live");
     }
   } catch {
     // Не сбрасываем apiReady: /api/health уже подтвердил доступность сервера
@@ -6413,10 +6405,10 @@ hydrateFromApi();
 const citySlides = [
   {
     src: "assets/photo-platforma.jpg",
-    alt: "Молодёжный центр «ПлатФорма» в Нестерове",
+    alt: "Школа креативных индустрий в Нестерове",
     tag: "Современный Нестеров",
-    title: "Молодёжный центр «ПлатФорма»",
-    note: "Стеклянный фасад и открытое общественное пространство в центре города",
+    title: "Школа креативных индустрий",
+    note: "Творческое образование для подростков в Нестерове",
     cta: "Эфиры и жизнь округа",
     go: "live",
   },

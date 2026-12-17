@@ -47,11 +47,11 @@ with sync_playwright() as pw:
    assert page.evaluate('panel.scrollWidth <= panel.clientWidth + 1'), (width, name, 'chistye prudy overflow')
    page.keyboard.press('Escape')
    page.locator('[data-go="live"]:visible').first.click()
-   assert '7 августа 2026' in page.inner_text('dialog')
+   assert '7 августа 2026' not in page.inner_text('dialog')
    assert 'Что проверено' not in page.inner_text('dialog')
    assert 'таймкоды ответов' not in page.inner_text('dialog')
-   assert 'водоснабжение' in page.inner_text('dialog') and 'ремонт дорог' in page.inner_text('dialog')
-   assert page.locator('dialog a[href="https://ok.ru/nesterovonline/topic/158157030489559"]').count()==1
+   assert 'Одноклассник' not in page.inner_text('dialog')
+   assert page.locator('dialog a[href*="ok.ru"]').count()==0
    assert page.evaluate('panel.scrollWidth <= panel.clientWidth + 1'), (width, name, 'live overflow')
    page.keyboard.press('Escape')
    for k in range(4):

@@ -1411,6 +1411,9 @@
     editorEl.hidden = false;
 
     $("detailId").textContent = "Заявка #" + ticket.idStr;
+    document.querySelectorAll("[data-clear-field]").forEach(button => {
+      button.hidden = !ticket[button.dataset.clearField];
+    });
     const badgeEl = $("detailBadge");
     badgeEl.textContent = statusLabel(ticket.status);
     badgeEl.className = "adm-badge " + badgeStatusClass(ticket.status);
@@ -1653,7 +1656,8 @@
                 escapeHtml(a.filename || "file") +
                 '">Скачать файл</a>' +
                 openLinkHtml +
-                "</div></div></div>"
+                '<button type="button" class="adm-btn-danger" data-remove-file="' +
+                escapeHtml(String(a.id)) + '">Удалить файл</button></div></div></div>'
               );
             })
             .join("");
@@ -1853,6 +1857,45 @@
     const found = list.find((item) => String(item.id) === String(strVal));
     if (found) return found.id;
     return /^\d+$/.test(strVal) ? Number(strVal) : strVal;
+  }
+
+  async function removeTicketItem(button) {
+    const ticket = getSelectedTicket();
+    if (!ticket || button.disabled) return;
+    const { clearField, removeFile } = button.dataset;
+    const whole = !clearField && !removeFile;
+    const type = clearField === "staffNote" ? "внутренний комментарий"
+      : clearField === "publicReply" ? "публичный ответ"
+      : removeFile ? "файл «" + (ticket.attachments.find(a => String(a.id) === removeFile)?.filename || removeFile) + "»"
+      : "заявку со всеми файлами и историей";
+    const warning = whole ? " Связанные заявки останутся самостоятельными." : "";
+    if (!window.confirm("Заявка " + ticket.idStr + ". Удалить " + type + "?" + warning +
+        (state.ticketDirty ? " Несохранённые изменения будут потеряны." : "") + " Отменить удаление нельзя.")) return;
+
+    button.disabled = true;
+    try {
+      const path = removeFile ? "/api/admin/attachments/" + encodeURIComponent(removeFile)
+        : "/api/admin/tickets/" + encodeURIComponent(ticket.idStr);
+      await apiRequest(path, clearField ? { method: "PATCH", body: { [clearField]: "" } } : { method: "DELETE" });
+      if (state.selectedTicketId === ticket.idStr) {
+        state.ticketDirty = false;
+        state.lastRenderedAttSig = "";
+        state.lastRenderedTicketSig = "";
+        if (whole) {
+          state.selectedTicketId = null;
+          state.selectedTicketSnapshot = null;
+          renderTicketDetail();
+        }
+      }
+      if (whole) state.allTickets = state.allTickets.filter(item => item.idStr !== ticket.idStr);
+      await loadAllTicketsForLinking();
+      await loadTickets({ silent: true });
+      setGlobalStatus(whole ? "Заявка " + ticket.idStr + " удалена." : "Заявка " + ticket.idStr + " обновлена.", "ok");
+    } catch (err) {
+      if (!(err instanceof AuthError)) setGlobalStatus(err.message || "Не удалось выполнить удаление.", "error");
+    } finally {
+      button.disabled = false;
+    }
   }
 
   async function handleSaveTicket(e) {
@@ -2397,6 +2440,7 @@
     const pub = state.publications.find((p) => p.idStr === String(pubId));
     if (!pub) return;
     const statusEl = $("pubActionStatus");
+    if (!window.confirm("Удалить публикацию «" + pub.title + "»?")) return;
     setStatusMessage(statusEl, "Удаление публикации…");
     try {
       await apiRequest("/api/admin/publications/" + encodeURIComponent(pub.idStr), {
@@ -2688,6 +2732,7 @@
     const g = state.guides.find((item) => item.idStr === String(guideId));
     if (!g) return;
     const statusEl = $("guideActionStatus");
+    if (!window.confirm("Удалить карточку «" + g.title + "»?")) return;
     setStatusMessage(statusEl, "Удаление карточки…");
     try {
       await apiRequest("/api/admin/guides/" + encodeURIComponent(g.idStr), {
@@ -3113,6 +3158,17 @@
       if ($("bcUrlHint")) $("bcUrlHint").textContent = describeStreamUrl(cfg.streamUrl);
     }
 
+    const recordings = cfg?.recordings || [];
+    $("recordingArchive").hidden = !recordings.length;
+    $("recordingList").innerHTML = recordings.map(r =>
+      '<div class="adm-recording"><strong>' + escapeHtml(r.title) + '</strong><small>' +
+      escapeHtml((r.hidden ? "Скрыта" : "Опубликована") + (r.scheduledAt ? " · " + r.scheduledAt : "")) +
+      '</small><button type="button" class="adm-btn-danger" data-remove-recording="' +
+      escapeHtml(String(r.id)) + '">Удалить запись</button></div>'
+    ).join("");
+    $("bcDelete").hidden = !cfg || !(cfg.title || cfg.streamUrl);
+    $("bcDelete").disabled = !!cfg?.studioLive || cfg?.status === "live";
+    $("bcArchive").hidden = !cfg?.streamUrl || cfg.status !== "archive" || cfg.studioLive;
     const listEl = $("bqList");
     if (!listEl) return;
     const items = state.broadcastQuestions;
@@ -3215,7 +3271,32 @@
     }
   }
 
+  async function changeRecording(button) {
+    const cfg = state.broadcast;
+    if (!cfg || button.disabled) return;
+    const id = button.dataset.removeRecording;
+    const item = id ? cfg.recordings.find(r => String(r.id) === id) : cfg;
+    if (!item) return;
+    const archive = button.id === "bcArchive";
+    const prompt = archive ? "Перенести запись в публичный архив и закрыть приём вопросов?"
+      : "Удалить запись с портала? Отменить это действие нельзя.";
+    if (!window.confirm("«" + item.title + "». " + prompt + " Вопросы жителей сохранятся.")) return;
+    button.disabled = true;
+    const path = id ? "/api/admin/recordings/" + encodeURIComponent(id)
+      : archive ? "/api/admin/broadcast/archive" : "/api/admin/broadcast";
+    try {
+      await apiRequest(path, { method: archive ? "POST" : "DELETE" });
+      await loadContent({ silent: true });
+      setStatusMessage($("bcFormStatus"), archive ? "Запись в архиве." : "Запись удалена с портала.");
+    } catch (err) {
+      if (!(err instanceof AuthError)) setStatusMessage($("bcFormStatus"), err.message || "Не удалось изменить запись.", true);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   async function handleBroadcastQuestionAction(qid, action) {
+    if (action === "delete" && !window.confirm("Удалить вопрос № " + qid + " без возможности восстановления?")) return;
     const statusEl = $("bqActionStatus");
     setStatusMessage(statusEl, "Обновление вопроса…");
     try {
@@ -4021,6 +4102,10 @@
       state.ticketDirty = true;
     });
     $("ticketEditForm").addEventListener("submit", handleSaveTicket);
+    $("ticketEditorWrap").addEventListener("click", e => {
+      const btn = e.target.closest("#deleteTicketBtn, [data-clear-field], [data-remove-file]");
+      if (btn) removeTicketItem(btn);
+    });
     if ($("toggleArchiveTicketBtn")) {
       $("toggleArchiveTicketBtn").addEventListener("click", handleToggleArchiveTicket);
     }
@@ -4151,6 +4236,13 @@
         if ($("bcUrlHint")) $("bcUrlHint").textContent = describeStreamUrl(e.target.value);
       });
     }
+    for (const id of ["bcDelete", "bcArchive"]) {
+      $(id).addEventListener("click", e => changeRecording(e.currentTarget));
+    }
+    $("recordingList").addEventListener("click", e => {
+      const button = e.target.closest("[data-remove-recording]");
+      if (button) changeRecording(button);
+    });
     if ($("broadcastForm")) {
       $("broadcastForm").addEventListener("submit", handleBroadcastSubmit);
     }

@@ -11,6 +11,9 @@ from __future__ import annotations
 
 import argparse
 from collections import deque
+from functools import lru_cache
+import gzip
+import hashlib
 import hmac
 from http import HTTPStatus
 from http.cookies import CookieError, SimpleCookie
@@ -367,6 +370,11 @@ class NesterovHTTPServer(ThreadingHTTPServer):
         super().__init__(server_address, NesterovRequestHandler)
 
 
+@lru_cache(maxsize=24)
+def _compress_static(data: bytes) -> bytes:
+    return gzip.compress(data, compresslevel=5, mtime=0)
+
+
 class NesterovRequestHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server: NesterovHTTPServer
@@ -703,11 +711,26 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
             content_type = guessed or "application/octet-stream"
 
         data = target.read_bytes()
-        self.send_response(HTTPStatus.OK)
+        # This cache applies only to public files, never to the API or resident uploads.
+        tag = 'W/"' + hashlib.sha256(data).hexdigest() + '"'
+        unchanged = tag in [v.strip() for v in self.headers.get("If-None-Match", "").split(",")]
+        self.send_response(HTTPStatus.NOT_MODIFIED if unchanged else HTTPStatus.OK)
         self._send_common_security_headers(is_api=False)
+        self.send_header("ETag", tag)
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Vary", "Accept-Encoding")
+        if unchanged:
+            self.end_headers()
+            return
+        if suffix in (".html", ".js", ".css", ".svg") and 1024 <= len(data) <= 512 * 1024:
+            for option in self.headers.get("Accept-Encoding", "").lower().split(","):
+                name, _, params = option.strip().partition(";")
+                if name.strip() == "gzip" and not re.fullmatch(r"\s*q\s*=\s*0(?:\.0*)?\s*", params):
+                    data = _compress_static(data)
+                    self.send_header("Content-Encoding", "gzip")
+                    break
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-cache")
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(data)
@@ -1177,11 +1200,17 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
                     self._send_json(HTTPStatus.OK, {"ok": True, "attachment": meta, **result})
                     return
 
-            # 6b. CRM: GET /api/admin/attachments/<att_id>
+            # 6b. CRM: GET / DELETE /api/admin/attachments/<att_id>
             raw_att_id = self._extract_single_segment(raw_path, "/api/admin/attachments/")
             if raw_att_id is not None:
+                if method == "DELETE":
+                    if not raw_att_id.isdigit() or len(raw_att_id) > 18:
+                        raise ValidationError("Проверьте номер файла.")
+                    self.server.db.delete_attachment(int(raw_att_id), actor)
+                    self._send_json(HTTPStatus.OK, {"ok": True})
+                    return
                 if method not in ("GET", "HEAD"):
-                    self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только GET.", [("Allow", "GET")])
+                    self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешены GET и DELETE.", [("Allow", "GET, HEAD, DELETE")])
                     return
                 try:
                     att_id = int(raw_att_id)
@@ -1197,8 +1226,12 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
             # 6. CRM: PATCH /api/admin/tickets/<ticket_id>
             ticket_id = self._extract_single_segment(raw_path, "/api/admin/tickets/")
             if ticket_id is not None:
+                if method == "DELETE":
+                    self.server.db.delete_ticket(ticket_id, actor)
+                    self._send_json(HTTPStatus.OK, {"ok": True})
+                    return
                 if method != "PATCH":
-                    self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только PATCH.", [("Allow", "PATCH")])
+                    self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешены PATCH и DELETE.", [("Allow", "PATCH, DELETE")])
                     return
                 body = self._read_json_body()
                 updated = self.server.db.update_ticket(ticket_id, body, actor=actor)
@@ -1211,7 +1244,7 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
                     self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только GET.", [("Allow", "GET")])
                     return
                 content = self.server.db.get_admin_content()
-                content["broadcast"] = self._enrich_broadcast(content["broadcast"])
+                content["broadcast"] = self._enrich_broadcast(content["broadcast"], admin=True)
                 self._send_json(HTTPStatus.OK, content)
                 return
 
@@ -1303,6 +1336,22 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
                 )
                 return
 
+            if (raw_path == "/api/admin/broadcast" and method == "DELETE") or (
+                raw_path == "/api/admin/broadcast/archive" and method == "POST"
+            ):
+                if self.server.signaling.status_snapshot()[0]:
+                    raise ConflictError("Сначала остановите студию.")
+                self.server.db.remove_broadcast(archive=method == "POST", actor=actor)
+                self._send_json(HTTPStatus.OK, {"ok": True})
+                return
+            recording = self._extract_single_segment(raw_path, "/api/admin/recordings/")
+            if recording is not None and method == "DELETE":
+                if not recording.isdigit() or len(recording) > 18:
+                    raise ValidationError("Проверьте номер записи.")
+                self.server.db.delete_recording(int(recording), actor)
+                self._send_json(HTTPStatus.OK, {"ok": True})
+                return
+
             # 7. CMS: PATCH /api/admin/broadcast
             if raw_path in ("/api/admin/broadcast", "/api/admin/broadcast/"):
                 if method != "PATCH":
@@ -1381,9 +1430,12 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
 
         self._send_error_json(HTTPStatus.NOT_FOUND, "Эндпоинт не найден.")
 
-    def _enrich_broadcast(self, bcast: dict[str, Any]) -> dict[str, Any]:
+    def _enrich_broadcast(self, bcast: dict[str, Any], *, admin: bool = False) -> dict[str, Any]:
         studio_live, studio_viewers, session_id = self.server.signaling.status_snapshot()
         out = dict(bcast)
+        out["recordings"] = self.server.db.list_recordings(include_hidden=admin)
+        if not admin and out.get("status") == "hidden":
+            out.update(title="", streamUrl="", speaker="", summary="", scheduledAt="", platformLabel="", questionsOpen=False)
         out["studioLive"] = studio_live
         out["studioViewers"] = studio_viewers
         out["studioSessionId"] = session_id if studio_live else ""

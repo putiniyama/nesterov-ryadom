@@ -756,17 +756,6 @@ html.dark .body::-webkit-scrollbar-thumb:hover {
   text-decoration: none;
 }
 
-.body select {
-  display: block;
-  width: 100%;
-  background: #ffffff;
-  border: 1.5px solid #7d8e94;
-  padding: 12px 14px;
-  border-radius: 10px;
-  margin: 8px 0 14px;
-  min-height: 48px;
-}
-
 .staff-actions {
   display: flex;
   flex-wrap: wrap;
@@ -2053,4 +2042,62 @@ html.dark .body :is(input, textarea)::placeholder { color: #e6e6e6; }
   :focus-visible, .reading-settings label:has(:focus-visible) {
     outline: 3px solid Highlight !important;
   }
+}
+
+/* The dialog title receives focus for screen readers, but is not a button. */
+#panel #title:focus { outline: none; }
+#panel .dh h2 { min-width: 0; overflow-wrap: anywhere; }
+#panel .dh .iconbtn { flex: 0 0 auto; }
+#panel .body { scroll-padding-bottom: 24px; }
+#panel .body > .broadcast-details { display: grid; gap: 8px; }
+#panel .broadcast-details > :is(h3,p) { margin: 0; }
+#panel #bqSubmitBtn + .note { margin-block: 10px 0; }
+#panel .broadcast-details > a { gap: 10px; justify-content: space-between; width: 100%; }
+#panel .broadcast-details > a svg { width: 20px; height: 20px; }
+#panel :is(#pointMap,#pointRemove,#openReportMap)[hidden] { display: none; }
+#panel #pointRemove { text-decoration: underline; color: var(--accent); }
+#panel #bqLocality { background-position: right 15px center; padding-right: 42px; }
+#panel .body:has(#bqText) { padding-bottom: max(32px, env(safe-area-inset-bottom)); }
+#panel #bqSubmitBtn { width: 100%; justify-content: center; }
+@media (max-width: 540px) {
+  #panel .body :is(input,textarea,select) { font-size: max(16px,1rem); }
+  #panel .broadcast-details > a { line-height: 1.35; }
+  #panel .body .search-appeal { padding: 14px; }
+  #panel .body .search-appeal :is(input,textarea,select) { min-width: 0; }
+  #panel .body #bqText { min-height: 6rem; }
+}
+#mapPicker {
+  padding: 0; color: var(--ink); background: var(--bg); width: min(640px,100%);
+  max-width: 100%; max-height: 96dvh; border: 1px solid var(--line); border-radius: 16px;
+  overflow-y: auto; overscroll-behavior: contain;
+}
+#mapPicker::backdrop { background: rgb(10 24 20 / 55%); }
+#mapPicker .dh { background: inherit; }
+#mapPicker .iconbtn { font-size: 1.7rem; }
+.map-content { padding: 14px 18px max(18px,env(safe-area-inset-bottom)); }
+#mapHelp, #mapState { font-size: 0.94rem; line-height: 1.4; }
+.map-stage { position: relative; margin-block: 12px; }
+#pointCanvas { height: clamp(210px,41dvh,410px); border-radius: 8px; isolation: isolate; }
+#pointCanvas:focus-visible { outline: 3px solid var(--accent); }
+#pointCanvas .leaflet-control-zoom a { width: 44px; height: 44px; line-height: 44px; }
+#pointCanvas .leaflet-control-attribution { font-size: 12px; }
+.map-pin {
+  position: absolute; z-index: 1; pointer-events: none; top: 50%; left: 50%;
+  width: 30px; height: 30px; transform: translate(-50%,-100%) rotate(-45deg);
+  transform-origin: 50% 50%; margin-top: -6px;
+  border-radius: 50% 50% 50% 0; background: #a3311d; border: 3px solid white;
+  box-shadow: -2px 2px 5px #0008;
+}
+.map-pin::after { content: ""; position: absolute; inset: 7px; background:white; border-radius: 50%; }
+.map-fields { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; margin-block: 12px; }
+.map-fields label { font-weight: bold; }
+.map-fields input { font-weight: normal; width: 100%; min-width: 0; padding: 8px; font-size: max(1rem,16px); min-height: 46px; border: 1px solid #718482; border-radius: 6px; margin-top: 4px; }
+.map-actions { display: flex; flex-wrap: wrap; gap: 16px; }
+.map-actions button { padding: 10px 14px; min-height: 48px; font-weight: bold; }
+.map-actions .primary { background: #24554c; color: white; border-radius: 6px; }
+#pinApply:disabled { opacity: .6; cursor: default; }
+html.dark #mapPicker { color: white; background: black; }
+html.dark #mapPicker input { background: black; color: white; }
+@media (max-width: 360px) {
+  .map-fields { grid-template-columns: minmax(0,1fr); }
 }

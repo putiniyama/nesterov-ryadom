@@ -2296,14 +2296,18 @@ html.big .p-hot-copy strong {
     font-size: 1.35rem;
   }
   .bulletin li button {
-    display: flex;
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 6px;
+    display: grid;
+    row-gap: 6px;
     padding: 12px 0;
+    grid-template-columns: minmax(0,1fr) 20px;
+    column-gap: 12px;
   }
+  .bulletin li span, .bulletin li strong { grid-column: 1; }
   .bulletin li i {
-    display: none !important;
+    display: inline-flex;
+    grid-column: 2;
+    grid-row: 1 / 3;
+    align-self: center;
   }
   .bulletin li span {
     display: flex;
