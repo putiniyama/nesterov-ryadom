@@ -477,6 +477,47 @@ def run_e2e(page, engine, base_url):
     assert guest.input_value("#bqText") == "Когда отремонтируют тротуары?"
     guest.click("#bqSubmitBtn")
     guest.wait_for_function("document.querySelector('#bqStatus').innerText.includes('Вопрос принят')")
+
+    # Live broadcast comments + moderation + wide desktop live dialog
+    page.select_option("#bcStatus", "live")
+    page.fill("#bcStreamUrl", "https://example.invalid/live-stream")
+    with page.expect_response(lambda r: r.url.endswith("/api/admin/broadcast") and r.request.method == "PATCH") as live_on:
+        page.click("#bcSubmitBtn")
+    assert live_on.value.ok, live_on.value.text()
+    guest.evaluate("pollBroadcastStatus()")
+    guest.wait_for_selector("#lcText")
+    assert guest.locator("#liveBand").is_visible()
+    assert "комментар" in guest.inner_text("#liveActions").lower()
+    guest.fill("#lcAuthor", "Ольга")
+    guest.fill("#lcText", "Вопрос <b>жирный</b> из эфира")
+    with guest.expect_response(lambda r: r.url.endswith("/api/broadcast/comments") and r.request.method == "POST") as c_post:
+        guest.click("#lcSubmitBtn")
+    assert c_post.value.status == 201, c_post.value.text()
+    guest.wait_for_function("document.querySelector('#lcList').innerText.includes('Вопрос <b>жирный</b> из эфира')")
+    assert guest.locator("#lcList b").count() == 0, (engine, "XSS in live comments")
+    guest.set_viewport_size({"width": 1440, "height": 900})
+    live_w = guest.evaluate("Math.round(document.getElementById('panel').getBoundingClientRect().width)")
+    assert 1000 <= live_w <= 1200, (engine, "unexpected wide live dialog width", live_w)
+    assert guest.evaluate("panel.scrollWidth <= panel.clientWidth + 1"), (engine, "wide live dialog overflow")
+
+    # Admin reads, replies as host, hides resident comment, then clears chat via confirm dialog
+    page.click("#admLcRefreshBtn")
+    page.wait_for_function("document.querySelector('#admLcList').innerText.includes('Вопрос <b>жирный</b> из эфира')")
+    page.fill("#admLcText", "Спасибо, ответим в эфире!")
+    with page.expect_response(lambda r: r.url.endswith("/api/admin/broadcast/comments") and r.request.method == "POST") as a_post:
+        page.click("#admLcSendBtn")
+    assert a_post.value.status == 201, a_post.value.text()
+    page.wait_for_function("document.querySelector('#admLcList').innerText.includes('Спасибо, ответим в эфире!')")
+    page.locator('#admLcList .adm-lc-item:not(.is-staff) [data-lc-action="hidden"]').first.click()
+    page.wait_for_function("document.querySelector('#admLcList').innerText.includes('Скрыт')")
+    guest.evaluate("fetchLiveComments()")
+    guest.wait_for_function("document.querySelector('#lcList').innerText.includes('Спасибо, ответим в эфире!') && !document.querySelector('#lcList').innerText.includes('Вопрос <b>жирный</b>')")
+    assert "Ведущий" in guest.inner_text("#lcList")
+    page.click("#admLcClearBtn")
+    confirm_modal(accept=True, expect_text="Очистить весь чат")
+    page.wait_for_function("document.querySelector('#admLcMeta').innerText.includes('Комментариев пока нет')")
+    assert not native_dialogs, (engine, "unexpected native browser confirm/alert after live chat", native_dialogs)
+
     page.select_option("#bcStatus", "hidden")
     with page.expect_response(lambda r: r.url.endswith("/api/admin/broadcast") and r.request.method == "PATCH"):
         page.click("#bcSubmitBtn")

@@ -95,6 +95,8 @@
     guides: [],
     broadcast: null,
     broadcastQuestions: [],
+    broadcastComments: [],
+    lastCommentsSig: "",
     auditLog: [],
     editingPubId: null,
     editingGuideId: null,
@@ -202,6 +204,8 @@
   let searchTimer = null;
   let pollTimer = null;
   let pollInFlight = false;
+  let commentsPollTimer = null;
+  let commentsPollInFlight = false;
   let ticketReqSeq = 0;
 
   const studio = {
@@ -566,6 +570,7 @@
       ["dark", "Высокий контраст (тёмный фон)", "Белый текст на чёрном"],
     ];
     $("dialogContent").innerHTML =
+      '<div class="adm-access-grid">' +
       controls
         .map(([k, title, sub]) => {
           const on = root.classList.contains(k);
@@ -584,9 +589,10 @@
           );
         })
         .join("") +
+      "</div>" +
       '<p class="sub">Настройки сохраняются в этом браузере и действуют на портале и в кабинете сотрудника.</p>' +
-      '<button type="button" class="secondary" data-access="resetAccess">Сбросить настройки</button>' +
-      '<button type="button" class="primary" data-access="close">Готово</button>';
+      '<div class="adm-access-actions"><button type="button" class="secondary" data-access="resetAccess">Сбросить настройки</button>' +
+      '<button type="button" class="primary" data-access="close">Готово</button></div>';
   }
 
   function openAccessDialog() {
@@ -688,7 +694,10 @@
   /* ---------- Переключение экранов ---------- */
 
   function showScreen(name) {
-    if (name !== "workspace") closeConfirmDialog("cancel");
+    if (name !== "workspace") {
+      closeConfirmDialog("cancel");
+      stopCommentsPolling();
+    }
     $("loadingView").hidden = name !== "loading";
     $("offlineView").hidden = name !== "offline";
     $("loginView").hidden = name !== "login";
@@ -1129,6 +1138,9 @@
     state.broadcastQuestions = Array.isArray(data.broadcastQuestions)
       ? data.broadcastQuestions
       : [];
+    state.broadcastComments = Array.isArray(data.broadcastComments)
+      ? data.broadcastComments
+      : [];
     const rawAudit = Array.isArray(data.auditLog)
       ? data.auditLog
       : Array.isArray(data.audit_log)
@@ -1172,6 +1184,7 @@
     } finally {
       if (state.authenticated) {
         startTicketPolling();
+        syncCommentsPolling();
       }
     }
   }
@@ -3121,6 +3134,8 @@
       window.clearInterval(studio.pollTimer);
       studio.pollTimer = window.setInterval(pollStudioSignaling, 1200);
       pollStudioSignaling();
+      updateAdminCommentsComposer();
+      syncCommentsPolling();
     } catch (err) {
       stream.getTracks().forEach((t) => {
         try { t.stop(); } catch {}
@@ -3153,6 +3168,8 @@
     const video = $("studioPreview");
     if (video) video.srcObject = null;
     updateStudioUi();
+    updateAdminCommentsComposer();
+    syncCommentsPolling();
     if (wasActive && notifyServer) {
       try {
         if (keepalive && state.token) {
@@ -3287,6 +3304,8 @@
     $("bcDelete").hidden = !cfg || !(cfg.title || cfg.streamUrl);
     $("bcDelete").disabled = !!cfg?.studioLive || cfg?.status === "live";
     $("bcArchive").hidden = !cfg?.streamUrl || cfg.status !== "archive" || cfg.studioLive;
+    updateAdminCommentsComposer();
+    renderAdminComments();
     const listEl = $("bqList");
     if (!listEl) return;
     const items = state.broadcastQuestions;
@@ -3467,6 +3486,252 @@
     } catch (err) {
       if (err instanceof AuthError) return;
       setStatusMessage(statusEl, err.message || "Не удалось обновить вопрос.", true);
+    }
+  }
+
+  /* ---------- Комментарии в прямом эфире (модерация и ответы) ---------- */
+
+  function isAdminBroadcastLive() {
+    if (studio.active) return true;
+    const cfg = state.broadcast;
+    if (!cfg) return false;
+    if (cfg.studioLive) return true;
+    return cfg.status === "live" && Boolean((cfg.streamUrl || "").trim());
+  }
+
+  function updateAdminCommentsComposer() {
+    const input = $("admLcText");
+    const btn = $("admLcSendBtn");
+    const hint = $("admLcHint");
+    const live = isAdminBroadcastLive();
+    if (input) input.disabled = !live;
+    if (btn) btn.disabled = !live;
+    if (hint) {
+      hint.textContent = live
+        ? "Эфир активен — ответы появляются у всех зрителей с меткой «Ведущий». Зрители видят опубликованные комментарии."
+        : "Эфир сейчас не запущен. Чат закрыт для зрителей и откроется автоматически при запуске студии или статуса «В эфире».";
+    }
+  }
+
+  function renderAdminComments({ force = false } = {}) {
+    const listEl = $("admLcList");
+    if (!listEl) return;
+    const items = Array.isArray(state.broadcastComments) ? state.broadcastComments : [];
+    const visibleCount = items.filter((c) => c.status === "visible").length;
+    if ($("admLcMeta")) {
+      $("admLcMeta").textContent =
+        items.length === 0
+          ? "Комментариев пока нет"
+          : "Всего: " + items.length + " · видны зрителям: " + visibleCount;
+    }
+    if ($("admLcClearBtn")) {
+      $("admLcClearBtn").hidden = items.length === 0;
+    }
+    const sig = items
+      .map((c) => `${c.id}|${c.status}|${c.isStaff ? 1 : 0}|${c.authorName}|${c.body}`)
+      .join("\n");
+    if (!force && sig === state.lastCommentsSig && listEl.children.length > 0) return;
+    state.lastCommentsSig = sig;
+    if (items.length === 0) {
+      listEl.innerHTML =
+        '<p class="adm-field-hint adm-lc-empty">Когда во время прямого эфира зрители напишут комментарии, они появятся здесь для чтения и модерации.</p>';
+      return;
+    }
+    listEl.innerHTML = items
+      .map((c) => {
+        const staff = Boolean(c.isStaff);
+        const hidden = c.status === "hidden";
+        const author = staff
+          ? c.authorName || "Администрация"
+          : c.authorName || "Житель";
+        return (
+          '<article class="adm-lc-item' +
+          (staff ? " is-staff" : "") +
+          (hidden ? " is-hidden" : "") +
+          '">' +
+          '<div class="adm-lc-item-main">' +
+          '<div class="adm-pub-badges">' +
+          (staff
+            ? '<span class="adm-badge adm-badge-valid">Ведущий</span>'
+            : "") +
+          '<span class="adm-badge ' +
+          (hidden ? "adm-badge-hidden" : "adm-badge-published") +
+          '">' +
+          (hidden ? "Скрыт" : "Виден") +
+          "</span>" +
+          '<span class="adm-pub-date"><strong>' +
+          escapeHtml(author) +
+          "</strong>" +
+          (!staff && c.locality && c.locality !== "Весь округ"
+            ? " · " + escapeHtml(displayLocality(c.locality))
+            : "") +
+          (c.createdAt ? " · " + escapeHtml(formatDateTime(c.createdAt)) : "") +
+          "</span></div>" +
+          '<p class="adm-lc-body">' +
+          escapeHtml(c.body || "") +
+          "</p></div>" +
+          '<div class="adm-lc-actions">' +
+          '<button type="button" class="adm-btn-secondary" data-lc-action="' +
+          (hidden ? "visible" : "hidden") +
+          '" data-lc-id="' +
+          escapeHtml(String(c.id)) +
+          '">' +
+          (hidden ? "Показать" : "Скрыть") +
+          "</button>" +
+          '<button type="button" class="adm-btn-danger" data-lc-action="delete" data-lc-id="' +
+          escapeHtml(String(c.id)) +
+          '">Удалить</button>' +
+          "</div></article>"
+        );
+      })
+      .join("");
+  }
+
+  function stopCommentsPolling() {
+    if (commentsPollTimer !== null) {
+      window.clearInterval(commentsPollTimer);
+      commentsPollTimer = null;
+    }
+    commentsPollInFlight = false;
+  }
+
+  function syncCommentsPolling() {
+    const shouldPoll =
+      state.authenticated && (state.activeTab === "broadcast" || studio.active);
+    if (!shouldPoll) {
+      stopCommentsPolling();
+      return;
+    }
+    if (commentsPollTimer === null) {
+      commentsPollTimer = window.setInterval(() => {
+        if (document.hidden || !state.authenticated || commentsPollInFlight) return;
+        if (state.activeTab !== "broadcast" && !studio.active) return;
+        loadAdminComments({ silent: true });
+      }, 4000);
+    }
+  }
+
+  async function loadAdminComments({ silent = false } = {}) {
+    if (!state.authenticated || commentsPollInFlight) return;
+    commentsPollInFlight = true;
+    const statusEl = $("admLcStatus");
+    if (!silent) setStatusMessage(statusEl, "Обновление чата…");
+    try {
+      const data = await apiRequest("/api/admin/broadcast/comments");
+      if (!state.authenticated) return;
+      state.broadcastComments = Array.isArray(data.comments) ? data.comments : [];
+      if (state.broadcast && typeof data.live === "boolean" && !studio.active) {
+        const hasExtLive =
+          state.broadcast.status === "live" && Boolean((state.broadcast.streamUrl || "").trim());
+        state.broadcast.studioLive = data.live && !hasExtLive;
+      }
+      updateAdminCommentsComposer();
+      renderAdminComments({ force: !silent });
+      if (!silent) setStatusMessage(statusEl, "Чат обновлён.");
+    } catch (err) {
+      if (!silent && !(err instanceof AuthError)) {
+        setStatusMessage(statusEl, err.message || "Не удалось загрузить чат.", true);
+      }
+    } finally {
+      commentsPollInFlight = false;
+    }
+  }
+
+  async function handleAdminCommentSubmit(e) {
+    e.preventDefault();
+    const input = $("admLcText");
+    const btn = $("admLcSendBtn");
+    const statusEl = $("admLcStatus");
+    if (!input || !btn || btn.disabled) return;
+    const text = (input.value || "").trim();
+    if (text.length < 2) {
+      setStatusMessage(statusEl, "Введите сообщение (минимум 2 символа).", true);
+      input.focus();
+      return;
+    }
+    btn.disabled = true;
+    setStatusMessage(statusEl, "Отправка…");
+    try {
+      await apiRequest("/api/admin/broadcast/comments", {
+        method: "POST",
+        body: { body: text, authorName: "Администрация" },
+      });
+      input.value = "";
+      state.lastCommentsSig = "";
+      await loadAdminComments({ silent: true });
+      setStatusMessage(statusEl, "Ответ отправлен в чат эфира.");
+    } catch (err) {
+      if (!(err instanceof AuthError)) {
+        setStatusMessage(statusEl, err.message || "Не удалось отправить ответ.", true);
+      }
+    } finally {
+      updateAdminCommentsComposer();
+    }
+  }
+
+  async function handleAdminCommentAction(cid, action) {
+    if (action === "delete") {
+      const confirmed = await askConfirm({
+        title: "Удалить комментарий?",
+        message: "Комментарий будет удалён из чата без возможности восстановления.",
+        confirmLabel: "Удалить",
+        danger: true,
+      });
+      if (!confirmed) return;
+    }
+    const statusEl = $("admLcStatus");
+    setStatusMessage(statusEl, "Обновление комментария…");
+    try {
+      if (action === "delete") {
+        await apiRequest("/api/admin/broadcast/comments/" + encodeURIComponent(cid), {
+          method: "DELETE",
+        });
+        state.lastCommentsSig = "";
+        await loadAdminComments({ silent: true });
+        setStatusMessage(statusEl, "Комментарий удалён.");
+      } else {
+        await apiRequest("/api/admin/broadcast/comments/" + encodeURIComponent(cid), {
+          method: "PATCH",
+          body: { status: action },
+        });
+        state.lastCommentsSig = "";
+        await loadAdminComments({ silent: true });
+        setStatusMessage(
+          statusEl,
+          action === "hidden" ? "Комментарий скрыт от зрителей." : "Комментарий снова виден зрителям.",
+        );
+      }
+    } catch (err) {
+      if (!(err instanceof AuthError)) {
+        setStatusMessage(statusEl, err.message || "Не удалось обновить комментарий.", true);
+      }
+    }
+  }
+
+  async function handleAdminCommentsClear() {
+    const confirmed = await askConfirm({
+      title: "Очистить весь чат эфира?",
+      message: "Все комментарии прямого эфира будут удалены без возможности восстановления.",
+      detail: "Вопросы, заданные до начала эфира, останутся.",
+      confirmLabel: "Очистить чат",
+      danger: true,
+    });
+    if (!confirmed) return;
+    const statusEl = $("admLcStatus");
+    setStatusMessage(statusEl, "Очистка чата…");
+    try {
+      const res = await apiRequest("/api/admin/broadcast/comments", { method: "DELETE" });
+      state.broadcastComments = [];
+      state.lastCommentsSig = "";
+      renderAdminComments({ force: true });
+      setStatusMessage(
+        statusEl,
+        "Чат очищен (удалено: " + Number(res.deleted || 0) + ").",
+      );
+    } catch (err) {
+      if (!(err instanceof AuthError)) {
+        setStatusMessage(statusEl, err.message || "Не удалось очистить чат.", true);
+      }
     }
   }
 
@@ -3809,6 +4074,10 @@
     if (tabKey === "audit" && state.authenticated) {
       loadContent({ silent: true }).catch(() => {});
     }
+    if (tabKey === "broadcast" && state.authenticated) {
+      loadAdminComments({ silent: true }).catch(() => {});
+    }
+    syncCommentsPolling();
   }
 
   /* ---------- События интерфейса ---------- */
@@ -4452,6 +4721,22 @@
         const btn = e.target.closest("[data-bq-action]");
         if (!btn) return;
         handleBroadcastQuestionAction(btn.dataset.bqId, btn.dataset.bqAction);
+      });
+    }
+    if ($("admLcForm")) {
+      $("admLcForm").addEventListener("submit", handleAdminCommentSubmit);
+    }
+    if ($("admLcRefreshBtn")) {
+      $("admLcRefreshBtn").addEventListener("click", () => loadAdminComments({ silent: false }));
+    }
+    if ($("admLcClearBtn")) {
+      $("admLcClearBtn").addEventListener("click", handleAdminCommentsClear);
+    }
+    if ($("admLcList")) {
+      $("admLcList").addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-lc-action]");
+        if (!btn) return;
+        handleAdminCommentAction(btn.dataset.lcId, btn.dataset.lcAction);
       });
     }
 

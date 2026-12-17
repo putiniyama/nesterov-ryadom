@@ -1099,6 +1099,64 @@
               </div>
             </section>
 
+            <section
+              class="adm-card adm-live-comments-card"
+              id="admLiveCommentsCard"
+              aria-labelledby="admLcTitle"
+            >
+              <div class="adm-subsec-head adm-lc-head">
+                <div>
+                  <h3 id="admLcTitle">Комментарии в прямом эфире</h3>
+                  <span class="adm-list-meta" id="admLcMeta" role="status"
+                    >Загрузка комментариев…</span
+                  >
+                </div>
+                <div class="adm-btn-row">
+                  <button
+                    type="button"
+                    class="adm-btn-secondary"
+                    id="admLcRefreshBtn"
+                  >
+                    Обновить чат
+                  </button>
+                  <button
+                    type="button"
+                    class="adm-btn-danger"
+                    id="admLcClearBtn"
+                    hidden
+                  >
+                    Очистить чат
+                  </button>
+                </div>
+              </div>
+              <form id="admLcForm" class="adm-lc-form" novalidate>
+                <label class="sr-only" for="admLcText"
+                  >Ответ зрителям от имени администрации</label
+                >
+                <input
+                  id="admLcText"
+                  type="text"
+                  maxlength="400"
+                  placeholder="Написать зрителям от имени администрации…"
+                />
+                <button
+                  type="submit"
+                  class="adm-btn-primary"
+                  id="admLcSendBtn"
+                >
+                  Отправить в чат
+                </button>
+              </form>
+              <p class="adm-field-hint" id="admLcHint"></p>
+              <p
+                id="admLcStatus"
+                class="adm-status"
+                role="status"
+                aria-live="polite"
+              ></p>
+              <div class="adm-lc-list" id="admLcList"></div>
+            </section>
+
             <div class="adm-cms-grid">
               <div class="adm-cms-list-col">
                 <div class="adm-list-meta" id="bqListMeta" role="status">

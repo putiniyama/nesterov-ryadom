@@ -373,6 +373,8 @@ class NesterovHTTPServer(ThreadingHTTPServer):
         )
         self.history_limiter = SlidingWindowRateLimiter(max_requests=120, window_seconds=60.0)
         self.viewer_rate_limiter = SlidingWindowRateLimiter(max_requests=25, window_seconds=60.0)
+        self.comment_rate_limiter = SlidingWindowRateLimiter(max_requests=10, window_seconds=60.0)
+        self.comment_network_limiter = SlidingWindowRateLimiter(max_requests=60, window_seconds=60.0)
         self.signaling = BroadcastSignaling()
         self.quiet = quiet
         super().__init__(server_address, NesterovRequestHandler)
@@ -980,6 +982,60 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
             return
 
         # 2c. POST /api/broadcast/questions (публичная подача вопроса к эфиру; список закрыт)
+        if raw_path in ("/api/broadcast/comments", "/api/broadcast/comments/"):
+            if method == "GET":
+                is_live = self._is_broadcast_live()
+                items = (
+                    self.server.db.list_broadcast_comments(include_hidden=False, limit=100)
+                    if is_live
+                    else []
+                )
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"ok": True, "live": is_live, "comments": items},
+                    extra_headers=[("Cache-Control", "no-store")],
+                )
+                return
+            if method == "POST":
+                if not self._check_admin_csrf("POST"):
+                    return
+                session_id = self._form_session()
+                ip = self._client_ip()
+                key = "browser:" + session_id if session_id else "ip:" + ip
+                for limiter, scope in (
+                    (self.server.comment_rate_limiter, key),
+                    (self.server.comment_network_limiter, ip),
+                ):
+                    allowed, retry = limiter.allow("comment:" + scope)
+                    if not allowed:
+                        self._send_error_json(
+                            HTTPStatus.TOO_MANY_REQUESTS,
+                            f"Слишком много комментариев (лимит {limiter.max_requests} в минуту). Повторите через {retry} с.",
+                            [("Retry-After", str(retry))],
+                        )
+                        return
+                body = self._read_json_body()
+                if not self._is_broadcast_live():
+                    raise ConflictError("Комментарии доступны только во время прямого эфира.")
+                created_c = self.server.db.create_broadcast_comment(
+                    body=body.get("body", body.get("text", "")),
+                    locality=body.get("locality", "Весь округ"),
+                    author_name=body.get("authorName", body.get("author_name", "")),
+                    is_staff=False,
+                )
+                self._send_json(
+                    HTTPStatus.CREATED,
+                    {"ok": True, "comment": created_c},
+                    extra_headers=None if session_id else self._form_cookie(),
+                )
+                return
+            self._send_error_json(
+                HTTPStatus.METHOD_NOT_ALLOWED,
+                "Разрешены только GET и POST.",
+                [("Allow", "GET, POST")],
+            )
+            return
+
         if raw_path in ("/api/broadcast/questions", "/api/broadcast/questions/"):
             if method != "POST":
                 self._send_error_json(
@@ -1464,6 +1520,65 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, {"ok": True})
                 return
 
+            # 7c. Комментарии прямого эфира (модерация и ответы ведущего)
+            if raw_path in ("/api/admin/broadcast/comments", "/api/admin/broadcast/comments/"):
+                if method == "GET":
+                    self._send_json(
+                        HTTPStatus.OK,
+                        {
+                            "ok": True,
+                            "live": self._is_broadcast_live(),
+                            "comments": self.server.db.list_broadcast_comments(include_hidden=True, limit=200),
+                        },
+                        extra_headers=[("Cache-Control", "no-store")],
+                    )
+                    return
+                if method == "POST":
+                    body = self._read_json_body()
+                    if not self._is_broadcast_live():
+                        raise ConflictError("Отправлять ответы в чат можно только во время прямого эфира.")
+                    created_c = self.server.db.create_broadcast_comment(
+                        body=body.get("body", body.get("text", "")),
+                        author_name=body.get("authorName", body.get("author_name", "")),
+                        is_staff=True,
+                    )
+                    self._send_json(HTTPStatus.CREATED, {"ok": True, "comment": created_c})
+                    return
+                if method == "DELETE":
+                    deleted_n = self.server.db.clear_broadcast_comments(actor=actor)
+                    self._send_json(HTTPStatus.OK, {"ok": True, "deleted": deleted_n})
+                    return
+                self._send_error_json(
+                    HTTPStatus.METHOD_NOT_ALLOWED,
+                    "Разрешены только GET, POST и DELETE.",
+                    [("Allow", "GET, POST, DELETE")],
+                )
+                return
+
+            raw_bc_id = self._extract_single_segment(raw_path, "/api/admin/broadcast/comments/")
+            if raw_bc_id is not None:
+                try:
+                    bc_id = int(raw_bc_id)
+                except ValueError as exc:
+                    raise ValidationError("Идентификатор комментария должен быть целым числом.") from exc
+                if method == "PATCH":
+                    body = self._read_json_body()
+                    updated_c = self.server.db.update_broadcast_comment(
+                        bc_id, body.get("status", ""), actor=actor
+                    )
+                    self._send_json(HTTPStatus.OK, {"ok": True, "comment": updated_c})
+                    return
+                if method == "DELETE":
+                    deleted_c = self.server.db.delete_broadcast_comment(bc_id, actor=actor)
+                    self._send_json(HTTPStatus.OK, {"ok": True, "deleted": deleted_c})
+                    return
+                self._send_error_json(
+                    HTTPStatus.METHOD_NOT_ALLOWED,
+                    "Разрешены только PATCH и DELETE.",
+                    [("Allow", "PATCH, DELETE")],
+                )
+                return
+
             # 7. CMS: PATCH / DELETE /api/admin/broadcast/questions/<qid>
             raw_bq_id = self._extract_single_segment(raw_path, "/api/admin/broadcast/questions/")
             if raw_bq_id is not None:
@@ -1490,6 +1605,13 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
                 return
 
         self._send_error_json(HTTPStatus.NOT_FOUND, "Эндпоинт не найден.")
+
+    def _is_broadcast_live(self) -> bool:
+        studio_live, _, _ = self.server.signaling.status_snapshot()
+        if studio_live:
+            return True
+        cfg = self.server.db.get_broadcast()
+        return cfg.get("status") == "live" and bool((cfg.get("streamUrl") or "").strip())
 
     def _enrich_broadcast(self, bcast: dict[str, Any], *, admin: bool = False) -> dict[str, Any]:
         studio_live, studio_viewers, session_id = self.server.signaling.status_snapshot()

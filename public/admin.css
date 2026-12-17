@@ -2181,7 +2181,7 @@ html.dark .adm-att-transcript {
 /* Диалог подтверждения удаления / архивации */
 dialog.adm-confirm-dialog {
   border: 1px solid var(--line);
-  max-width: min(460px, calc(100% - 24px));
+  max-width: min(520px, calc(100% - 32px));
   width: 100%;
   max-height: 90dvh;
   padding: 0;
@@ -2328,4 +2328,180 @@ html.dark .adm-btn-danger-solid {
     from { opacity: 0; transform: translateY(6px) scale(0.985); }
     to { opacity: 1; transform: translateY(0) scale(1); }
   }
+}
+
+/* Диалог доступности в админке и чат прямого эфира */
+@media (min-width: 720px) {
+  html:not(.big):not(.spaced) #dialogContent .adm-access-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 20px;
+  }
+
+  html:not(.big):not(.spaced) #dialogContent .adm-access-grid .row {
+    padding: 12px 14px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+  }
+
+  html:not(.big):not(.spaced) #dialogContent > .sub {
+    margin-top: 14px;
+  }
+
+  html:not(.big):not(.spaced) #dialogContent .adm-access-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 12px;
+    margin-top: 12px;
+  }
+
+  html:not(.big):not(.spaced) #dialogContent .adm-access-actions .primary,
+  html:not(.big):not(.spaced) #dialogContent .adm-access-actions .secondary {
+    width: auto;
+    min-width: 180px;
+    margin: 0;
+  }
+}
+
+.adm-live-comments-card {
+  margin-bottom: 18px;
+}
+
+.adm-lc-head {
+  align-items: flex-start;
+  margin-bottom: 12px;
+}
+
+.adm-lc-head h3 {
+  margin: 0 0 2px;
+}
+
+.adm-lc-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: stretch;
+}
+
+.adm-lc-form input {
+  flex: 1 1 260px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1.5px solid #7d8e94;
+  border-radius: 8px;
+  background: #ffffff;
+  color: var(--ink);
+  font: inherit;
+}
+
+.adm-lc-form input:disabled {
+  background: var(--soft);
+  opacity: 0.72;
+  cursor: not-allowed;
+}
+
+.adm-lc-form button {
+  flex: 0 0 auto;
+  min-height: 44px;
+}
+
+.adm-lc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 360px;
+  overflow-y: auto;
+  margin-top: 10px;
+  padding-right: 4px;
+}
+
+.adm-lc-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #ffffff;
+}
+
+.adm-lc-item.is-staff {
+  border-left: 3px solid var(--accent);
+  background: #f3f8f6;
+}
+
+.adm-lc-item.is-hidden {
+  opacity: 0.72;
+  background: var(--soft);
+}
+
+.adm-lc-item-main {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.adm-lc-body {
+  margin: 6px 0 0;
+  font-size: 0.95rem;
+  line-height: 1.42;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+
+.adm-lc-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.adm-lc-actions button {
+  min-height: 38px;
+  padding: 6px 12px;
+  font-size: 0.86rem;
+}
+
+.adm-lc-empty {
+  margin: 4px 0;
+}
+
+@media (max-width: 680px) {
+  .adm-lc-item {
+    flex-direction: column;
+  }
+
+  .adm-lc-actions {
+    width: 100%;
+  }
+
+  .adm-lc-actions button {
+    flex: 1 1 0;
+  }
+}
+
+html.contrast .adm-lc-item,
+html.contrast .adm-lc-form input {
+  background: #ffffff !important;
+  color: #000000 !important;
+  border-color: #000000 !important;
+}
+
+html.dark .adm-lc-item,
+html.dark .adm-lc-form input {
+  background: #0d0d0d !important;
+  color: #ffffff !important;
+  border-color: #ffffff !important;
+}
+
+html.dark .adm-lc-item.is-staff {
+  border-color: #ffe066 !important;
+  background: #171717 !important;
+}
+
+html.dark .adm-lc-body {
+  color: #ffffff !important;
 }

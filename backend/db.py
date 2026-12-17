@@ -87,6 +87,7 @@ GUIDE_PHOTOS_MIGRATION_ID = "guide_photos_2026_12_17"
 BROADCAST_MIGRATION_ID = "seed_broadcast_2026_12_16"
 VALID_BROADCAST_STATUSES = ("live", "scheduled", "archive", "hidden")
 VALID_QUESTION_STATUSES = ("new", "answered", "hidden")
+VALID_COMMENT_STATUSES = ("visible", "hidden")
 DEFAULT_BROADCAST: dict[str, Any] = {
     "status": "archive",
     "title": "Прямая линия с Алексеем Родиным",
@@ -1246,6 +1247,16 @@ CREATE TABLE IF NOT EXISTS broadcast_questions (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS broadcast_comments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    author_name TEXT NOT NULL DEFAULT '',
+    locality TEXT NOT NULL DEFAULT 'Весь округ',
+    body TEXT NOT NULL,
+    is_staff INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'visible' CHECK (status IN ('visible', 'hidden')),
+    created_at TEXT NOT NULL
+);
+
 """ + TICKETS_SQL + """;
 
 """ + ATTACHMENTS_SQL + """;
@@ -1282,6 +1293,7 @@ CREATE INDEX IF NOT EXISTS idx_tickets_status ON tickets(status);
 CREATE INDEX IF NOT EXISTS idx_publications_order ON publications(published, sort_order, updated_at);
 CREATE INDEX IF NOT EXISTS idx_guides_locality ON guides(locality, published, is_primary DESC, sort_order, id);
 CREATE INDEX IF NOT EXISTS idx_broadcast_questions_id ON broadcast_questions(id DESC);
+CREATE INDEX IF NOT EXISTS idx_broadcast_comments_id ON broadcast_comments(id DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_log_id ON audit_log(id DESC);
 """
 
@@ -1860,6 +1872,18 @@ class Database:
             "platformLabel": row["platform_label"],
             "questionsOpen": accepts_questions(row),
             "updatedAt": row["updated_at"],
+        }
+
+    @staticmethod
+    def _serialize_broadcast_comment(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "id": int(row["id"]),
+            "authorName": row["author_name"],
+            "locality": row["locality"],
+            "body": row["body"],
+            "isStaff": bool(row["is_staff"]),
+            "status": row["status"],
+            "createdAt": row["created_at"],
         }
 
     @staticmethod
@@ -3312,6 +3336,9 @@ class Database:
             bq_rows = conn.execute(
                 "SELECT * FROM broadcast_questions ORDER BY id DESC LIMIT 200"
             ).fetchall()
+            bc_rows = conn.execute(
+                "SELECT * FROM broadcast_comments ORDER BY id DESC LIMIT 200"
+            ).fetchall()
             audit_rows = conn.execute(
                 "SELECT * FROM audit_log ORDER BY id DESC LIMIT 50"
             ).fetchall()
@@ -3331,6 +3358,7 @@ class Database:
             "guides": [self._serialize_guide(r) for r in guide_rows],
             "broadcast": self._serialize_broadcast(bcast_row),
             "broadcastQuestions": [self._serialize_broadcast_question(r) for r in bq_rows],
+            "broadcastComments": [self._serialize_broadcast_comment(r) for r in bc_rows],
             "auditLog": [self._serialize_audit_entry(r) for r in audit_rows],
         }
 
@@ -4396,3 +4424,121 @@ class Database:
                 created_at=now,
             )
         return qid
+
+    def list_broadcast_comments(
+        self,
+        *,
+        include_hidden: bool = False,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        safe_limit = max(1, min(int(limit), 200))
+        with self.connect() as conn:
+            if include_hidden:
+                rows = conn.execute(
+                    "SELECT * FROM broadcast_comments ORDER BY id DESC LIMIT ?",
+                    (safe_limit,),
+                ).fetchall()
+                return [self._serialize_broadcast_comment(r) for r in rows]
+            rows = conn.execute(
+                "SELECT * FROM broadcast_comments WHERE status = 'visible' ORDER BY id DESC LIMIT ?",
+                (safe_limit,),
+            ).fetchall()
+        # Публичный чат отдаётся в хронологическом порядке (старые сверху, новые снизу).
+        return [self._serialize_broadcast_comment(r) for r in reversed(rows)]
+
+    def create_broadcast_comment(
+        self,
+        *,
+        body: Any,
+        locality: Any = "Весь округ",
+        author_name: Any = "",
+        is_staff: bool = False,
+    ) -> dict[str, Any]:
+        if not isinstance(body, str):
+            raise ValidationError("Введите текст комментария.")
+        normalized = body.replace("\r\n", "\n").replace("\r", "\n").strip()
+        if any((ord(ch) < 0x20 and ch != "\n") or 0x7F <= ord(ch) <= 0x9F for ch in normalized):
+            raise ValidationError("Комментарий содержит недопустимые управляющие символы.")
+        if len(normalized) < 2 or len(normalized) > 400:
+            raise ValidationError("Комментарий должен содержать от 2 до 400 символов.")
+        clean_author = (author_name or "").strip() if isinstance(author_name, str) else ""
+        if any(ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F for ch in clean_author):
+            raise ValidationError("Имя содержит недопустимые символы.")
+        if len(clean_author) > 60:
+            raise ValidationError("Имя должно быть не длиннее 60 символов.")
+        if is_staff and not clean_author:
+            clean_author = "Администрация"
+        clean_loc = (locality or "Весь округ").strip() if isinstance(locality, str) else "Весь округ"
+        if not clean_loc or is_staff:
+            clean_loc = "Весь округ"
+        if len(clean_loc) > 120:
+            raise ValidationError("Название населённого пункта слишком длинное.")
+
+        now = now_utc_iso()
+        with self._lock, self.connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO broadcast_comments (author_name, locality, body, is_staff, status, created_at)
+                VALUES (?, ?, ?, ?, 'visible', ?)
+                """,
+                (clean_author, clean_loc, normalized, 1 if is_staff else 0, now),
+            )
+            cid = int(cur.lastrowid)
+            row = conn.execute("SELECT * FROM broadcast_comments WHERE id = ?", (cid,)).fetchone()
+        return self._serialize_broadcast_comment(row)
+
+    def update_broadcast_comment(self, cid: int, status: Any, actor: str = "staff") -> dict[str, Any]:
+        clean = str(status or "").strip()
+        if clean not in VALID_COMMENT_STATUSES:
+            raise ValidationError("Недопустимый статус комментария (visible, hidden).")
+        now = now_utc_iso()
+        with self._lock, self.connect() as conn:
+            existing = conn.execute("SELECT id, status FROM broadcast_comments WHERE id = ?", (cid,)).fetchone()
+            if existing is None:
+                raise NotFoundError(f"Комментарий #{cid} не найден.")
+            conn.execute("UPDATE broadcast_comments SET status = ? WHERE id = ?", (clean, cid))
+            self._write_audit(
+                conn,
+                actor=actor,
+                entity_type="broadcast_comment",
+                entity_id=str(cid),
+                action="update",
+                details=f"Статус комментария эфира #{cid}: {existing['status']} → {clean}.",
+                created_at=now,
+            )
+            row = conn.execute("SELECT * FROM broadcast_comments WHERE id = ?", (cid,)).fetchone()
+        return self._serialize_broadcast_comment(row)
+
+    def delete_broadcast_comment(self, cid: int, actor: str = "staff") -> int:
+        now = now_utc_iso()
+        with self._lock, self.connect() as conn:
+            existing = conn.execute("SELECT id FROM broadcast_comments WHERE id = ?", (cid,)).fetchone()
+            if existing is None:
+                raise NotFoundError(f"Комментарий #{cid} не найден.")
+            conn.execute("DELETE FROM broadcast_comments WHERE id = ?", (cid,))
+            self._write_audit(
+                conn,
+                actor=actor,
+                entity_type="broadcast_comment",
+                entity_id=str(cid),
+                action="delete",
+                details=f"Удалён комментарий эфира #{cid}.",
+                created_at=now,
+            )
+        return cid
+
+    def clear_broadcast_comments(self, actor: str = "staff") -> int:
+        now = now_utc_iso()
+        with self._lock, self.connect() as conn:
+            cur = conn.execute("DELETE FROM broadcast_comments")
+            deleted = int(cur.rowcount or 0)
+            self._write_audit(
+                conn,
+                actor=actor,
+                entity_type="broadcast_comment",
+                entity_id="all",
+                action="delete",
+                details=f"Очищен чат прямого эфира (удалено комментариев: {deleted}).",
+                created_at=now,
+            )
+        return deleted

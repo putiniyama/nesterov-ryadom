@@ -280,6 +280,10 @@ let loc = 0,
     studioSessionId: "",
   },
   broadcastPollTimer = null,
+  liveCommentsTimer = null,
+  liveCommentsInFlight = false,
+  lastLiveCommentsSig = "",
+  liveCommentAuthor = "",
   studioViewer = {
     active: false,
     viewerId: "",
@@ -2150,6 +2154,123 @@ function renderBroadcastDetails(container) {
   }
 }
 
+function isBroadcastLive(cfg) {
+  if (!cfg) return false;
+  if (cfg.studioLive) return true;
+  if (cfg.status !== "live") return false;
+  const u = safeLink(cfg.streamUrl);
+  return Boolean(u && u !== "#" && u.startsWith("https://"));
+}
+
+function formatChatTime(iso) {
+  const ts = Date.parse(iso || "");
+  if (!Number.isFinite(ts)) return "";
+  try {
+    return new Date(ts).toLocaleTimeString("ru-RU", {
+      timeZone: "Europe/Kaliningrad",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return "";
+  }
+}
+
+function stopLiveCommentsPoll() {
+  if (liveCommentsTimer !== null) {
+    clearInterval(liveCommentsTimer);
+    liveCommentsTimer = null;
+  }
+  liveCommentsInFlight = false;
+  lastLiveCommentsSig = "";
+}
+
+function renderLiveComments(items) {
+  const listEl = $("lcList");
+  if (!listEl) return;
+  const arr = Array.isArray(items) ? items : [];
+  if ($("lcCount")) $("lcCount").textContent = String(arr.length);
+  const sig = arr
+    .map((c) => `${c.id}|${c.status}|${c.isStaff ? 1 : 0}|${c.authorName}|${c.body}`)
+    .join("\n");
+  if (sig === lastLiveCommentsSig && listEl.children.length > 0) return;
+  const wasNearBottom =
+    lastLiveCommentsSig === "" ||
+    listEl.scrollHeight - listEl.scrollTop - listEl.clientHeight < 64;
+  lastLiveCommentsSig = sig;
+  if (arr.length === 0) {
+    listEl.innerHTML =
+      '<p class="note live-chat-empty">Комментариев пока нет. Напишите первый отклик или вопрос по теме эфира.</p>';
+    return;
+  }
+  listEl.innerHTML = arr
+    .map((c) => {
+      const staff = Boolean(c.isStaff);
+      const author = staff
+        ? c.authorName || "Администрация"
+        : c.authorName || "Житель";
+      const locText =
+        !staff && c.locality && c.locality !== places[0] && c.locality !== "Весь округ"
+          ? '<span class="live-chat-loc">' + escapeHtml(localityLabel(c.locality)) + "</span>"
+          : "";
+      const timeText = formatChatTime(c.createdAt);
+      return (
+        '<article class="live-chat-msg' +
+        (staff ? " is-staff" : "") +
+        '">' +
+        '<header class="live-chat-meta">' +
+        '<strong class="live-chat-author">' +
+        escapeHtml(author) +
+        "</strong>" +
+        (staff ? '<span class="live-chat-badge">Ведущий</span>' : "") +
+        locText +
+        (timeText ? '<time class="live-chat-time">' + escapeHtml(timeText) + "</time>" : "") +
+        "</header>" +
+        '<p class="live-chat-body">' +
+        escapeHtml(c.body || "") +
+        "</p></article>"
+      );
+    })
+    .join("");
+  if (wasNearBottom) {
+    listEl.scrollTop = listEl.scrollHeight;
+  }
+}
+
+async function fetchLiveComments() {
+  if (!apiReady || liveCommentsInFlight || !d?.open || !$("lcList")) return;
+  liveCommentsInFlight = true;
+  try {
+    const res = await fetch("/api/broadcast/comments", { cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json().catch(() => null);
+    if (!data || !$("lcList")) return;
+    if (data.live === false) {
+      stopLiveCommentsPoll();
+      const statusEl = $("lcStatus");
+      if (statusEl) {
+        statusEl.innerHTML = '<p class="note">Прямой эфир завершён. Отправка комментариев закрыта.</p>';
+      }
+      if ($("lcSubmitBtn")) $("lcSubmitBtn").disabled = true;
+      return;
+    }
+    renderLiveComments(data.comments);
+  } catch {
+  } finally {
+    liveCommentsInFlight = false;
+  }
+}
+
+function startLiveCommentsPoll() {
+  stopLiveCommentsPoll();
+  if (!apiReady || !d?.open || !$("lcList")) return;
+  fetchLiveComments();
+  liveCommentsTimer = window.setInterval(() => {
+    if (document.hidden || !d?.open || !$("lcList")) return;
+    fetchLiveComments();
+  }, 4000);
+}
+
 async function pollBroadcastStatus() {
   if (!apiReady || document.hidden) return;
   try {
@@ -2160,17 +2281,23 @@ async function pollBroadcastStatus() {
       const previous = broadcastConfig;
       broadcastConfig = { ...previous, ...data.broadcast };
       renderHomepageBroadcast();
+      const liveNow = isBroadcastLive(broadcastConfig);
+      if (!liveNow && liveCommentsTimer !== null) {
+        stopLiveCommentsPoll();
+      }
       if (d?.open && box.querySelector(".broadcast-details") && !studioViewer.active &&
           (["status", "studioLive", "title", "scheduledAt", "questionsOpen", "summary", "streamUrl", "speaker", "platformLabel"]
             .some(key => previous[key] !== broadcastConfig[key]) ||
-           Boolean($("bqText")) !== Boolean(hasAnnouncement(broadcastConfig) && broadcastConfig.questionsOpen))) {
+           Boolean($("bqText")) !== Boolean(hasAnnouncement(broadcastConfig) && broadcastConfig.questionsOpen) ||
+           Boolean($("lcList")) !== Boolean(apiReady && liveNow))) {
         const sameForm = $("bqText") && previous.scheduledAt === broadcastConfig.scheduledAt &&
           hasAnnouncement(broadcastConfig) && broadcastConfig.questionsOpen;
-        if (sameForm) {
-          // Update only the announcement. Keep the actual inputs, caret and in-flight submission.
+        const sameChat = $("lcList") && apiReady && liveNow;
+        if (sameForm || sameChat) {
+          // Update only the broadcast header/details. Keep active inputs, caret, and live chat intact.
           const field = document.activeElement;
           const scroller = getComputedStyle(box).overflowY === "visible" ? d : box;
-          const keepPosition = field?.closest("#questionForm");
+          const keepPosition = field?.closest("#questionForm, #lcForm");
           const top = keepPosition && field.getBoundingClientRect().top;
           renderBroadcastDetails(box.querySelector(".broadcast-details"));
           if (keepPosition) scroller.scrollTop += field.getBoundingClientRect().top - top;
@@ -2282,7 +2409,7 @@ function renderHomepageBroadcast() {
     actionsEl.innerHTML =
       primaryHtml +
       '<button type="button" class="p-live-btn-secondary" data-go="live">' +
-      (cfg.questionsOpen && apiReady ? "Задать вопрос к эфиру" : "Подробнее об эфире") +
+      (apiReady ? "Эфир и комментарии" : "Подробнее об эфире") +
       "</button>";
   }
 
@@ -3957,6 +4084,7 @@ function reportForm(prefillQuery = "") {
       (!apiReady
         ? '<p class="note">Черновик хранится только до обновления страницы и никуда не отправляется.</p>'
         : "") +
+      '<div class="report-layout"><div class="report-main">' +
       '<label for="reportLocality">Населённый пункт</label><select id="reportLocality">' +
       localityOptionsHtml +
       "</select>" +
@@ -3967,14 +4095,15 @@ function reportForm(prefillQuery = "") {
       '<button class="primary" data-go="copy">Скопировать текст</button><div id="notice" role="status"></div>' +
       (apiReady ? '<section class="media-section"><h4>Место происшествия</h4>' +
         '<p class="note">Если вы на месте, добавьте геопозицию. Координаты получит сотрудник при отправке заявки. Можно просто указать адрес в тексте.</p>' +
-        '<button type="button" class="secondary" id="locateReport">Добавить мою геопозицию</button>' +
-        '<button type="button" class="secondary" id="openReportMap">Выбрать на карте</button>' +
+        '<div class="report-btn-row"><button type="button" class="secondary" id="locateReport">Добавить мою геопозицию</button>' +
+        '<button type="button" class="secondary" id="openReportMap">Выбрать на карте</button></div>' +
         '<p class="note">При открытии карты OpenStreetMap получит запросы для показанной области.</p>' +
         '<p id="pointStatus" class="sub" role="status"></p>' +
         '<a id="pointMap" target="_blank" rel="noopener noreferrer" hidden>Проверить на Яндекс Картах ↗</a> ' +
         '<button type="button" id="pointRemove" hidden>Убрать метку</button></section>' : "") +
       '<div id="mediaQueue" class="media-queue"></div>' +
       '<h3>Вложения по желанию</h3>' +
+      '<div class="report-media-grid">' +
       '<div class="media-section">' +
       "<h4>Фотография</h4>" +
       '<p class="note" id="photohint">Снимок сжимается, геолокация удаляется. Не добавляйте фото с чужими лицами и номерами машин.</p>' +
@@ -4041,7 +4170,8 @@ function reportForm(prefillQuery = "") {
       '<span class="file-drop-cta" id="videoFileCta" aria-hidden="true">Обзор</span>' +
       "</label></div>" +
       '<div id="preview"></div><div id="resultFile" role="status"></div>' +
-      "</div>" +
+      "</div></div></div>" +
+      '<aside class="report-side">' +
       authBarHtml +
       (apiReady
         ? '<section class="search-block search-appeal">' +
@@ -4052,7 +4182,7 @@ function reportForm(prefillQuery = "") {
           '<p class="note">Демо-режим: заявка сохраняется на сервере прототипа и не передаётся в официальную канцелярию. Не указывайте реальные персональные данные.</p>' +
           '<div id="crmResult" role="status"></div>' +
           '<details class="source-check"><summary>Проверить статус заявки</summary>' +
-          '<div style="padding:8px 14px 14px">' +
+          '<div class="report-track-body">' +
           '<label for="trackId">Номер заявки</label><input id="trackId" type="text" placeholder="Например, УЧ-2026-0003" value="' +
           escapeHtml(lastTicket ? lastTicket.id : "") +
           '">' +
@@ -4064,7 +4194,8 @@ function reportForm(prefillQuery = "") {
           "</div></details></section>"
         : "") +
       row("reception", "График личного приёма", "1-й и 3-й вторник с 14:00") +
-      row("people", "Связаться по телефону"),
+      row("people", "Связаться по телефону") +
+      "</aside></div>",
   );
   if ($("reportLocality")) {
     $("reportLocality").onchange = (e) => {
@@ -4392,6 +4523,7 @@ if (d) {
       clearVideoUrl();
       stopVoiceRecording(true);
       stopSquareRecording(true);
+      stopLiveCommentsPoll();
       if (draftHintTimer !== null) {
         clearTimeout(draftHintTimer);
         draftHintTimer = null;
@@ -4426,6 +4558,7 @@ function show(t, content, isStory = false) {
   clearVideoUrl();
   stopVoiceRecording(true);
   stopSquareRecording(true);
+  stopLiveCommentsPoll();
   if (draftHintTimer !== null) {
     clearTimeout(draftHintTimer);
     draftHintTimer = null;
@@ -4451,6 +4584,13 @@ function show(t, content, isStory = false) {
     d.showModal();
   }
   d.classList.toggle("search-panel", !!box.querySelector("#filter, #term, #dept, #placeFilter"));
+  d.classList.toggle("live-panel", !!box.querySelector(".live-layout"));
+  d.classList.toggle("has-chat", !!box.querySelector("#liveComments"));
+  d.classList.toggle("report-panel", !!box.querySelector(".report-layout"));
+  d.classList.toggle(
+    "panel-wide",
+    !!box.querySelector(".live-layout, .report-layout, .guide-layout, #filter, #term, #dept, #placeFilter"),
+  );
   resizePanel();
   box.getAnimations().forEach(animation => animation.cancel());
   revealResults($("docsList") || $("phones") || box);
@@ -5702,29 +5842,123 @@ function go(k, photoIndex, docNum = "") {
         )
         .join("");
 
-      const questionFormHtml =
-        apiReady && hasAnnouncement(cfg) && cfg.questionsOpen === true
-          ? '<section id="questionForm" class="search-block search-appeal" style="margin-top:18px">' +
-            '<h3 class="search-label">Задать вопрос к эфиру</h3>' +
-            '<label for="bqLocality">Населённый пункт</label>' +
-            '<select id="bqLocality">' +
-            locOpts +
-            "</select>" +
-            '<label for="bqAuthor">Имя (необязательно)</label>' +
-            '<input id="bqAuthor" type="text" maxlength="100" placeholder="Например, Алексей">' +
-            '<label for="bqText">Ваш вопрос</label>' +
-            '<textarea id="bqText" rows="3" maxlength="1000" placeholder="Кратко сформулируйте вопрос к следующему эфиру"></textarea>' +
-            '<button type="button" class="primary" id="bqSubmitBtn">Отправить вопрос</button>' +
-            '<p class="note">Вопрос останется в демоверсии. Не указывайте личные данные.</p>' +
-            '<div id="bqStatus" role="status"></div>' +
-            "</section>"
-          : "";
+      const liveNow = apiReady && isBroadcastLive(cfg);
+      const hasQForm = apiReady && hasAnnouncement(cfg) && cfg.questionsOpen === true;
+      const questionFormHtml = hasQForm
+        ? '<section id="questionForm" class="search-block search-appeal live-side-card">' +
+          '<h3 class="search-label">Задать вопрос к эфиру</h3>' +
+          '<label for="bqLocality">Населённый пункт</label>' +
+          '<select id="bqLocality">' +
+          locOpts +
+          "</select>" +
+          '<label for="bqAuthor">Имя (необязательно)</label>' +
+          '<input id="bqAuthor" type="text" maxlength="100" placeholder="Например, Алексей">' +
+          '<label for="bqText">Ваш вопрос</label>' +
+          '<textarea id="bqText" rows="3" maxlength="1000" placeholder="Кратко сформулируйте вопрос к следующему эфиру"></textarea>' +
+          '<button type="button" class="primary" id="bqSubmitBtn">Отправить вопрос</button>' +
+          '<p class="note">Вопрос останется в демоверсии. Не указывайте личные данные.</p>' +
+          '<div id="bqStatus" role="status"></div>' +
+          "</section>"
+        : "";
+      const chatHtml = liveNow
+        ? '<section id="liveComments" class="live-chat" aria-labelledby="liveChatTitle">' +
+          '<div class="live-chat-head">' +
+          '<h3 id="liveChatTitle">Комментарии эфира</h3>' +
+          '<span class="live-chat-count" id="lcCount" aria-label="Количество комментариев">0</span>' +
+          "</div>" +
+          '<div id="lcList" class="live-chat-list" role="log" aria-live="polite" aria-relevant="additions text">' +
+          '<p class="note live-chat-empty">Загрузка комментариев…</p>' +
+          "</div>" +
+          '<form id="lcForm" class="live-chat-form" novalidate>' +
+          '<label class="sr-only" for="lcAuthor">Имя (необязательно)</label>' +
+          '<input id="lcAuthor" type="text" maxlength="60" placeholder="Имя (необязательно)" value="' +
+          escapeHtml(liveCommentAuthor) +
+          '">' +
+          '<label class="sr-only" for="lcText">Ваш комментарий</label>' +
+          '<textarea id="lcText" rows="2" maxlength="400" placeholder="Напишите комментарий к эфиру…"></textarea>' +
+          '<div class="live-chat-foot">' +
+          '<p class="note live-chat-hint">Видно зрителям во время эфира. Без личных данных.</p>' +
+          '<button type="submit" class="primary live-chat-send" id="lcSubmitBtn">Отправить</button>' +
+          "</div>" +
+          '<div id="lcStatus" role="status" aria-live="polite"></div>' +
+          "</form></section>"
+        : "";
+      const sideHtml = liveNow ? chatHtml : questionFormHtml;
+      const layoutCls =
+        "live-layout" + (liveNow ? " has-chat" : hasQForm ? " has-questions" : "");
 
       show(
         "Эфиры и видеоконференции",
-        '<div class="broadcast-details"></div>' + questionFormHtml + cards([report, people]),
+        '<div class="' +
+          layoutCls +
+          '"><div class="broadcast-details"></div>' +
+          sideHtml +
+          '</div><div class="live-footer-links">' +
+          cards([report, people]) +
+          "</div>",
       );
       renderBroadcastDetails(box.querySelector(".broadcast-details"));
+      if (liveNow && $("lcForm")) {
+        const submitComment = async () => {
+          const btn = $("lcSubmitBtn");
+          const out = $("lcStatus");
+          const textEl = $("lcText");
+          const authorEl = $("lcAuthor");
+          if (!btn || !textEl || btn.disabled) return;
+          const bodyText = (textEl.value || "").trim();
+          const authorName = (authorEl?.value || "").trim();
+          liveCommentAuthor = authorName;
+          if (bodyText.length < 2) {
+            out.innerHTML = '<p class="note">Напишите комментарий (минимум 2 символа).</p>';
+            textEl.focus();
+            return;
+          }
+          btn.disabled = true;
+          out.innerHTML = '<p class="note">Отправка…</p>';
+          try {
+            const res = await fetch("/api/broadcast/comments", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                body: bodyText,
+                authorName,
+                locality: currentPlaceName(),
+              }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+              out.innerHTML =
+                '<p class="note">' +
+                escapeHtml(data.error || "Не удалось отправить комментарий.") +
+                "</p>";
+              return;
+            }
+            if (!btn.isConnected) return;
+            textEl.value = "";
+            out.innerHTML = '<p class="note">Комментарий опубликован.</p>';
+            lastLiveCommentsSig = "";
+            await fetchLiveComments();
+          } catch {
+            out.innerHTML =
+              '<p class="note">Не удалось связаться с сервером. Попробуйте позже.</p>';
+          } finally {
+            if (btn.isConnected) btn.disabled = false;
+          }
+        };
+        $("lcForm").onsubmit = (e) => {
+          e.preventDefault();
+          submitComment();
+        };
+        if ($("lcText")) {
+          $("lcText").onkeydown = (e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+              e.preventDefault();
+              submitComment();
+            }
+          };
+        }
+        startLiveCommentsPoll();
+      }
       if ($("bqSubmitBtn")) {
         $("bqSubmitBtn").onclick = async () => {
           const btn = $("bqSubmitBtn");
@@ -5941,17 +6175,20 @@ function go(k, photoIndex, docNum = "") {
           : "";
       return show(
         "Гид по муниципальному округу",
-        '<p class="sub">' +
+        '<div class="guide-layout">' +
+          '<div class="guide-media-col">' +
+          image +
+          "</div>" +
+          '<div class="guide-info-col">' +
+          '<p class="sub">' +
           escapeHtml(localityLabel(placeName)) +
           "</p><h3>" +
           escapeHtml(guide.title) +
-          "</h3>" +
-          image +
-          "<p>" +
+          "</h3><p>" +
           escapeHtml(guide.text) +
           '</p><div class="info">' +
           escapeHtml(guideNote) +
-          "</div>" +
+          "</div></div></div>" +
           extraItemsHtml +
           row("guidePlace", "Выбрать населённый пункт") +
           contact(departments[3]) +

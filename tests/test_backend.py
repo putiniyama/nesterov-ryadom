@@ -2166,6 +2166,105 @@ class TestStudioSignaling(BackendTestBase):
             after_clear = {g["locality"]: g for g in db3.get_catalog()["guides"] if g["isPrimary"]}
             self.assertEqual(after_clear["Краснолесье"]["photo"], "")
 
+    def test_live_broadcast_comments_lifecycle_and_moderation(self) -> None:
+        _, _, login = self.request_json("POST", "/api/admin/login", payload={"password": self.admin_password})
+        auth = {"X-Admin-Token": login["token"]}
+
+        # Offline: public GET returns empty list & live=False; public POST rejected with 409
+        st, _, data = self.request_json("GET", "/api/broadcast/comments")
+        self.assertEqual(st, 200)
+        self.assertFalse(data["live"])
+        self.assertEqual(data["comments"], [])
+        st, _, _ = self.request_json("POST", "/api/broadcast/comments", payload={"body": "Проверка офлайн"})
+        self.assertEqual(st, 409)
+        st, _, _ = self.request_json("POST", "/api/admin/broadcast/comments", payload={"body": "Ответ офлайн"}, headers=auth)
+        self.assertEqual(st, 409)
+
+        # Cross-origin public POST blocked
+        st, _, _ = self.request_json(
+            "POST",
+            "/api/broadcast/comments",
+            payload={"body": "Кросс-сайт"},
+            headers={"Origin": "https://evil.example"},
+        )
+        self.assertEqual(st, 403)
+
+        # Start studio broadcast -> live chat opens
+        st, _, _ = self.request_json("POST", "/api/admin/broadcast/studio/start", payload={}, headers=auth)
+        self.assertEqual(st, 200)
+
+        # Validation: too short / too long / control chars
+        st, _, _ = self.request_json("POST", "/api/broadcast/comments", payload={"body": "а"})
+        self.assertEqual(st, 400)
+        st, _, _ = self.request_json("POST", "/api/broadcast/comments", payload={"body": "x" * 401})
+        self.assertEqual(st, 400)
+        st, _, _ = self.request_json("POST", "/api/broadcast/comments", payload={"body": "плохо\x07текст"})
+        self.assertEqual(st, 400)
+
+        # Public post succeeds, includes cookie/payload
+        st, _, created = self.request_json(
+            "POST",
+            "/api/broadcast/comments",
+            payload={"body": "Здравствуйте, когда ремонт дороги в Краснолесье?", "authorName": "Ольга", "locality": "Краснолесье"},
+        )
+        self.assertEqual(st, 201)
+        cid = created["comment"]["id"]
+        self.assertFalse(created["comment"]["isStaff"])
+        self.assertEqual(created["comment"]["status"], "visible")
+
+        # Staff reply succeeds with isStaff=True
+        st, _, reply = self.request_json(
+            "POST",
+            "/api/admin/broadcast/comments",
+            payload={"body": "Добрый вечер! Ответим в прямом эфире через 5 минут."},
+            headers=auth,
+        )
+        self.assertEqual(st, 201)
+        rid = reply["comment"]["id"]
+        self.assertTrue(reply["comment"]["isStaff"])
+        self.assertEqual(reply["comment"]["authorName"], "Администрация")
+
+        # Public GET returns chronological list while live
+        st, _, pub = self.request_json("GET", "/api/broadcast/comments")
+        self.assertEqual(st, 200)
+        self.assertTrue(pub["live"])
+        self.assertEqual([c["id"] for c in pub["comments"]], [cid, rid])
+
+        # Hide resident comment -> hidden from public, visible in admin
+        st, _, upd = self.request_json(
+            "PATCH",
+            f"/api/admin/broadcast/comments/{cid}",
+            payload={"status": "hidden"},
+            headers=auth,
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual(upd["comment"]["status"], "hidden")
+        st, _, pub2 = self.request_json("GET", "/api/broadcast/comments")
+        self.assertEqual([c["id"] for c in pub2["comments"]], [rid])
+        st, _, adm = self.request_json("GET", "/api/admin/broadcast/comments", headers=auth)
+        self.assertEqual(st, 200)
+        self.assertEqual([c["id"] for c in adm["comments"]], [rid, cid])
+
+        # Delete single comment
+        st, _, _ = self.request_json("DELETE", f"/api/admin/broadcast/comments/{cid}", headers=auth)
+        self.assertEqual(st, 200)
+
+        # Stop studio -> public GET no longer leaks comments, admin still sees remaining reply
+        st, _, _ = self.request_json("POST", "/api/admin/broadcast/studio/stop", payload={}, headers=auth)
+        self.assertEqual(st, 200)
+        st, _, pub_off = self.request_json("GET", "/api/broadcast/comments")
+        self.assertFalse(pub_off["live"])
+        self.assertEqual(pub_off["comments"], [])
+        st, _, adm_off = self.request_json("GET", "/api/admin/broadcast/comments", headers=auth)
+        self.assertEqual(len(adm_off["comments"]), 1)
+
+        # Clear all comments in admin
+        st, _, clr = self.request_json("DELETE", "/api/admin/broadcast/comments", headers=auth)
+        self.assertEqual(st, 200)
+        self.assertEqual(clr["deleted"], 1)
+        st, _, adm_empty = self.request_json("GET", "/api/admin/broadcast/comments", headers=auth)
+        self.assertEqual(adm_empty["comments"], [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
