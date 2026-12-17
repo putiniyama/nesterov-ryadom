@@ -24,14 +24,27 @@ with sync_playwright() as pw:
    assert rows == (1 if width>1100 else 2 if width>640 else 5), (width,rows)
   for width in [937,390]:
    page.set_viewport_size(dict(width=width,height=844))
+   expected_photos={
+    0:('assets/tokarevka.jpg',768),
+    1:('assets/photo-heritage.jpg',1200),
+    2:('assets/krasnolesye.jpg',1200),
+    3:('assets/yasnaya-polyana.jpg',1200),
+    4:('assets/tokarevka.jpg',768),
+    5:('assets/chistye-prudy.jpg',1200),
+   }
+   seen_srcs={}
    for n in [2,3,4,5,1,0]:
     page.locator(f'[data-place-chip="{n}"]').click()
     assert page.locator('#placeGuidePhoto').is_visible()
-    assert page.locator('#guideCaption').is_visible()==(n in [2,3,5])
+    assert not page.locator('#guideCaption').is_visible(), (width,name,n)
+    exp_src,exp_w=expected_photos[n]
+    assert page.locator('#placeGuidePhoto').get_attribute('src')==exp_src, (width,name,n)
+    page.wait_for_function('w => document.querySelector("#placeGuidePhoto").naturalWidth === w', arg=exp_w)
+    seen_srcs[n]=exp_src
     if n in [0,4]:
-     page.wait_for_function('document.querySelector("#placeGuidePhoto").naturalWidth === 768')
      assert 'Токаревк' in page.inner_text('#placeGuideTitle')
      assert '106 метров' not in page.inner_text('#placeGuideText')
+   assert len(set(seen_srcs.values()))==5, seen_srcs
    page.click('.p-vert-card')
    page.click('[data-go="guidePlace"]')
    page.click('[data-go="guideLoc4"]')

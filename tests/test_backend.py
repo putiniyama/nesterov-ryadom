@@ -2126,6 +2126,46 @@ class TestStudioSignaling(BackendTestBase):
         self.assertEqual(st, 200)
         self.assertTrue(any(q["id"] == q_before["id"] for q in content["broadcastQuestions"]))
 
+    def test_guide_photos_seed_and_non_destructive_migration(self) -> None:
+        from backend.db import Database, GUIDE_PHOTOS_MIGRATION_ID
+
+        # Fresh DB includes verified photos for all 6 primary guide cards
+        st, _, catalog = self.request_json("GET", "/api/catalog")
+        self.assertEqual(st, 200)
+        by_loc = {g["locality"]: g for g in catalog["guides"] if g["isPrimary"]}
+        self.assertEqual(by_loc["Краснолесье"]["photo"], "assets/krasnolesye.jpg")
+        self.assertEqual(by_loc["Ясная Поляна"]["photo"], "assets/yasnaya-polyana.jpg")
+        self.assertEqual(by_loc["Чистые Пруды"]["photo"], "assets/chistye-prudy.jpg")
+
+        # Existing DB without the new migration: fills only empty photos and never overwrites CMS edits
+        with tempfile.TemporaryDirectory() as tmp:
+            legacy_path = Path(tmp) / "legacy_guides.db"
+            db1 = Database(legacy_path)
+            with db1.connect() as conn:
+                conn.execute(
+                    "DELETE FROM audit_log WHERE entity_type = 'migration' AND entity_id = ?",
+                    (GUIDE_PHOTOS_MIGRATION_ID,),
+                )
+                conn.execute(
+                    "UPDATE guides SET photo = '', photo_alt = '' WHERE locality IN ('Краснолесье', 'Чистые Пруды')"
+                )
+                conn.execute(
+                    "UPDATE guides SET photo = 'assets/photo-street.jpg', photo_alt = 'Выбор редактора' WHERE locality = 'Ясная Поляна'"
+                )
+                conn.commit()
+
+            db2 = Database(legacy_path)
+            migrated = {g["locality"]: g for g in db2.get_catalog()["guides"] if g["isPrimary"]}
+            self.assertEqual(migrated["Краснолесье"]["photo"], "assets/krasnolesye.jpg")
+            self.assertEqual(migrated["Чистые Пруды"]["photo"], "assets/chistye-prudy.jpg")
+            self.assertEqual(migrated["Ясная Поляна"]["photo"], "assets/photo-street.jpg")
+
+            # Subsequent intentional removal by editor is preserved on restart
+            db2.update_guide(migrated["Краснолесье"]["id"], {"photo": "", "photoAlt": ""})
+            db3 = Database(legacy_path)
+            after_clear = {g["locality"]: g for g in db3.get_catalog()["guides"] if g["isPrimary"]}
+            self.assertEqual(after_clear["Краснолесье"]["photo"], "")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

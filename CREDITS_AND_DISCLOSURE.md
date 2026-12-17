@@ -131,3 +131,18 @@ SHA-256
 - files/1224.pdf  `b551eeaa22f18c89e18a2c17569c98e8bd0c521bde5481f8c611ad9ae1d0da1f`
 - files/1003.pdf  `d2bb99561c9fe1d4242cd0445b6716fb3779f20763f05a1a77de7dc1a8a7207a`
 - files/170.pdf  `8deb7f9d71f8093fd155a0d4eb4f30bbcc7332257b212b1cd74324a9759f62a4`
+
+
+## 17 декабря · Фотографии гида по посёлкам (Викисклад)
+
+Добавлены три реальные фотографии основных посёлков из блока гида (вместо общей заглушки с центром Нестерова). Все файлы скачаны с Викисклада (`Own work`), без лиц и номеров автомобилей, кадрированы до `1200×720` и пересохранены в прогрессивный JPEG без EXIF-метаданных:
+
+- **Краснолесье (`assets/krasnolesye.jpg`):** [File:Рядом с истоком реки Красной.jpg](https://commons.wikimedia.org/wiki/File:%D0%A0%D1%8F%D0%B4%D0%BE%D0%BC_%D1%81_%D0%B8%D1%81%D1%82%D0%BE%D0%BA%D0%BE%D0%BC_%D1%80%D0%B5%D0%BA%D0%B8_%D0%9A%D1%80%D0%B0%D1%81%D0%BD%D0%BE%D0%B9.jpg) — автор `Ksana39`, дата съёмки 11 октября 2015, лицензия [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Изменения: кадрирование до `1200×720`, сжатие в JPEG, удаление EXIF.
+- **Ясная Поляна (`assets/yasnaya-polyana.jpg`):** [File:Памятник жеребцу Темпельхютеру. Парк пос. Ясная Поляна (Trakehnen), Калининградская область.jpg](https://commons.wikimedia.org/wiki/File:%D0%9F%D0%B0%D0%BC%D1%8F%D1%82%D0%BD%D0%B8%D0%BA_%D0%B6%D0%B5%D1%80%D0%B5%D0%B1%D1%86%D1%83_%D0%A2%D0%B5%D0%BC%D0%BF%D0%B5%D0%BB%D1%8C%D1%85%D1%8E%D1%82%D0%B5%D1%80%D1%83._%D0%9F%D0%B0%D1%80%D0%BA_%D0%BF%D0%BE%D1%81._%D0%AF%D1%81%D0%BD%D0%B0%D1%8F_%D0%9F%D0%BE%D0%BB%D1%8F%D0%BD%D0%B0_(Trakehnen),_%D0%9A%D0%B0%D0%BB%D0%B8%D0%BD%D0%B8%D0%BD%D0%B3%D1%80%D0%B0%D0%B4%D1%81%D0%BA%D0%B0%D1%8F_%D0%BE%D0%B1%D0%BB%D0%B0%D1%81%D1%82%D1%8C.jpg) — автор `Anna smi`, дата съёмки 9 мая 2019, лицензия [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Изменения: кадрирование до `1200×720`, сжатие в JPEG, удаление EXIF.
+- **Чистые Пруды (`assets/chistye-prudy.jpg`):** [File:Donelaitis Memorial Museum 2025-05 313.jpg](https://commons.wikimedia.org/wiki/File:Donelaitis_Memorial_Museum_2025-05_313.jpg) — автор `Artyom Svetlov`, дата съёмки 4 мая 2025, лицензия [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Изменения: кадрирование до `1200×720`, сжатие в JPEG, удаление EXIF.
+
+SHA-256
+
+- assets/krasnolesye.jpg  `613d67ba9d52b8343780ef7676383e5e3221fd0962e3ed31bc3e46bb84197a1d`
+- assets/yasnaya-polyana.jpg  `ce59b873bf78a348333f81610059e1206cd80b7900518066f1073fa30d0692fc`
+- assets/chistye-prudy.jpg  `29f92b187f91153bf568f7f4125a02cc365025637e28de28842905dce1411527`

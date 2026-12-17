@@ -1890,6 +1890,9 @@ html.big .p-title-row h1 {
     object-position: center;
   }
 }
+.p-vert-media img[src*="yasnaya-polyana"] {
+  object-position: center 76%;
+}
 @media (min-width: 861px) and (max-width: 970px) {
   .p-topbar-in {
     gap: 4px;
@@ -2044,6 +2047,17 @@ html.big .p-hot-copy strong {
   display: flex;
   width: fit-content;
   max-width: 100%;
+}
+.body .guide-credit {
+  margin: 6px 0 10px;
+}
+.body .guide-credit a[target="_blank"] {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  font-weight: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .body a.doc-download {
   padding: 10px 14px;

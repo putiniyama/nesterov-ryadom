@@ -83,6 +83,7 @@ IMPORT_16_UPDATED_AT = "2026-12-16T00:00:00Z"
 IMPORT_16_MIGRATION_ID = "import_2026_12_16"
 IMPORT_16_PUB_IDS = ("56157", "56119", "55956", "55947", "55840")
 GUIDES_MIGRATION_ID = "seed_guides_2026_12_16"
+GUIDE_PHOTOS_MIGRATION_ID = "guide_photos_2026_12_17"
 BROADCAST_MIGRATION_ID = "seed_broadcast_2026_12_16"
 VALID_BROADCAST_STATUSES = ("live", "scheduled", "archive", "hidden")
 VALID_QUESTION_STATUSES = ("new", "answered", "hidden")
@@ -128,8 +129,8 @@ SEED_GUIDES: tuple[dict[str, Any], ...] = (
         "summary": "Для прогулки по лесу заранее уточните открытые маршруты и правила посещения национального парка «Виштынецкий».",
         "note": "",
         "hero_hint": "Вопросы по дорогам и уличному освещению: отдел ЖКХ +7 (40144) 2-11-22.",
-        "photo": "",
-        "photo_alt": "",
+        "photo": "assets/krasnolesye.jpg",
+        "photo_alt": "Река Красная и хвойно-лиственный лес у посёлка Краснолесье",
         "is_primary": 1,
         "sort_order": 2,
     },
@@ -140,8 +141,8 @@ SEED_GUIDES: tuple[dict[str, Any], ...] = (
         "summary": "Для прогулки по посёлку уточните расположение и доступность местных природных и исторических памятников.",
         "note": "",
         "hero_hint": "Земельные вопросы — +7 (40144) 2-28-98. Благоустройство — постановление № 1495.",
-        "photo": "",
-        "photo_alt": "",
+        "photo": "assets/yasnaya-polyana.jpg",
+        "photo_alt": "Парк в посёлке Ясная Поляна и памятник тракененскому жеребцу Темпельхютеру",
         "is_primary": 1,
         "sort_order": 3,
     },
@@ -164,8 +165,8 @@ SEED_GUIDES: tuple[dict[str, Any], ...] = (
         "summary": "Филиал КОИХМ в здании бывшей лютеранской кирхи и пасторском доме (ранее — музей К. Донелайтиса). Перед поездкой уточняйте режим работы и условия доступности.",
         "note": "",
         "hero_hint": "Музей: +7 (40144) 9-32-27 · Культура и туризм: +7 (40144) 2-26-86.",
-        "photo": "",
-        "photo_alt": "",
+        "photo": "assets/chistye-prudy.jpg",
+        "photo_alt": "Пасторский дом Литературного музея в посёлке Чистые Пруды",
         "is_primary": 1,
         "sort_order": 5,
     },
@@ -1422,6 +1423,7 @@ class Database:
                 self._ensure_documents(conn)
                 self._ensure_import_16_publications(conn)
                 self._ensure_seed_guides(conn)
+                self._ensure_guide_photos_2026_12_17(conn)
                 # Update only the exact old seed, preserving descriptions edited in the CMS.
                 conn.execute(
                     "UPDATE guides SET summary=?, updated_at=? WHERE locality=? AND title=? AND summary=?",
@@ -1527,6 +1529,42 @@ class Database:
             action="seed",
             details=f"Инициализация карточек гида по округу (добавлено записей: {added}).",
             created_at=IMPORT_16_UPDATED_AT,
+        )
+
+    def _ensure_guide_photos_2026_12_17(self, conn: sqlite3.Connection) -> None:
+        """Однократно заполняет пустые фото основных карточек гида (Краснолесье, Ясная Поляна, Чистые Пруды)."""
+        done = conn.execute(
+            """
+            SELECT 1 FROM audit_log
+            WHERE entity_type = 'migration' AND entity_id = ?
+            LIMIT 1
+            """,
+            (GUIDE_PHOTOS_MIGRATION_ID,),
+        ).fetchone()
+        if done is not None:
+            return
+        now = now_utc_iso()
+        updated = 0
+        for item in SEED_GUIDES:
+            if item["locality"] not in ("Краснолесье", "Ясная Поляна", "Чистые Пруды"):
+                continue
+            cur = conn.execute(
+                """
+                UPDATE guides
+                SET photo = ?, photo_alt = ?, updated_at = ?
+                WHERE locality = ? AND is_primary = 1 AND trim(photo) = ''
+                """,
+                (item["photo"], item["photo_alt"], now, item["locality"]),
+            )
+            updated += cur.rowcount
+        self._write_audit(
+            conn,
+            actor="system",
+            entity_type="migration",
+            entity_id=GUIDE_PHOTOS_MIGRATION_ID,
+            action="update",
+            details=f"Добавлены реальные фото основных карточек гида (обновлено записей: {updated}).",
+            created_at=now,
         )
 
     def _ensure_import_16_publications(self, conn: sqlite3.Connection) -> None:
