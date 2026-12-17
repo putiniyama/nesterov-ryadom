@@ -606,9 +606,86 @@
     $("title").focus({ preventScroll: true });
   }
 
+  let confirmResolver = null;
+  let confirmReturnFocus = null;
+
+  function closeConfirmDialog(resultValue = "cancel") {
+    const dlg = $("confirmDialog");
+    if (dlg && dlg.open) {
+      dlg.close(resultValue);
+    } else if (confirmResolver) {
+      const resolve = confirmResolver;
+      confirmResolver = null;
+      confirmReturnFocus = null;
+      resolve(resultValue === "confirm");
+    }
+  }
+
+  function askConfirm({
+    title = "Подтвердите действие",
+    message = "",
+    detail = "",
+    confirmLabel = "Удалить",
+    cancelLabel = "Отмена",
+    danger = true,
+  }) {
+    const dlg = $("confirmDialog");
+    if (!dlg || typeof dlg.showModal !== "function") {
+      return Promise.resolve(
+        window.confirm([title, message, detail].filter(Boolean).join(" ")),
+      );
+    }
+    if (confirmResolver) {
+      return Promise.resolve(false);
+    }
+    confirmReturnFocus =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    $("confirmDialogTitle").textContent = title;
+    $("confirmDialogText").textContent = message;
+    const noteEl = $("confirmDialogNote");
+    if (detail) {
+      noteEl.textContent = detail;
+      noteEl.classList.toggle("is-neutral", !danger);
+      noteEl.hidden = false;
+      dlg.setAttribute("aria-describedby", "confirmDialogText confirmDialogNote");
+    } else {
+      noteEl.textContent = "";
+      noteEl.hidden = true;
+      dlg.setAttribute("aria-describedby", "confirmDialogText");
+    }
+    $("confirmCancelBtn").textContent = cancelLabel;
+    const okBtn = $("confirmOkBtn");
+    okBtn.textContent = confirmLabel;
+    okBtn.className = danger
+      ? "adm-btn-danger adm-btn-danger-solid"
+      : "adm-btn-primary";
+
+    return new Promise((resolve) => {
+      confirmResolver = resolve;
+      dlg.returnValue = "cancel";
+      const probe = document.querySelector("header") || document.body;
+      const wBefore = probe.getBoundingClientRect().width;
+      const sbwBefore = Math.max(0, window.innerWidth - root.clientWidth);
+      dlg.showModal();
+      if (!document.body.style.paddingRight) {
+        const wAfter = probe.getBoundingClientRect().width;
+        const sbwAfter = Math.max(0, window.innerWidth - root.clientWidth);
+        const delta = Math.max(wAfter - wBefore, sbwBefore - sbwAfter);
+        if (delta > 0.5) {
+          document.body.style.paddingRight = Math.round(delta * 100) / 100 + "px";
+        }
+      }
+      // Фокус ставим на безопасную кнопку «Отмена», чтобы случайный Enter не удалил запись
+      $("confirmCancelBtn").focus({ preventScroll: true });
+    });
+  }
+
   /* ---------- Переключение экранов ---------- */
 
   function showScreen(name) {
+    if (name !== "workspace") closeConfirmDialog("cancel");
     $("loadingView").hidden = name !== "loading";
     $("offlineView").hidden = name !== "offline";
     $("loginView").hidden = name !== "login";
@@ -1873,8 +1950,27 @@
       : removeFile ? "файл «" + (ticket.attachments.find(a => String(a.id) === removeFile)?.filename || removeFile) + "»"
       : "заявку со всеми файлами и историей";
     const warning = whole ? " Связанные заявки останутся самостоятельными." : "";
-    if (!window.confirm("Заявка " + ticket.idStr + ". Удалить " + type + "?" + warning +
-        (state.ticketDirty ? " Несохранённые изменения будут потеряны." : "") + " Отменить удаление нельзя.")) return;
+    const detail = (
+      warning.trim() +
+      (state.ticketDirty ? " Несохранённые изменения будут потеряны." : "") +
+      " Отменить удаление нельзя."
+    ).trim();
+    const confirmed = await askConfirm({
+      title: whole
+        ? "Удалить заявку " + ticket.idStr + "?"
+        : removeFile
+          ? "Удалить вложение?"
+          : clearField === "staffNote"
+            ? "Удалить комментарий?"
+            : "Удалить публичный ответ?",
+      message: whole
+        ? "Вы действительно хотите удалить заявку со всеми файлами и историей?"
+        : "Заявка " + ticket.idStr + ". Удалить " + type + "?",
+      detail,
+      confirmLabel: whole ? "Удалить заявку" : removeFile ? "Удалить файл" : "Удалить",
+      danger: true,
+    });
+    if (!confirmed) return;
 
     button.disabled = true;
     try {
@@ -2444,7 +2540,14 @@
     const pub = state.publications.find((p) => p.idStr === String(pubId));
     if (!pub) return;
     const statusEl = $("pubActionStatus");
-    if (!window.confirm("Удалить публикацию «" + pub.title + "»?")) return;
+    const confirmed = await askConfirm({
+      title: "Удалить публикацию?",
+      message: "Удалить публикацию «" + pub.title + "»?",
+      detail: "Отменить удаление нельзя.",
+      confirmLabel: "Удалить",
+      danger: true,
+    });
+    if (!confirmed) return;
     setStatusMessage(statusEl, "Удаление публикации…");
     try {
       await apiRequest("/api/admin/publications/" + encodeURIComponent(pub.idStr), {
@@ -2736,7 +2839,14 @@
     const g = state.guides.find((item) => item.idStr === String(guideId));
     if (!g) return;
     const statusEl = $("guideActionStatus");
-    if (!window.confirm("Удалить карточку «" + g.title + "»?")) return;
+    const confirmed = await askConfirm({
+      title: "Удалить карточку гида?",
+      message: "Удалить карточку «" + g.title + "»?",
+      detail: "Отменить удаление нельзя.",
+      confirmLabel: "Удалить",
+      danger: true,
+    });
+    if (!confirmed) return;
     setStatusMessage(statusEl, "Удаление карточки…");
     try {
       await apiRequest("/api/admin/guides/" + encodeURIComponent(g.idStr), {
@@ -3301,7 +3411,14 @@
     const archive = button.id === "bcArchive";
     const prompt = archive ? "Перенести запись в публичный архив и закрыть приём вопросов?"
       : "Удалить запись с портала? Отменить это действие нельзя.";
-    if (!window.confirm("«" + item.title + "». " + prompt + " Вопросы жителей сохранятся.")) return;
+    const confirmed = await askConfirm({
+      title: archive ? "Перенести запись в архив?" : "Удалить запись?",
+      message: "«" + (item.title || "Эфир") + "». " + prompt,
+      detail: "Вопросы жителей сохранятся.",
+      confirmLabel: archive ? "Перенести в архив" : "Удалить",
+      danger: !archive,
+    });
+    if (!confirmed) return;
     button.disabled = true;
     const path = id ? "/api/admin/recordings/" + encodeURIComponent(id)
       : archive ? "/api/admin/broadcast/archive" : "/api/admin/broadcast";
@@ -3317,7 +3434,16 @@
   }
 
   async function handleBroadcastQuestionAction(qid, action) {
-    if (action === "delete" && !window.confirm("Удалить вопрос № " + qid + " без возможности восстановления?")) return;
+    if (action === "delete") {
+      const confirmed = await askConfirm({
+        title: "Удалить вопрос № " + qid + "?",
+        message: "Удалить вопрос без возможности восстановления?",
+        detail: "Отменить удаление нельзя.",
+        confirmLabel: "Удалить",
+        danger: true,
+      });
+      if (!confirmed) return;
+    }
     const statusEl = $("bqActionStatus");
     setStatusMessage(statusEl, "Обновление вопроса…");
     try {
@@ -3699,8 +3825,42 @@
       }
     });
     $("panel").addEventListener("close", () => {
-      document.body.style.paddingRight = "";
+      if (!$("confirmDialog")?.open) document.body.style.paddingRight = "";
     });
+    const confirmDlg = $("confirmDialog");
+    if (confirmDlg) {
+      $("confirmCancelBtn").addEventListener("click", () => closeConfirmDialog("cancel"));
+      $("confirmCloseBtn").addEventListener("click", () => closeConfirmDialog("cancel"));
+      $("confirmOkBtn").addEventListener("click", () => closeConfirmDialog("confirm"));
+      confirmDlg.addEventListener("cancel", (e) => {
+        e.preventDefault();
+        closeConfirmDialog("cancel");
+      });
+      confirmDlg.addEventListener("click", (e) => {
+        if (e.target !== confirmDlg) return;
+        const rect = confirmDlg.getBoundingClientRect();
+        if (
+          e.clientX < rect.left ||
+          e.clientX > rect.right ||
+          e.clientY < rect.top ||
+          e.clientY > rect.bottom
+        ) {
+          closeConfirmDialog("cancel");
+        }
+      });
+      confirmDlg.addEventListener("close", () => {
+        if (!$("panel")?.open) document.body.style.paddingRight = "";
+        const ok = confirmDlg.returnValue === "confirm";
+        const resolve = confirmResolver;
+        const target = confirmReturnFocus;
+        confirmResolver = null;
+        confirmReturnFocus = null;
+        if (!ok && target && target.isConnected && typeof target.focus === "function") {
+          target.focus({ preventScroll: true });
+        }
+        if (resolve) resolve(ok);
+      });
+    }
     $("panel").addEventListener("click", (e) => {
       const dlg = $("panel");
       if (e.target !== dlg) return;

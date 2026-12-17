@@ -367,18 +367,37 @@ def run_e2e(page, engine, base_url):
     assert box and abs(box["width"] - box["height"]) <= 2.5 and 180 <= box["width"] <= 305, (engine, box)
     assert page.request.get(sq_vid.evaluate("v => v.src")).body() == sample.read_bytes()
 
-    # Exercise cancellation and scoped deletion using the temporary database only.
+    # Exercise cancellation and scoped deletion via the in-page confirmation dialog (temporary DB only).
+    native_dialogs = []
+    page.on("dialog", lambda prompt: (native_dialogs.append(prompt.message), prompt.dismiss()))
+
+    def confirm_modal(accept=True, expect_text=None):
+        dlg = page.locator("#confirmDialog[open]")
+        dlg.wait_for(state="visible")
+        if expect_text:
+            assert expect_text in dlg.inner_text(), (engine, expect_text, dlg.inner_text())
+        assert page.evaluate("document.activeElement?.id === 'confirmCancelBtn'"), (engine, "cancel should receive initial focus")
+        assert page.evaluate("document.getElementById('confirmDialog').scrollWidth <= document.getElementById('confirmDialog').clientWidth + 1"), (engine, "confirmDialog overflow")
+        page.click("#confirmOkBtn" if accept else "#confirmCancelBtn")
+        page.wait_for_function("!document.getElementById('confirmDialog')?.open")
+
     original_size = page.viewport_size
     page.set_viewport_size({"width": 390, "height": 844})
     assert page.locator(".adm-detail-head #deleteTicketBtn").is_visible()
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-    page.once("dialog", lambda prompt: prompt.dismiss())
     page.click("#deleteTicketBtn")
+    confirm_modal(accept=False, expect_text=sq_id)
     assert sq_id in page.inner_text("#detailId")
-    page.on("dialog", lambda prompt: prompt.accept())
+    page.click("#deleteTicketBtn")
+    page.locator("#confirmDialog[open]").wait_for(state="visible")
+    page.keyboard.press("Escape")
+    page.wait_for_function("!document.getElementById('confirmDialog')?.open")
+    assert sq_id in page.inner_text("#detailId")
     page.click("[data-remove-file]")
+    confirm_modal(accept=True)
     page.wait_for_selector("#detailAttachments video", state="detached")
     page.click("#deleteTicketBtn")
+    confirm_modal(accept=True, expect_text=sq_id)
     sq_row.wait_for(state="detached")
     # The same resident tab still holds both codes. Keep them on network trouble,
     # then check that a real deletion removes only the obsolete row and code.
@@ -406,12 +425,15 @@ def run_e2e(page, engine, base_url):
     page.set_viewport_size(original_size)
     page.locator(f'#ticketList button:has-text("{ticket_id}")').first.click()
     page.click('[data-clear-field="publicReply"]')
+    confirm_modal(accept=True)
     page.wait_for_function("!document.getElementById('editTicketPublicReply').value")
     page.click('[data-tab="broadcast"]')
     page.wait_for_selector("#recordingArchive:not([hidden])")
     assert "Скрыта" in page.inner_text("#recordingArchive")
     page.click("[data-remove-recording]")
+    confirm_modal(accept=True)
     page.wait_for_selector("#recordingArchive", state="hidden")
+    assert not native_dialogs, (engine, "unexpected native browser confirm/alert", native_dialogs)
 
     # Test the public state before, during and after an announcement, on localhost.
     guest = page.context.browser.new_page(viewport={"width": 390, "height": 844})

@@ -1382,6 +1382,59 @@
       <div class="body" id="dialogContent"></div>
     </dialog>
 
+    <!-- Диалог подтверждения действий (удаление / архивация) -->
+    <dialog
+      id="confirmDialog"
+      class="adm-confirm-dialog"
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="confirmDialogTitle"
+      aria-describedby="confirmDialogText"
+    >
+      <div class="dh">
+        <h2 id="confirmDialogTitle" tabindex="-1">Подтвердите действие</h2>
+        <button
+          type="button"
+          class="iconbtn"
+          id="confirmCloseBtn"
+          aria-label="Закрыть окно"
+        >
+          <svg
+            class="ic"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            stroke-width="2"
+            aria-hidden="true"
+          >
+            <path d="M5 5l14 14M19 5L5 19" />
+          </svg>
+        </button>
+      </div>
+      <div class="adm-confirm-body">
+        <p id="confirmDialogText" class="adm-confirm-text"></p>
+        <p id="confirmDialogNote" class="adm-confirm-note" hidden></p>
+        <div class="adm-confirm-actions">
+          <button
+            type="button"
+            class="adm-btn-secondary"
+            id="confirmCancelBtn"
+          >
+            Отмена
+          </button>
+          <button
+            type="button"
+            class="adm-btn-danger adm-btn-danger-solid"
+            id="confirmOkBtn"
+          >
+            Удалить
+          </button>
+        </div>
+      </div>
+    </dialog>
+
     <script src="admin.js" defer></script>
   </body>
 </html>
