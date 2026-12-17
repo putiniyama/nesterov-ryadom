@@ -452,6 +452,125 @@ def check_engine(page, engine):
     ], (engine, "news display order", story_order)
     page.keyboard.press("Escape")
 
+    # 11. Parity between main search (#query) and catalog (#filter) + order invariance
+    # Bindings must depend on decree number, never on array index (even after docs.reverse()).
+    parity_cases = (
+        ("капремонт", "1408", "files/1408.pdf", "tel:+74014421122"),
+        ("отопление", "1224", "files/1224.pdf", "tel:+74014421122"),
+        ("питание", "1003", "files/1003.pdf", "tel:+74014422856"),
+        ("ОВЗ", "170", "files/170.pdf", "tel:+74014422856"),
+        ("№ 1526", "1526", "files/1526-1.pdf", "tel:+74014421122"),
+    )
+    all_doc_nums = ("1526", "1495", "1441", "1493", "1408", "1407", "1224", "1003", "170")
+
+    def check_parity_and_links(order_label):
+        for q_text, expected_num, expected_pdf, expected_tel in parity_cases:
+            # Main search (#query)
+            submit_query(page, q_text)
+            main_nums = page.locator("dialog .search-doc [data-doc-num]").evaluate_all(
+                "els => els.map(el => el.dataset.docNum)"
+            )
+            assert main_nums == [expected_num], (engine, order_label, "main search", q_text, main_nums)
+            assert page.locator(f'dialog a[href="{expected_tel}"]').count() == 1, (
+                engine, order_label, "main search tel", q_text
+            )
+            if expected_num == "1526":
+                assert page.locator('dialog [data-go^="story"]').count() == 0, (
+                    engine, order_label, "1526 leaked duplicate story"
+                )
+            page.keyboard.press("Escape")
+
+            # Documents catalog (#filter) must return the exact same decree
+            page.locator('[data-go="docs"]:visible').first.click()
+            page.fill("#filter", q_text)
+            cat_nums = page.locator("#docsList [data-doc-num]").evaluate_all(
+                "els => els.map(el => el.dataset.docNum)"
+            )
+            assert cat_nums == [expected_num], (engine, order_label, "catalog filter", q_text, cat_nums)
+
+            # Open decree card, check title, PDF href, department tel, and draft decree number
+            page.click(f'#docsList [data-doc-num="{expected_num}"]')
+            assert page.inner_text("#title") == f"Постановление № {expected_num}", (
+                engine, order_label, "doc title", q_text
+            )
+            assert page.locator(".doc-download").get_attribute("href") == expected_pdf, (
+                engine, order_label, "doc pdf", q_text
+            )
+            assert page.locator(f'dialog a[href="{expected_tel}"]').count() == 1, (
+                engine, order_label, "doc card tel", q_text
+            )
+
+            # Reset draft cleanly and verify reportFromDoc transfers only the exact decree number
+            page.evaluate("draft = ''; lastSubmitSig = ''; lastSubmitKey = '';")
+            page.click(f'dialog [data-go^="reportFromDoc"][data-doc-num="{expected_num}"]')
+            draft_val = page.input_value("#draft")
+            assert f"№ {expected_num}" in draft_val, (
+                engine, order_label, "draft decree number", q_text
+            )
+            for other_num in all_doc_nums:
+                if other_num != expected_num:
+                    assert f"№ {other_num}" not in draft_val, (
+                        engine, order_label, "unexpected other decree in draft", q_text, other_num
+                    )
+            page.keyboard.press("Escape")
+
+        # Direct lookup by number stays intact for remaining linked & unlinked decrees
+        for num, expected_tel in (
+            ("1493", "tel:+74014422235"),
+            ("1407", "tel:+74014422686"),
+            ("1495", None),
+            ("1441", None),
+        ):
+            page.evaluate(f"go('doc:{num}')")
+            assert page.inner_text("#title") == f"Постановление № {num}", (engine, order_label, f"doc:{num}")
+            if expected_tel:
+                assert page.locator(f'dialog a[href="{expected_tel}"]').count() == 1, (
+                    engine, order_label, f"doc:{num} tel"
+                )
+            else:
+                assert page.locator('dialog a[href^="tel:"]').count() == 0, (
+                    engine, order_label, f"doc:{num} unexpectedly got dept tel"
+                )
+            page.keyboard.press("Escape")
+
+        # Story 55947 still opens № 1495 regardless of docs array order
+        page.evaluate("go('story8')")
+        page.click('dialog [data-doc-num="1495"]')
+        assert page.inner_text("#title") == "Постановление № 1495", (engine, order_label, "story8 -> 1495")
+        page.keyboard.press("Escape")
+
+    check_parity_and_links("default")
+
+    # Reverse docs array and verify parity, department tel, catalog, and story link stay accurate
+    page.evaluate("docs.reverse()")
+    check_parity_and_links("reversed")
+
+    # Even if docs is reversed while a decree card is already open, reportFromDoc keeps the card's decree number
+    page.evaluate("go('doc:1224'); docs.reverse(); draft = '';")
+    page.click('dialog [data-go^="reportFromDoc"][data-doc-num="1224"]')
+    assert "№ 1224" in page.input_value("#draft"), (engine, "mid-dialog reorder draft mismatch")
+    page.keyboard.press("Escape")
+
+    # Verify deep-link parsing (?document=1224) when docs order is reversed
+    page.evaluate("docs.reverse()")
+    page.evaluate("""() => {
+        try {
+            const u = new URL(location.href);
+            u.searchParams.set('document', '1224');
+            history.replaceState(history.state, '', u.href);
+            openPublicSection();
+            window.__deepLinkOk = (document.getElementById('title').textContent === 'Постановление № 1224');
+        } catch (err) {
+            window.__deepLinkOk = 'skip:' + err.name;
+        }
+    }""")
+    deep_ok = page.evaluate("window.__deepLinkOk")
+    assert deep_ok is True, (engine, "reversed deep link", deep_ok)
+    assert page.locator('dialog a[href="tel:+74014421122"]').count() == 1, (engine, "deep link tel")
+    page.keyboard.press("Escape")
+    # Restore original docs order
+    page.evaluate("docs.reverse()")
+
     assert not requests, f"{engine} external requests: {requests}"
     assert not errors, f"{engine} JS errors: {errors}"
     print(f"  {engine} / search: OK", flush=True)

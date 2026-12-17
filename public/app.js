@@ -2273,12 +2273,17 @@ function ext(link, label) {
   );
 }
 
-function row(k, t, s = "", c = "right") {
+function row(k, t, s = "", c = "right", docNum = "") {
   const iconKey = Object.hasOwn(paths, c) ? c : "right";
+  const docAttr = docNum
+    ? ' data-doc-num="' + escapeHtml(String(docNum)) + '"'
+    : "";
   return (
     '<button type="button" class="row" data-go="' +
     escapeHtml(k) +
-    '"><span><b>' +
+    '"' +
+    docAttr +
+    "><span><b>" +
     escapeHtml(t) +
     "</b>" +
     (s ? "<small>" + escapeHtml(s) + "</small>" : "") +
@@ -2363,11 +2368,34 @@ const docs = [
   ],
 ];
 
-const catalog = docs.map(([n, t, s], i) => [
-  "doc" + i,
-  t,
-  "№ " + n + " · " + s,
-]);
+const UNSAFE_OBJ_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function findDocIndexByNum(num) {
+  const target = String(num ?? "").trim();
+  if (!target) return -1;
+  return docs.findIndex((dRow) => String(dRow[0] ?? "") === target);
+}
+
+function docGoKeyByNum(num) {
+  const idx = findDocIndexByNum(num);
+  return idx >= 0 ? "doc" + idx : "doc:" + String(num ?? "").trim();
+}
+
+function resolveDocByTarget(rawKey, docNum = "") {
+  const explicit = String(docNum ?? "").trim();
+  if (explicit) return findDocIndexByNum(explicit);
+  if (rawKey.startsWith(":")) return findDocIndexByNum(rawKey.slice(1));
+  if (/^\d+$/.test(rawKey)) {
+    const idx = Number(rawKey);
+    return docs[idx] ? idx : -1;
+  }
+  return -1;
+}
+
+function docCatalogEntry(i) {
+  const [n, t, s] = docs[i];
+  return ["doc" + i, t, "№ " + n + " · " + s, "right", n];
+}
 
 const people = [
     "people",
@@ -2478,7 +2506,21 @@ function contact(dept) {
   );
 }
 
-const docDeptMap = { 0: 1, 3: 0, 4: 1, 5: 3, 6: 1, 7: 5, 8: 5 };
+const docDeptByNum = {
+  1526: 1,
+  1493: 0,
+  1408: 1,
+  1407: 3,
+  1224: 1,
+  1003: 5,
+  170: 5,
+};
+
+function getDocDept(num) {
+  const key = String(num ?? "").trim();
+  if (!key || !Object.hasOwn(docDeptByNum, key)) return null;
+  return departments[docDeptByNum[key]] || null;
+}
 
 const roadLightStems = [
   "дорожн",
@@ -2633,9 +2675,9 @@ function parseQuery(q) {
   };
 }
 
-const docRules = [
-  // 0: Постановление № 1526 — управляющие организации для многоквартирных домов
-  ({ topicNorm, topicWords, roadOrLight }) => {
+const docRulesByNum = {
+  // Постановление № 1526 — управляющие организации для многоквартирных домов
+  1526: ({ topicNorm, topicWords, roadOrLight }) => {
     const strong =
       hasAnyExact(topicWords, ["1526", "ук", "тсж"]) ||
       topicWords.some((w) => /^темп(а|у|ом|е)?$/.test(w)) ||
@@ -2653,8 +2695,8 @@ const docRules = [
       !hasAnyStem(topicWords, utilityIssueStems)
     );
   },
-  // 1: Постановление № 1495 — формирование комфортной городской среды
-  ({ topicNorm, topicWords }) =>
+  // Постановление № 1495 — формирование комфортной городской среды
+  1495: ({ topicNorm, topicWords }) =>
     hasAnyExact(topicWords, ["1495"]) ||
     hasAnyStem(topicWords, ["благоустрой", "комфортн", "молодежн"]) ||
     /городск[а-я]*\s+сред/.test(topicNorm) ||
@@ -2662,28 +2704,32 @@ const docRules = [
     topicWords.some((w) => /^парк(а|у|ом|е|и|ов|ам|ами|ах)?$/.test(w)) ||
     (/программ[а-я]*/.test(topicNorm) &&
       topicWords.some((w) => /^двор(а|у|ом|е|ы|ов|ам|ами|ах)?$/.test(w))),
-  // 2: Постановление № 1441 — безопасность на водных объектах зимой
-  ({ topicNorm, topicWords }) =>
+  // Постановление № 1441 — безопасность на водных объектах зимой
+  1441: ({ topicNorm, topicWords }) =>
     hasAnyExact(topicWords, ["1441"]) ||
     hasAnyStem(topicWords, ["ледов", "водн", "водоем", "проруб"]) ||
     topicWords.some((w) => /^(лед|льда|льду|льдом|льде)$/.test(w)) ||
     /безопасност[а-я]*\s+на\s+вод/.test(topicNorm),
-];
+};
 
 function matchDocs(q, { partial = false } = {}) {
   const parsed = parseQuery(q);
   if (!parsed.rawNorm) return partial ? docs.map((_, i) => i) : [];
   const res = [];
   docs.forEach((doc, i) => {
-    const strictHit = docRules[i]
-      ? docRules[i](parsed)
-      : parsed.topicWords.includes(doc[0]) ||
-        hasAnyStem(parsed.topicWords, doc[5].split(" ")) ||
-        (doc[0] === "1408" && /капитальн[а-я]* ремонт/.test(parsed.topicNorm));
+    const num = String(doc[0] ?? "");
+    const rule = Object.hasOwn(docRulesByNum, num) ? docRulesByNum[num] : null;
+    const stems = String(doc[5] ?? "").split(/\s+/).filter(Boolean);
+    const strictHit = rule
+      ? rule(parsed)
+      : hasAnyExact(parsed.topicWords, [num]) ||
+        hasAnyStem(parsed.topicWords, stems) ||
+        (num === "1408" && /капитальн[а-я]* ремонт/.test(parsed.topicNorm));
+    const digits = parsed.rawNorm.replace(/\D/g, "");
     const partialHit =
       partial &&
       parsed.rawNorm.length >= 2 &&
-      (doc[0].includes(parsed.rawNorm.replace(/\D/g, "") || "\0") ||
+      ((digits && num.includes(digits)) ||
         normalizeText(doc[1]).includes(parsed.rawNorm));
     if (strictHit || partialHit) res.push(i);
   });
@@ -2875,7 +2921,7 @@ function searchDocCard(i) {
   const ev = Object.hasOwn(docEvidence, num) ? docEvidence[num] : null;
   return (
     '<article class="search-doc">' +
-    row("doc" + i, title, "Постановление № " + num + " · от " + date) +
+    row("doc" + i, title, "Постановление № " + num + " · от " + date, "right", num) +
     '<p class="search-doc-txt">' +
     escapeHtml(txt) +
     "</p>" +
@@ -3999,7 +4045,8 @@ function list(q) {
   const refMatches = matchReferenceDocs(q, { partial: true });
   let html = "";
   if (docMatches.length) {
-    html += "<h3>Постановления</h3>" + cards(docMatches.map((i) => catalog[i]));
+    html +=
+      "<h3>Постановления</h3>" + cards(docMatches.map(docCatalogEntry));
   }
   if (refMatches.length) {
     html +=
@@ -4304,7 +4351,7 @@ function classifyForStaff(text) {
   };
 
   if (parsed.rawNorm) {
-    if (docRules[0] && docRules[0](parsed)) {
+    if (docRulesByNum[1526] && docRulesByNum[1526](parsed)) {
       return makeRuleResult(
         "uk",
         "Тема УК и многоквартирных домов (постановление № 1526).",
@@ -4763,7 +4810,7 @@ const publicationRulesById = {
   56032: (norm, words) =>
     hasAnyExact(words, ["56032"]) || hasAnyStem(words, ["кадастр"]),
   55975: (norm, words, parsed) =>
-    hasAnyExact(words, ["55975"]) || docRules[0](parsed),
+    hasAnyExact(words, ["55975"]) || docRulesByNum[1526](parsed),
   55940: (norm, words) =>
     hasAnyExact(words, ["55940"]) || hasAnyStem(words, ["парков", "стоянк"]),
   56157: (norm, words, parsed) =>
@@ -4781,7 +4828,7 @@ const publicationRulesById = {
       (hasAnyStem(words, ["аренд"]) &&
         hasAnyStem(words, ["участ", "земел", "земл"]))),
   55947: (norm, words, parsed) =>
-    hasAnyExact(words, ["55947"]) || docRules[1](parsed),
+    hasAnyExact(words, ["55947"]) || docRulesByNum[1495](parsed),
   55956: (norm, words) =>
     hasAnyExact(words, ["55956", "1493"]) ||
     /эффективн[а-я]*\s+финанс/.test(norm) ||
@@ -4831,7 +4878,7 @@ function newsRow(item, index) {
     String(item[1] ?? "") + " · " + String(item[2] ?? ""),
   );
 }
-function go(k, photoIndex) {
+function go(k, photoIndex, docNum = "") {
   if (/^story[0-9]+$/.test(k)) {
     const item = publications[Number(k.slice(5))];
     if (!item) return;
@@ -4847,10 +4894,22 @@ function go(k, photoIndex) {
         "</p>" +
         publicationValidityNote(post) +
         (post === "55975"
-          ? row("doc0", "Постановление № 1526", "Карточка и PDF")
+          ? row(
+              docGoKeyByNum("1526"),
+              "Постановление № 1526",
+              "Карточка и PDF",
+              "right",
+              "1526",
+            )
           : "") +
         (post === "55947"
-          ? row("doc1", "Постановление № 1495", "Карточка и PDF")
+          ? row(
+              docGoKeyByNum("1495"),
+              "Постановление № 1495",
+              "Карточка и PDF",
+              "right",
+              "1495",
+            )
           : "") +
         (post === "56157"
           ? row(
@@ -4897,14 +4956,15 @@ function go(k, photoIndex) {
         cards([["docs", "Все документы"], people]),
     );
   }
-  if (/^doc\d+$/.test(k) && docs[k.slice(3)]) {
-    const index = k.slice(3);
+  if (/^doc(?::.+|\d+)$/.test(k)) {
+    const index = resolveDocByTarget(k.slice(3), docNum);
+    if (index < 0) return;
     const [num, t, date, txt, link] = docs[index];
-    const ev = Object.hasOwn(docEvidence, String(num ?? ""))
-      ? docEvidence[String(num ?? "")]
-      : null;
+    const numKey = String(num ?? "");
+    const ev = Object.hasOwn(docEvidence, numKey) ? docEvidence[numKey] : null;
+    const linkedDept = getDocDept(numKey);
     return show(
-      "Постановление № " + num,
+      "Постановление № " + numKey,
       '<p class="sub">' +
         escapeHtml(date) +
         "</p><h3>" +
@@ -4913,24 +4973,37 @@ function go(k, photoIndex) {
         escapeHtml(txt) +
         (ev ? "<br><small>" + escapeHtml(ev.limit) + "</small>" : "") +
         "</div>" +
-        downloadDocument(num) +
+        downloadDocument(numKey) +
         ext(link, "На сайте администрации") +
-        (index in docDeptMap ? contact(departments[docDeptMap[index]]) : "") +
+        (linkedDept ? contact(linkedDept) : "") +
         cards([
           people,
           [
             "reportFromDoc" + index,
-            "Написать обращение по постановлению № " + num,
+            "Написать обращение по постановлению № " + numKey,
             "Откроет черновик без отправки",
+            "right",
+            numKey,
           ],
           ["docs", "Все документы"],
         ]),
     );
   }
-  if (/^reportFromDoc\d+$/.test(k) && docs[k.slice(13)]) {
-    const [num, title, date] = docs[k.slice(13)];
-    return reportForm(docDraftTemplates[num] ||
-      "Прошу разъяснить положения постановления № " + num + " от " + date + " года («" + title + "»).");
+  if (/^reportFromDoc(?::.+|\d+)$/.test(k)) {
+    const index = resolveDocByTarget(k.slice(13), docNum);
+    if (index < 0) return;
+    const [num, title, date] = docs[index];
+    const numKey = String(num ?? "");
+    const template = Object.hasOwn(docDraftTemplates, numKey)
+      ? docDraftTemplates[numKey]
+      : "Прошу разъяснить положения постановления № " +
+        numKey +
+        " от " +
+        date +
+        " года («" +
+        title +
+        "»).";
+    return reportForm(template);
   }
   switch (k) {
     case "close":
@@ -5624,7 +5697,7 @@ document.addEventListener("click", (e) => {
   if (b && b.matches("input")) return;
   if (b) {
     if (d && !d.open && !d.contains(b)) lastDialogTrigger = b;
-    go(b.dataset.go || b.dataset.jump, b.dataset.photo);
+    go(b.dataset.go || b.dataset.jump, b.dataset.photo, b.dataset.docNum);
   }
   else if (d && e.target === d) {
     const r = d.getBoundingClientRect();
@@ -5662,21 +5735,24 @@ if ($("search")) {
       const words = parsed.rawWords;
       const topicNorm = parsed.topicNorm;
       const topicWords = parsed.topicWords;
-      const matchedDocs = matchDocs(rawQuery, { partial: false });
+      const matchedDocs = matchDocs(rawQuery, { partial: false }).sort(
+        (a, b) => Number(docs[b][0]) - Number(docs[a][0]),
+      );
       const matchedRefDocs = matchReferenceDocs(rawQuery, { partial: false });
       const matchedDepts = matchDept(rawQuery, { partial: false });
       matchedDocs.forEach((docIdx) => {
-        if (docIdx in docDeptMap) {
-          const linked = departments[docDeptMap[docIdx]];
-          if (linked && !matchedDepts.some((item) => item[1] === linked[1])) {
-            matchedDepts.push(linked);
-          }
+        const linked = getDocDept(docs[docIdx][0]);
+        if (linked && !matchedDepts.some((item) => item[1] === linked[1])) {
+          matchedDepts.push(linked);
         }
       });
+      const matchedDocNums = new Set(
+        matchedDocs.map((docIdx) => String(docs[docIdx][0] ?? "")),
+      );
       const matchedStories = matchPublications(
         rawQuery,
-        matchedDocs.includes(0),
-        matchedDocs.includes(1),
+        matchedDocNums.has("1526"),
+        matchedDocNums.has("1495"),
       );
       const extraRows = [];
 
@@ -6388,7 +6464,20 @@ async function hydrateFromApi() {
           docs[idx][2] = docDate;
           docs[idx][3] = String(item.summary ?? "");
           docs[idx][4] = String(item.sourceUrl ?? "");
-          catalog[idx] = ["doc" + idx, title, "№ " + numKey + " · " + docDate];
+          if (
+            numKey &&
+            !UNSAFE_OBJ_KEYS.has(numKey) &&
+            Object.hasOwn(item, "departmentId")
+          ) {
+            if (
+              typeof item.departmentId === "number" &&
+              Number.isInteger(item.departmentId)
+            ) {
+              docDeptByNum[numKey] = item.departmentId;
+            } else if (item.departmentId === null) {
+              delete docDeptByNum[numKey];
+            }
+          }
           if (Object.hasOwn(documentsByNumber, numKey)) {
             documentsByNumber[numKey] = [
               String(item.pdfPath || documentsByNumber[numKey][0]),
@@ -6475,8 +6564,9 @@ hydrateFromApi();
 function openPublicSection() {
   const params = new URLSearchParams(location.search);
   const section = params.get("section");
-  const index = docs.findIndex(([num]) => num === params.get("document"));
-  if (index >= 0) go("doc" + index);
+  const docParam = (params.get("document") || "").trim();
+  const index = findDocIndexByNum(docParam);
+  if (index >= 0) go("doc" + index, undefined, docParam);
   else if (["docs", "people", "report"].includes(section)) go(section);
 }
 openPublicSection();
