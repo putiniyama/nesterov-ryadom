@@ -44,7 +44,7 @@ with sync_playwright() as pw:
   assert page.evaluate('document.activeElement.dataset.placeChip==="5"')
   page.focus('[data-place-chip="0"]')
   page.keyboard.press('Enter')
-  assert page.text_content('#locality')=='Весь округ'
+  assert page.text_content('#locality')=='Все населённые пункты'
   for q,k in [('Родин','head'),('хвойные','story1'),('Кадастр','story3'),('Уварово','story0'),('Темп','doc0'),('герб','symbols')]:
    page.fill('#query',q)
    page.keyboard.press('Enter')

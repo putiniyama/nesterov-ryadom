@@ -21,13 +21,13 @@ with sync_playwright() as pw:
    assert page.evaluate("Array.from(document.querySelectorAll('.p-pills button')).every(b=>b.scrollWidth<=b.clientWidth+1)"), (width,name)
    assert page.evaluate("document.querySelector('.p-nav').scrollWidth<=document.querySelector('.p-nav').clientWidth+1"), (width,name,'navigation')
    rows=page.evaluate("new Set([...document.querySelectorAll('.p-pills button')].map(b=>b.offsetTop)).size")
-   assert rows == (1 if width>1100 else 2 if width>640 else 4), (width,rows)
+   assert rows == (1 if width>1100 else 2 if width>640 else 5), (width,rows)
   for width in [937,390]:
    page.set_viewport_size(dict(width=width,height=844))
    for n in [2,3,4,5,1,0]:
     page.locator(f'[data-place-chip="{n}"]').click()
-    assert page.locator('#placeGuidePhoto').is_visible()==(n in [0,1,4])
-    assert page.locator('#guideContact').is_visible()==(n in [2,3,5])
+    assert page.locator('#placeGuidePhoto').is_visible()
+    assert page.locator('#guideCaption').is_visible()==(n in [2,3,5])
     if n in [0,4]:
      page.wait_for_function('document.querySelector("#placeGuidePhoto").naturalWidth === 768')
      assert 'Токаревк' in page.inner_text('#placeGuideTitle')

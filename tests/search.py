@@ -81,7 +81,7 @@ def check_engine(page, engine):
         # Keyboard-activate appeal button and verify transfer into empty draft
         page.press('dialog [data-go="reportFromSearch"]', "Enter")
         assert page.inner_text("#title") == "Подать обращение"
-        assert page.locator('.official-reception a').get_attribute("href") == "https://admnesterov.ru/?page_id=12944"
+        assert not page.locator('dialog .official-reception, dialog [data-go="staff"]').count()
         assert page.input_value("#draft") == uk_query, (engine, width, "empty draft transfer")
         assert not page.locator("#draft").is_disabled()
         assert "перенесён в черновик" in page.inner_text("#transferNotice")
@@ -351,6 +351,9 @@ def check_engine(page, engine):
     # 8. Interactive textbook Staff Demo (Scenario #2) at 320px
     page.locator('[data-go="report"]:visible').first.click()
     page.click('[data-go="clear"]')
+    assert not page.locator('dialog [data-go="staff"]').count()
+    page.keyboard.press("Escape")
+    page.click('footer [data-go="about"]')
     page.click('dialog [data-go="staff"]')
     assert "Краснолесье" in page.inner_text("dialog")
     assert "автоматически не анализируется" in page.inner_text("dialog")
@@ -379,7 +382,8 @@ def check_engine(page, engine):
     assert page.text_content("#locality") == "Уварово"
     assert page.locator("[data-locality]:visible").first.inner_text() == "Уварово"
     assert "Чистопрудненский" in page.inner_text("#heroPlaceTitle")
-    assert not page.locator("#placeGuidePhoto").is_visible()
+    assert page.locator("#placeGuidePhoto").is_visible()
+    assert "Нестерова" in page.inner_text("#guideCaption")
     page.click(".p-vert-card")
     assert "Чистопрудненский" in page.inner_text("dialog")
     assert page.locator('dialog [data-go="story0"]').count() == 1

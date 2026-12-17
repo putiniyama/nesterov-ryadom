@@ -13,6 +13,7 @@
     <script defer src="router.js"></script>
     <script defer src="report-map.js"></script>
     <script defer src="app.js"></script>
+    <script async fetchpriority="low" src="document-pages.js"></script>
   </head>
   <body>
     <a class="jump" href="#main">К содержанию</a>
@@ -61,7 +62,7 @@
               title="Выбрать населённый пункт"
             >
               <i data-icon="pin"></i>
-              <span id="locality">Весь округ</span>
+              <span id="locality">Все населённые пункты</span>
               <i data-icon="down"></i>
             </button>
 
@@ -106,18 +107,19 @@
             <button type="button" data-go="report">Обращения</button>
             <button type="button" data-go="news">Новости</button
             ><button type="button" data-go="head">Глава администрации</button>
-            <button type="button" data-go="visit">Гид по округу</button>
+            <button type="button" data-go="visit" aria-label="Гид по муниципальному округу">Гид</button>
           </nav>
 
           <form class="p-search" role="search" id="search">
             <input
               type="search"
-              id="query"
+              id="query" enterkeyhint="search"
               placeholder="Поиск по сайту, № 1526"
-              aria-label="Поиск по сайту округа"
+              aria-label="Поиск по сайту муниципального округа"
               autocomplete="off"
               maxlength="160"
             />
+            <div id="quickResults" hidden></div>
             <button type="submit" class="p-search-btn" aria-label="Найти">
               <i data-icon="search"></i>
             </button>
@@ -129,7 +131,14 @@
     <main id="main" tabindex="-1">
       <div class="net" role="status" hidden></div>
 
-      <section class="p-hero" aria-label="Главное в округе">
+      <div class="p-wrap" id="announcement" hidden>
+        <button type="button" class="event-notice" data-go="live">
+          <span>Видеоконференция · <time id="eventTime"></time></span>
+          <strong id="eventTitle"></strong>
+          <span id="eventAction"></span>
+        </button>
+      </div>
+      <section class="p-hero" aria-label="Главное в муниципальном округе">
         <div class="p-wrap">
           <div class="p-title-row">
             <h1>Портал Нестеровского муниципального округа</h1>
@@ -141,7 +150,7 @@
             data-go="place"
             title="Выбрать населённый пункт"
           >
-            <i data-icon="pin"></i><span data-locality>Весь округ</span
+            <i data-icon="pin"></i><span data-locality>Все населённые пункты</span
             ><i data-icon="down"></i>
           </button>
           <nav class="p-pills" aria-label="Быстрые переходы">
@@ -150,14 +159,14 @@
             <button type="button" data-go="report"><i data-icon="write"></i>Подать обращение</button>
             <button type="button" data-dept="дороги">Дороги и свет</button>
             <button type="button" data-go="live">Эфир главы</button>
-            <button type="button" data-go="visit">Гид по округу</button>
+            <button type="button" data-go="visit">Гид по муниципальному округу</button>
           </nav>
 
           <div class="p-bento">
             <button type="button" class="p-vert-card" data-go="visit">
               <span class="p-vert-copy">
                 <span class="p-cat-meta" id="placeGuideSpot"
-                  >Гид по округу · Токаревка</span
+                  >Гид по муниципальному округу · Токаревка</span
                 >
                 <strong id="placeGuideTitle"
                   >Железнодорожный мост у посёлка Токаревка</strong
@@ -171,11 +180,6 @@
                   ><i data-icon="arrow"></i
                 ></span>
               </span>
-              <span id="guideContact" hidden
-                >Управление культуры и туризма<br /><b
-                  >+7 (40144) 2-26-86</b
-                ></span
-              >
               <span class="p-vert-media">
                 <img
                   id="placeGuidePhoto"
@@ -184,6 +188,7 @@
                   width="768"
                   height="432"
                 />
+                <span id="guideCaption" hidden></span>
               </span>
             </button>
 
@@ -202,7 +207,7 @@
                     2026</span
                   >
                   <span class="p-lead-title">
-                    Какие территории вошли в программу благоустройства округа
+                    Какие территории вошли в программу благоустройства муниципального округа
                   </span>
                 </span>
               </button>
@@ -302,7 +307,7 @@
                   aria-label="Выбор населённого пункта"
                 >
                   <button type="button" data-place-chip="0" aria-pressed="true">
-                    Весь округ
+                    Все населённые пункты
                   </button>
                   <button
                     type="button"
@@ -340,6 +345,7 @@
                     Чистые Пруды
                   </button>
                 </div>
+                <div id="localActions" hidden></div>
                 <p class="p-place-hint" aria-live="polite" id="heroPlaceNote">
                   Документы и контакты отделов доступны без регистрации.
                 </p>
@@ -506,38 +512,38 @@
           </button>
 
           <div class="p-dir-cols">
-            <button class="p-dir-item" data-dept="дороги">
+            <a href="?department=1" class="p-dir-item" data-dept="дороги">
               <i data-icon="doc"></i>
               <span>ЖКХ, капитальный ремонт и дорожное хозяйство</span>
-            </button>
-            <button class="p-dir-item" data-dept="земел">
+            <i data-icon="right"></i></a>
+            <a href="?department=2" class="p-dir-item" data-dept="земел">
               <i data-icon="map"></i>
               <span>Земельные отношения и муниципальный контроль</span>
-            </button>
-            <button class="p-dir-item" data-dept="образован">
+            <i data-icon="right"></i></a>
+            <a href="?department=5" class="p-dir-item" data-dept="образован">
               <i data-icon="doc"></i>
               <span>Управление образования: школы и детские сады</span>
-            </button>
-            <button class="p-dir-item" data-dept="соцзащит">
+            <i data-icon="right"></i></a>
+            <a href="?department=4" class="p-dir-item" data-dept="соцзащит">
               <i data-icon="phone"></i>
               <span>Социальная защита, льготы и пособия</span>
-            </button>
-            <button class="p-dir-item" data-dept="архитектур">
+            <i data-icon="right"></i></a>
+            <a href="?department=6" class="p-dir-item" data-dept="архитектур">
               <i data-icon="doc"></i>
               <span>Архитектура, строительство и газификация</span>
-            </button>
-            <button class="p-dir-item" data-dept="туризм">
+            <i data-icon="right"></i></a>
+            <a href="?department=3" class="p-dir-item" data-dept="туризм">
               <i data-icon="map"></i>
               <span>Культура, молодёжная политика и туризм</span>
-            </button>
-            <button class="p-dir-item" data-dept="архив">
+            <i data-icon="right"></i></a>
+            <a href="?department=7" class="p-dir-item" data-dept="архив">
               <i data-icon="doc"></i>
               <span>Архивный отдел — справки и выписки</span>
-            </button>
-            <button class="p-dir-item" data-dept="загс">
+            <i data-icon="right"></i></a>
+            <a href="?department=8" class="p-dir-item" data-dept="загс">
               <i data-icon="write"></i>
-              <span>Отдел ЗАГС Нестеровского округа</span>
-            </button>
+              <span>Отдел ЗАГС Нестеровского муниципального округа</span>
+            <i data-icon="right"></i></a>
             <button class="p-dir-item" data-go="doc2">
               <i data-icon="doc"></i>
               <span>Постановление № 1441 · Безопасность на воде зимой</span>
@@ -554,9 +560,9 @@
 
       <section class="p-band-gray" aria-labelledby="placesTitle">
         <div class="p-wrap">
-          <div class="p-sec-head">
+          <div class="p-sec-head photo-heading">
             <h2 id="placesTitle">Нестеров в фотографиях</h2>
-            <button class="p-sec-link" data-go="visit">Гид по округу →</button>
+            <button class="p-sec-link" data-go="visit">Гид по муниципальному округу →</button>
           </div>
 
           <div class="p-places-grid">
@@ -667,7 +673,7 @@
             <button data-go="head">Глава администрации</button
             ><button data-go="news">Новости и извещения</button
             ><button data-go="live">Прямая линия</button>
-            <button data-go="visit">Гид по округу</button>
+            <button data-go="visit">Гид по муниципальному округу</button>
           </div>
 
           <div class="p-foot-col">
@@ -688,7 +694,7 @@
         <div class="p-foot-bottom">
           <button type="button" data-go="symbols" class="state-symbols">
             <img src="assets/flag.svg" alt="" width="30" height="20" />
-            Символика округа и России
+            Символика муниципального округа и России
           </button>
           <div class="p-foot-bottom-links">
             <button type="button" data-go="about">О прототипе</button>

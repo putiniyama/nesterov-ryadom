@@ -591,6 +591,7 @@ button:disabled {
 .adm-field input[type="password"],
 .adm-field input[type="search"],
 .adm-field input[type="date"],
+.adm-field input[type="datetime-local"],
 .adm-field input[type="url"],
 .adm-field select,
 .adm-field textarea,
@@ -2169,3 +2170,10 @@ html.dark .adm-att-transcript {
 .adm-recording small { font-size: .92rem; }
 .adm-field button[data-clear-field] { margin-top: 6px; justify-self: start; align-self: flex-start; }
 .adm-att-links { flex-wrap: wrap; }
+
+@media (max-width: 640px) {
+  .adm-field #bcScheduledAt { min-width: 0; font-size: 1rem; }
+  #broadcastForm .adm-field input:not([type="checkbox"]), #broadcastForm .adm-field select {
+    font-size: max(16px, 1rem);
+  }
+}

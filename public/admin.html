@@ -221,7 +221,7 @@
                 data-tab="guides"
                 tabindex="-1"
               >
-                <span>Гид по округу</span>
+                <span>Гид по муниципальному округу</span>
                 <span class="adm-tab-badge" id="tabGuidesCount">0</span>
               </button>
               <button
@@ -796,7 +796,7 @@
             </div>
           </section>
 
-          <!-- Вкладка 3: CMS Гид по округу -->
+          <!-- Вкладка 3: CMS Гид по муниципальному округу -->
           <section
             id="panel-guides"
             class="adm-panel"
@@ -806,7 +806,7 @@
           >
             <div class="adm-sec-head">
               <div>
-                <h2>Гид по округу</h2>
+                <h2>Гид по муниципальному округу</h2>
                 <p class="adm-sec-sub">
                   Карточки мест и достопримечательностей с привязкой к
                   населённому пункту. Основная карточка отображается на главной
@@ -1118,13 +1118,13 @@
                 id="broadcastEditorCard"
                 aria-labelledby="broadcastFormTitle"
               >
-                <h3 id="broadcastFormTitle">Настройки трансляции</h3>
+                <h3 id="broadcastFormTitle">Анонс и трансляция</h3>
                 <form id="broadcastForm" class="adm-form" novalidate>
                   <div class="adm-field">
                     <label for="bcStatus">Статус на главной</label>
                     <select id="bcStatus" name="status">
                       <option value="archive">Архив (на главной скрыт)</option>
-                      <option value="scheduled">Запланирован (только в «Эфирах»)</option>
+                      <option value="scheduled">Анонс видеоконференции на главной</option>
                       <option value="live">В эфире по внешней ссылке (на главной)</option>
                       <option value="hidden">Скрыть везде</option>
                     </select>
@@ -1149,22 +1149,22 @@
                       name="speaker"
                       type="text"
                       maxlength="200"
-                      placeholder="Алексей Владимирович Родин · глава администрации"
+                      placeholder="Алексей Владимирович Родин"
                     />
                   </div>
 
                   <div class="adm-field">
-                    <label for="bcScheduledAt">Дата, время и формат</label>
+                    <label for="bcScheduledAt">Дата и время встречи по Калининграду</label>
                     <input
                       id="bcScheduledAt"
                       name="scheduledAt"
-                      type="text"
-                      maxlength="200"
-                      placeholder="Например, 18 декабря 2026, 15:00 · прямой эфир"
+                      type="datetime-local"
+                      aria-describedby="bcScheduleHint"
                     />
                   </div>
 
                   <div class="adm-field">
+                    <p id="bcScheduleHint" class="adm-detail-meta" role="status"></p>
                     <label for="bcSummary">Темы и краткое описание</label>
                     <textarea
                       id="bcSummary"
@@ -1182,7 +1182,7 @@
                       name="streamUrl"
                       type="url"
                       maxlength="2000"
-                      placeholder="https://vkvideo.ru/... или https://telemost.yandex.ru/..."
+                      placeholder="https://telemost.yandex.ru/…"
                     />
                     <p class="adm-field-hint" id="bcUrlHint">
                       VK Видео, Rutube, OK (видео), YouTube и Jitsi откроются плеером по клику. Телемост, Контур.Толк, Сферум и записи постов — кнопкой перехода.
@@ -1196,7 +1196,7 @@
                       name="platformLabel"
                       type="text"
                       maxlength="80"
-                      placeholder="Например, VK Видео, Одноклассники, Яндекс Телемост"
+                      placeholder="Например, Яндекс Телемост"
                     />
                   </div>
 
@@ -1208,7 +1208,7 @@
                         type="checkbox"
                         checked
                       />
-                      <span>Принимать вопросы жителей к эфиру</span>
+                      <span>Принимать вопросы до начала видеоконференции</span>
                     </label>
                   </div>
 

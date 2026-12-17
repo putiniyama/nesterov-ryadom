@@ -79,7 +79,7 @@ def check(page, engine):
         fits(page)
         press("Escape")
         expect(jump).to_be_focused()
-    query = page.get_by_role("searchbox", name="Поиск по сайту округа")
+    query = page.get_by_role("searchbox", name="Поиск по сайту муниципального округа")
     for text in ("неизвестно999", "Яма на дороге"):
         query.fill(text)
         page.evaluate("scrollBy(0, document.querySelector('#query').getBoundingClientRect().top + 8)")

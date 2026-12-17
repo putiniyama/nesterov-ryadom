@@ -67,7 +67,7 @@ const placeGuides = [
   {
     title: "Железнодорожный мост у посёлка Токаревка",
     text: "Арочный мост начала XX века через реку Красную. Действующий ж/д путь; подход и доступность маршрута не проверялись.",
-    spot: "Гид по округу · Токаревка",
+    spot: "Гид по муниципальному округу · Токаревка",
     heroHint:
       "Документы и контакты отделов доступны без регистрации.",
     photo: "assets/tokarevka.jpg",
@@ -76,7 +76,7 @@ const placeGuides = [
   {
     title: "Исторический центр Нестерова",
     text: "Начните со сквера С. К. Нестерова, исторической застройки, пожарного депо и центра «ПлатФорма».",
-    spot: "г. Нестеров · центр округа",
+    spot: "г. Нестеров · центр муниципального округа",
     heroHint:
       "Приёмная на ул. Черняховского, 20 · +7 (40144) 2-22-35. Постановление № 1526 по домам и ЖКХ.",
     photo: "assets/photo-heritage.jpg",
@@ -92,7 +92,7 @@ const placeGuides = [
   {
     title: "Ясная Поляна",
     text: "Для прогулки по посёлку уточните расположение и доступность местных природных и исторических памятников.",
-    spot: "п. Ясная Поляна · юг округа",
+    spot: "п. Ясная Поляна · юг муниципального округа",
     heroHint:
       "Земельные вопросы — +7 (40144) 2-28-98. Благоустройство — постановление № 1495.",
   },
@@ -109,7 +109,7 @@ const placeGuides = [
   {
     title: "Литературный музей в посёлке Чистые Пруды",
     text: "Филиал КОИХМ в здании бывшей лютеранской кирхи и пасторском доме (ранее — музей К. Донелайтиса). Перед поездкой уточняйте режим работы и условия доступности.",
-    spot: "п. Чистые Пруды · Нестеровский округ",
+    spot: "п. Чистые Пруды · Нестеровский муниципальный округ",
     heroHint:
       "Музей: +7 (40144) 9-32-27 · Культура и туризм: +7 (40144) 2-26-86.",
   },
@@ -440,7 +440,7 @@ function openAuthDialog(previewKey = "") {
               " · " +
               escapeHtml(t.topic || "Заявка") +
               "</b><small>" +
-              escapeHtml(t.locality || "Весь округ") +
+              escapeHtml(localityLabel(t.locality || places[0])) +
               " · Код: " +
               escapeHtml(t.trackToken) +
               "</small></span>" +
@@ -462,7 +462,7 @@ function openAuthDialog(previewKey = "") {
         demoAuth.monoClass +
         '">' +
         escapeHtml(demoAuth.mono) +
-        "</span> <b>Житель округа (учебный профиль)</b></p>" +
+        "</span> <b>Житель муниципального округа</b></p>" +
         "<p>Способ входа: <b>" +
         escapeHtml(demoAuth.label) +
         "</b><br>Населённый пункт: <b>" +
@@ -909,7 +909,7 @@ function updateSquareUi(recording) {
     btn.innerHTML =
       svg("squareVideo") +
       "<span>" +
-      (recording ? "Остановить квадратик" : "Записать квадратик") +
+      (recording ? "Остановить запись" : "Записать видео") +
       "</span>";
   }
   if (flipBtn) flipBtn.disabled = recording || squareStarting;
@@ -1008,7 +1008,7 @@ function attachPendingVideo(file, opts = {}) {
   renderMediaQueue();
   if (resEl && apiReady) {
     resEl.textContent = isSquare
-      ? "Видеоквадратик добавлен во вложения."
+      ? "Видео добавлено во вложения."
       : "Видео добавлено во вложения.";
   }
   const prev = $("preview");
@@ -1016,7 +1016,7 @@ function attachPendingVideo(file, opts = {}) {
     prev.innerHTML =
       '<video controls playsinline preload="auto"' +
       (isSquare
-        ? ' class="is-square" aria-label="Предпросмотр видеоквадратика"'
+        ? ' class="is-square" aria-label="Предпросмотр видео"'
         : ' aria-label="Предпросмотр видео"') +
       '></video><div class="preview-actions"><button class="primary" data-go="save">Сохранить кадр в JPG</button><button data-go="del">Убрать видео</button></div>';
     const video = prev.firstChild;
@@ -1066,7 +1066,7 @@ async function toggleSquareRecording() {
   ) {
     if (status) {
       status.textContent =
-        "Запись видеоквадратика не поддерживается в этом браузере. Выберите готовое видео ниже.";
+        "Запись видео не поддерживается в этом браузере. Выберите готовое видео ниже.";
     }
     return;
   }
@@ -1108,7 +1108,7 @@ async function toggleSquareRecording() {
     liveVideo.autoplay = true;
     liveVideo.muted = true;
     liveVideo.playsInline = true;
-    liveVideo.setAttribute("aria-label", "Идёт запись видеоквадратика");
+    liveVideo.setAttribute("aria-label", "Идёт запись видео");
     liveVideo.srcObject = camStream;
     if (stage) {
       clearSquareStage();
@@ -1271,7 +1271,7 @@ async function toggleSquareRecording() {
       cleanupLocal();
       if (reqId === squareRequestId && $("squareStatus")) {
         $("squareStatus").textContent =
-          "Ошибка записи видеоквадратика. Попробуйте ещё раз или выберите файл ниже.";
+          "Ошибка записи видео. Попробуйте ещё раз или выберите файл ниже.";
       }
     };
     rec.onstop = () => {
@@ -1294,7 +1294,7 @@ async function toggleSquareRecording() {
       if (blob.size > 10 * 1024 * 1024) {
         if ($("squareStatus")) {
           $("squareStatus").textContent =
-            "Видеоквадратик получился слишком большим (" +
+            "Видео получилось слишком большим (" +
             fmtBytes(blob.size) +
             "). Запишите короче (до 10 МБ).";
         }
@@ -1310,7 +1310,7 @@ async function toggleSquareRecording() {
       attachPendingVideo(file, { isSquare: true, durationSec: dur, posterDataUrl });
       if ($("squareStatus")) {
         $("squareStatus").textContent =
-          "Видеоквадратик записан (" +
+          "Видео записано (" +
           fmtSec(dur) +
           ", " +
           fmtBytes(blob.size) +
@@ -1324,7 +1324,7 @@ async function toggleSquareRecording() {
     updateSquareUi(true);
     if ($("squareStatus")) {
       $("squareStatus").textContent =
-        "Идёт запись квадратика 1:1 (до " +
+        "Идёт запись видео 1:1 (до " +
         SQUARE_VIDEO_MAX_SEC +
         " сек" +
         (mutedFallback ? ", без звука" : "") +
@@ -1391,7 +1391,7 @@ function syncAllFileDrops() {
     "videoFileCta",
     vName,
     pendingMedia.video && pendingMedia.video.isSquare
-      ? "Выбрать видеофайл с устройства (заменит квадратик)"
+      ? "Выбрать видеофайл с устройства (заменит запись)"
       : "Выбрать видеофайл или перетащить сюда",
   );
 }
@@ -1522,7 +1522,7 @@ function renderMediaQueue() {
             ? fmtBytes(m.originalSizeBytes) + " → " + fmtBytes(m.sizeBytes)
             : fmtBytes(m.sizeBytes);
         const displayLabel =
-          k === "video" && m.isSquare ? "Видеоквадратик" : label;
+          k === "video" && m.isSquare ? "Видео 1:1" : label;
         const parts = [displayLabel];
         if (k === "video" && m.isSquare) parts.push("1:1");
         parts.push(sizeText);
@@ -1614,6 +1614,20 @@ function removePendingMedia(slot) {
 loadDemoSession();
 syncAuthUi();
 
+// Standardize legacy editorial text on display, preserving the original records and PDFs.
+function municipalText(text) {
+  return String(text || "")
+    .replaceAll("Нестеровский округ", "Нестеровский муниципальный округ")
+    .replaceAll("Нестеровского округа", "Нестеровского муниципального округа")
+    .replaceAll("Гид по округу", "Гид по муниципальному округу")
+    .replace(/(центр|юг|администрация|бюджета|парковок) округа/gi, "$1 муниципального округа")
+    .replaceAll("в округе на 14 октября", "в муниципальном округе на 14 октября");
+}
+
+function localityLabel(name) {
+  return name === places[0] ? "Все населённые пункты" : name;
+}
+
 function currentPlaceName() {
   return customPlace !== null ? extraSettlements[customPlace][0] : places[loc];
 }
@@ -1693,10 +1707,10 @@ function currentGuide() {
         ...fallback,
         title: primary.title || fallback.title,
         text: primary.summary || fallback.text,
-        spot: primary.spot || fallback.spot,
+        spot: municipalText(primary.spot || fallback.spot),
         heroHint: primary.heroHint || fallback.heroHint,
-        photo: primary.photo || "",
-        photoAlt: primary.photoAlt || primary.title || fallback.photoAlt || "",
+        photo: primary.photo || fallback.photo || "",
+        photoAlt: primary.photoAlt || fallback.photoAlt || primary.title || "",
         note: primary.note || "",
       };
     }
@@ -2017,8 +2031,23 @@ async function pollBroadcastStatus() {
     if (!res.ok) return;
     const data = await res.json().catch(() => null);
     if (data && data.broadcast && typeof data.broadcast === "object") {
-      broadcastConfig = { ...broadcastConfig, ...data.broadcast };
+      const previous = broadcastConfig;
+      broadcastConfig = { ...previous, ...data.broadcast };
       renderHomepageBroadcast();
+      if (d?.open && box.querySelector(".broadcast-details") && !studioViewer.active &&
+          (["status", "studioLive", "title", "scheduledAt", "questionsOpen", "summary", "streamUrl"]
+            .some(key => previous[key] !== broadcastConfig[key]) ||
+           Boolean($("bqText")) !== Boolean(hasAnnouncement(broadcastConfig) && broadcastConfig.questionsOpen))) {
+        const text = $("bqText")?.value;
+        const author = $("bqAuthor")?.value;
+        const locality = $("bqLocality")?.value;
+        go("live");
+        if (text && $("bqText") && previous.scheduledAt === broadcastConfig.scheduledAt) {
+          $("bqText").value = text;
+          $("bqAuthor").value = author;
+          $("bqLocality").value = locality;
+        }
+      }
     }
   } catch {}
 }
@@ -2027,6 +2056,19 @@ window.addEventListener("pagehide", () => {
   if (studioViewer.active) disconnectStudioViewer(true);
 });
 
+function hasAnnouncement(cfg) {
+  return cfg.status === "scheduled" && !cfg.studioLive && Boolean(cfg.title) &&
+    Date.parse(cfg.scheduledAt + ":00+02:00") > Date.now();
+}
+
+function meetingDate(value) {
+  if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(value)) return value;
+  return new Date(value + ":00+02:00").toLocaleString("ru-RU", {
+    timeZone: "Europe/Kaliningrad", day: "numeric", month: "long", year: "numeric",
+    hour: "2-digit", minute: "2-digit",
+  }) + " по Калининграду";
+}
+
 function renderHomepageBroadcast() {
   const band = $("liveBand");
   const card = $("liveCard");
@@ -2034,6 +2076,16 @@ function renderHomepageBroadcast() {
   const cfg = broadcastConfig;
   const isStudio = Boolean(cfg && cfg.studioLive);
   const status = isStudio ? "live" : cfg && cfg.status ? cfg.status : "archive";
+  const announced = hasAnnouncement(cfg);
+  if ($("announcement")) {
+    $("announcement").hidden = !announced;
+    if (announced) {
+      $("eventTime").dateTime = cfg.scheduledAt + ":00+02:00";
+      $("eventTime").textContent = meetingDate(cfg.scheduledAt);
+      $("eventTitle").textContent = cfg.title;
+      $("eventAction").textContent = cfg.questionsOpen ? "Подробнее и задать вопрос →" : "Подробнее →";
+    }
+  }
   const chiefBtn = $("chiefLiveBtn");
   if (chiefBtn) chiefBtn.classList.toggle("is-live", status === "live");
   // Показываем блок на главной ТОЛЬКО когда прямо сейчас идёт эфир
@@ -2258,8 +2310,7 @@ try {
   if (root.classList.contains("dark")) root.classList.remove("contrast");
 } catch {}
 
-const base = "https://admnesterov.ru/",
-  pub = base + "?page_id=12944";
+const base = "https://admnesterov.ru/";
 
 function ext(link, label) {
   return (
@@ -2338,7 +2389,7 @@ const docs = [
     "1407",
     "Меры поддержки волонтёров",
     "13 ноября 2026",
-    "В приложении перечислены меры поддержки, которые администрация округа предоставляет участникам добровольческой деятельности.",
+    "В приложении перечислены меры поддержки, которые администрация муниципального округа предоставляет участникам добровольческой деятельности.",
     "https://admnesterov.ru/?p=55920",
     "волонтер доброволь",
   ],
@@ -2346,7 +2397,7 @@ const docs = [
     "1224",
     "Начало отопительного сезона 2026–2027 годов",
     "13 октября 2026",
-    "Администрация установила дату начала отопительного сезона в округе на 14 октября 2026 года. В постановлении указана дата перехода на круглосуточное отопление.",
+    "Администрация установила дату начала отопительного сезона в муниципальном округе на 14 октября 2026 года. В постановлении указана дата перехода на круглосуточное отопление.",
     "https://admnesterov.ru/?p=55377",
     "отоплен отопительн теплоснабж батаре",
   ],
@@ -2408,7 +2459,7 @@ const people = [
     "Прямая линия с главой администрации",
     "Эфиры, видеоконференции и вопросы",
   ],
-  visit = ["visit", "Гид по округу", "Места для прогулок и поездок"];
+  visit = ["visit", "Гид по муниципальному округу", "Места для прогулок и поездок"];
 
 const departments = [
   [
@@ -2712,6 +2763,49 @@ const docRulesByNum = {
     /безопасност[а-я]*\s+на\s+вод/.test(topicNorm),
 };
 
+// Search in the browser. Keep the page number and the original text for verification.
+let pageCorpus;
+let cachedPhrase = "";
+let cachedMatches = new Map();
+function pageMatches(q) {
+  if (!window.portalPages) return new Map();
+  const phrase = normalizeText(q).replace(/\s+/g, " ").replace(/^[«"]|[»"]$/g, "");
+  if (phrase === cachedPhrase) return cachedMatches;
+  cachedMatches = new Map();
+  cachedPhrase = phrase;
+  // A decree number is more useful as an identifier than as a stray number in a table.
+  if (phrase.length < 3 || phrase.length > 160 || /^(?:№\s*)?\d+$/.test(phrase)) return cachedMatches;
+  if (!pageCorpus) {
+    pageCorpus = Object.entries(window.portalPages).map(([path, pages]) => ({
+      path, pages: pages.map(text => ({ text, normalized: normalizeText(text) })),
+    }));
+  }
+  const words = tokenize(phrase);
+  for (const {path, pages} of pageCorpus) {
+    const index = pages.findIndex(({normalized}) => normalized.includes(phrase));
+    if (index < 0) continue;
+    const page = pages[index];
+    const pos = page.normalized.indexOf(phrase);
+    const end = pos + phrase.length;
+    // Do not count short word fragments in unrelated names or numbers.
+    if (words.length === 1 && phrase.length < 5 && /[а-яa-z\d]/.test(page.normalized.charAt(pos - 1))) continue;
+    cachedMatches.set(path, {page: index + 1, text: page.text, pos, end});
+  }
+  return cachedMatches;
+}
+
+function pageExcerpt(path, q) {
+  const hit = pageMatches(q).get(path);
+  if (!hit) return "";
+  const {text, pos, end, page} = hit;
+  const start = Math.max(0, pos - 42);
+  return '<div class="pdf-match">' + (start ? "…" : "") +
+    escapeHtml(text.slice(start, pos)) + "<mark>" + escapeHtml(text.slice(pos, end)) +
+    "</mark>" + escapeHtml(text.slice(end, end + 64)) + (end + 64 < text.length ? "…" : "") +
+    '<a target="_blank" rel="noopener noreferrer" href="' + escapeHtml(safeLink(path)) + '#page=' + page +
+    '">Открыть PDF · стр. ' + page + svg("out") + "</a></div>";
+}
+
 function matchDocs(q, { partial = false } = {}) {
   const parsed = parseQuery(q);
   if (!parsed.rawNorm) return partial ? docs.map((_, i) => i) : [];
@@ -2731,7 +2825,9 @@ function matchDocs(q, { partial = false } = {}) {
       parsed.rawNorm.length >= 2 &&
       ((digits && num.includes(digits)) ||
         normalizeText(doc[1]).includes(parsed.rawNorm));
-    if (strictHit || partialHit) res.push(i);
+    const path = documentsByNumber[num]?.[0];
+    if (strictHit || partialHit || pageMatches(q).has(path) ||
+        (parsed.rawNorm.length >= 4 && normalizeText(doc[1] + " " + doc[3]).includes(parsed.rawNorm))) res.push(i);
   });
   return res;
 }
@@ -2813,14 +2909,14 @@ function matchReferenceDocs(q, { partial = false } = {}) {
       ) ||
         (parsed.rawWords.length === 1 &&
           tokenize(item.keywords).some((k) => k.startsWith(parsed.rawNorm))));
-    if (strictHit || partialHit) res.push(i);
+    if (strictHit || partialHit || pageMatches(q).has(item.pdfPath)) res.push(i);
   });
   return res;
 }
 
-function refDocRow(i) {
+function refDocRow(i, q = "") {
   const item = referenceDocs[i];
-  return row("ref" + i, item.title, item.subtitle + " · PDF, " + item.size);
+  return row("ref" + i, item.title, item.subtitle + " · PDF, " + item.size) + pageExcerpt(item.pdfPath, q);
 }
 
 function renderPdfLink(src, size, pages, downloadName) {
@@ -2913,7 +3009,7 @@ const docEvidence = {
   },
 };
 
-function searchDocCard(i) {
+function searchDocCard(i, q) {
   const [num, title, date, txt, link] = docs[i];
   const [, size, pages, pubDate] = Object.hasOwn(documentsByNumber, num)
     ? documentsByNumber[num]
@@ -2922,6 +3018,7 @@ function searchDocCard(i) {
   return (
     '<article class="search-doc">' +
     row("doc" + i, title, "Постановление № " + num + " · от " + date, "right", num) +
+    pageExcerpt(documentsByNumber[num]?.[0], q) +
     '<p class="search-doc-txt">' +
     escapeHtml(txt) +
     "</p>" +
@@ -3064,7 +3161,7 @@ function matchDept(q, { partial = false } = {}) {
       return true;
     }
     if (deptRules[idx] && deptRules[idx](parsed)) return true;
-    if (partial) {
+    if (partial || (!parsed.roadOrLight && norm.length >= 4)) {
       const nameNorm = normalizeText(name);
       if (nameNorm.includes(norm)) return true;
       if (
@@ -3094,41 +3191,66 @@ function sync() {
   const placeName = currentPlaceName();
   const isSpecific = customPlace !== null || loc > 0;
   document.querySelectorAll("#locality, [data-locality]").forEach((el) => {
-    el.textContent = placeName;
+    el.textContent = localityLabel(placeName);
     const trigger = el.closest("button");
     if (trigger)
       trigger.setAttribute(
         "aria-label",
-        "Выбрать населённый пункт. Сейчас выбран вариант «" + placeName + "»",
+        "Выбрать населённый пункт. Сейчас выбран вариант «" + localityLabel(placeName) + "»",
       );
   });
   if ($("near")) {
-    $("near").textContent = isSpecific ? placeName + " и округ" : "Жизнь округа";
+    $("near").textContent = isSpecific ? placeName + " и муниципальный округ" : "Жизнь муниципального округа";
   }
   const guide = currentGuide();
   if ($("tour")) {
     $("tour").textContent = isSpecific
-      ? "Гид по округу · " + placeName
-      : "Открыть гид по округу";
+      ? "Гид по муниципальному округу · " + placeName
+      : "Открыть гид по муниципальному округу";
   }
   if ($("placeGuideTitle")) $("placeGuideTitle").textContent = guide.title;
   if ($("placeGuideText")) $("placeGuideText").textContent = guide.text;
   if ($("placeGuideSpot")) $("placeGuideSpot").textContent = guide.spot;
   const placeImage = $("placeGuidePhoto");
   if (placeImage) {
-    // A guide without a matching photo shows the tourism contact instead.
-    placeImage.closest(".p-vert-media").hidden = !guide.photo;
-    const fallback = $("guideContact");
-    if (fallback) fallback.hidden = Boolean(guide.photo);
+    const fallback = placeGuides[1];
+    const src = guide.photo || fallback.photo;
+    if (placeImage.getAttribute("src") !== src) placeImage.src = src;
+    placeImage.alt = guide.photo ? guide.photoAlt : fallback.photoAlt;
+    if ($("guideCaption")) {
+      $("guideCaption").hidden = Boolean(guide.photo);
+      $("guideCaption").textContent = guide.photo ? "" : "На фото — центр Нестерова";
+    }
   }
-  if (placeImage && guide.photo) {
-    placeImage.src = guide.photo;
-    placeImage.alt = guide.photoAlt;
+  const actions = $("localActions");
+  if (actions) {
+    actions.hidden = !isSpecific;
+    actions.replaceChildren();
+    if (isSpecific) {
+      const story = findPublicationIndexById(guide.storyId);
+      const action = document.createElement("button");
+      action.dataset.go = "report";
+      action.textContent = "Обращение · " + placeName;
+      actions.append(action);
+      if (guide.divIdx !== undefined || loc === 5) {
+        const division = territorialDivisions[guide.divIdx ?? 2];
+        const tel = document.createElement("a");
+        tel.href = "tel:" + division[3];
+        tel.textContent = division[0] + " · " + division[4];
+        actions.append(tel);
+      }
+      if (story >= 0) {
+        const news = document.createElement("button");
+        news.dataset.go = "story" + story;
+        news.textContent = publications[story][3];
+        actions.append(news);
+      }
+    }
   }
   if ($("heroPlaceTitle"))
     $("heroPlaceTitle").textContent = isSpecific
       ? placeName + " · " + guide.spot.split("·").pop().trim()
-      : "Весь Нестеровский муниципальный округ";
+      : "Нестеровский муниципальный округ";
   if ($("heroPlaceNote")) $("heroPlaceNote").textContent = guide.heroHint;
   if ($("heroPlaceCta"))
     $("heroPlaceCta").textContent = isSpecific
@@ -3182,7 +3304,7 @@ const directoryIndex = [
   {
     letter: "Г",
     topic: "Культура, туризм и эфиры",
-    title: "Гид по округу: Нестеров, Краснолесье, Токаревка",
+    title: "Гид по муниципальному округу: Нестеров, Краснолесье, Токаревка",
     meta: "Места и маршруты",
     action: "Выбрать",
     go: "visit",
@@ -3222,7 +3344,7 @@ const directoryIndex = [
   {
     letter: "З",
     topic: "Образование и соцзащита",
-    title: "ЗАГС Нестеровского округа",
+    title: "ЗАГС Нестеровского муниципального округа",
     meta: "+7 (40144) 2-25-60",
     action: "Позвонить",
     href: "tel:+74014422560",
@@ -3255,14 +3377,14 @@ const directoryIndex = [
     letter: "О",
     topic: "Обращения и приём",
     title: "Обращение в администрацию — черновик и кадр из видео",
-    meta: "Подготовка текста и переход в приёмную",
+    meta: "Черновик обращения и вложения",
     action: "Подготовить",
     go: "report",
   },
   {
     letter: "П",
     topic: "Обращения и приём",
-    title: "Приёмная администрации округа",
+    title: "Приёмная администрации муниципального округа",
     meta: "ул. Черняховского, 20 · +7 (40144) 2-22-35",
     action: "Позвонить",
     href: "tel:+74014422235",
@@ -3271,7 +3393,7 @@ const directoryIndex = [
     letter: "П",
     topic: "Документы и безопасность",
     title: "Постановление № 1526 — управляющие организации",
-    meta: "1 декабря 2026 · Администрация округа",
+    meta: "1 декабря 2026 · Администрация муниципального округа",
     action: "Открыть",
     go: "doc0",
   },
@@ -3417,7 +3539,7 @@ function initVariantBIndex() {
       }
     } else {
       indexHeading.textContent = "Темы";
-      indexSub.textContent = "Жизненные разделы округа";
+      indexSub.textContent = "Жизненные разделы муниципального округа";
       indexList.innerHTML = topics
         .map((t) => {
           const rows = directoryIndex.filter((x) => x.topic === t);
@@ -3462,6 +3584,15 @@ function initVariantBIndex() {
   render();
 }
 
+function showDepartment(index) {
+  if (!/^\d+$/.test(index) || !departments[index]) return;
+  const dept = departments[index];
+  const linked = docs.flatMap((doc, i) => getDocDept(doc[0]) === dept ? [docCatalogEntry(i)] : []);
+  show("Контакты отдела", '<div id="phones">' + contact(dept) + '</div>' +
+    (linked.length ? "<h3>Документы по теме</h3>" + cards(linked) : "") +
+    cards([report, ["people", "Все отделы"]]));
+}
+
 function directory(initialQuery = "") {
   const extraDirHtml =
     '<div class="dir-details-body">' +
@@ -3500,7 +3631,7 @@ function directory(initialQuery = "") {
 
   show(
     "Контакты отделов",
-    '<label for="dept">Отдел или тема</label><input id="dept" type="search" placeholder="Например, дороги"><p class="note">Администрация · Нестеров, ул. Черняховского, 20 · факс +7 (40144) 2-22-55 · admnesterov@gov39.ru</p><p id="deptStatus" class="sub" role="status"></p><div id="phones">' +
+    '<label for="dept">Отдел или тема</label><input id="dept" type="search" placeholder="Например, дороги"><p id="deptStatus" class="sub" role="status"></p><div id="phones">' +
       departments.map(contact).join("") +
       "</div>" +
       row("reception", "График личного приёма", "1-й и 3-й вторник с 14:00 · запись 2-12-35") +
@@ -3663,7 +3794,7 @@ function reportForm(prefillQuery = "") {
         '"' +
         (name === selectedPlace ? " selected" : "") +
         ">" +
-        escapeHtml(name) +
+        escapeHtml(localityLabel(name)) +
         "</option>",
     )
     .join("");
@@ -3671,9 +3802,6 @@ function reportForm(prefillQuery = "") {
   show(
     "Подать обращение",
     (transferNotice ? '<p id="transferNotice" role="status">' + escapeHtml(transferNotice) + '</p>' : "") +
-      '<div class="official-reception">' + ext(pub, "Открыть интернет-приёмную администрации") +
-      '<p class="note">Официальное обращение подаётся на сайте администрации. Здесь можно подготовить текст и скопировать его в форму приёмной.</p></div>' +
-      '<h3>Черновик обращения</h3>' +
       (!apiReady
         ? '<p class="note">Черновик хранится только до обновления страницы и никуда не отправляется.</p>'
         : "") +
@@ -3736,15 +3864,15 @@ function reportForm(prefillQuery = "") {
       '<div id="voiceStatus" role="status" class="sub"></div>' +
       "</div>" +
       '<div class="media-section">' +
-      "<h4>Видео и видеоквадратик</h4>" +
+      "<h4>Видео</h4>" +
       '<p class="note" id="filehint">' +
       (apiReady
-        ? "Запишите квадратик 1:1 (до 45 сек) с камеры или выберите готовый ролик MP4, WebM, MOV до 10 МБ. К заявке можно прикрепить один ролик."
-        : "Видео и квадратик остаются на устройстве. Можно скачать файл или сохранить кадр в JPG.") +
+        ? "Запишите видео в формате 1:1 (до 45 сек) с камеры или выберите готовый ролик MP4, WebM, MOV до 10 МБ. К заявке можно прикрепить один ролик."
+        : "Видео остаётся на устройстве. Можно скачать файл или сохранить кадр в JPG.") +
       "</p>" +
       '<div class="voice-row square-row"><button type="button" class="secondary" id="squareBtn" data-go="toggleSquare">' +
       svg("squareVideo") +
-      '<span>Записать квадратик</span></button><button type="button" class="secondary square-flip-btn" id="squareFlipBtn" data-go="flipSquareCam">' +
+      '<span>Записать видео</span></button><button type="button" class="secondary square-flip-btn" id="squareFlipBtn" data-go="flipSquareCam">' +
       svg("camera") +
       '<span id="squareFlipLbl">' +
       (squareFacing === "environment" ? "Камера: основная" : "Камера: передняя") +
@@ -3784,8 +3912,7 @@ function reportForm(prefillQuery = "") {
           "</div></details></section>"
         : "") +
       row("reception", "График личного приёма", "1-й и 3-й вторник с 14:00") +
-      row("people", "Связаться по телефону") +
-      row("staff", "Карточка для сотрудника", "Пример распределения"),
+      row("people", "Связаться по телефону"),
   );
   if ($("reportLocality")) {
     $("reportLocality").onchange = (e) => {
@@ -4018,7 +4145,7 @@ async function copyText() {
   const note = $("notice");
   try {
     await navigator.clipboard.writeText(draft);
-    note.textContent = "Скопировано. Теперь вставьте текст в форму приёмной.";
+    note.textContent = "Текст скопирован.";
   } catch {
     if ($("draft")) $("draft").select();
     note.textContent = "Текст выделен. Выберите «Копировать» на устройстве.";
@@ -4046,11 +4173,12 @@ function list(q) {
   let html = "";
   if (docMatches.length) {
     html +=
-      "<h3>Постановления</h3>" + cards(docMatches.map(docCatalogEntry));
+      "<h3>Постановления</h3>" + docMatches.map(i =>
+        row(...docCatalogEntry(i)) + pageExcerpt(documentsByNumber[docs[i][0]]?.[0], q)).join("");
   }
   if (refMatches.length) {
     html +=
-      "<h3>Устав, бюджет и бланки</h3>" + refMatches.map(refDocRow).join("");
+      "<h3>Устав, бюджет и бланки</h3>" + refMatches.map(i => refDocRow(i, q)).join("");
   }
   return html;
 }
@@ -4060,16 +4188,44 @@ function clearVideoUrl() {
   url = "";
 }
 
+let savedScroll = null;
+function resizePanel() {
+  if (!d?.open) return;
+  const viewport = window.visualViewport;
+  const normal = viewport && viewport.scale === 1;
+  d.style.setProperty("--visible-height", (normal ? viewport.height : innerHeight) + "px");
+  d.style.setProperty("--visible-top", (normal ? viewport.offsetTop : 0) + "px");
+}
+window.addEventListener("resize", resizePanel);
+window.visualViewport?.addEventListener("resize", resizePanel);
+window.visualViewport?.addEventListener("scroll", resizePanel);
+
+function revealResults(el) {
+  if (!el || typeof el.animate !== "function" || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  el.getAnimations().forEach(animation => animation.cancel());
+  el.animate([{ opacity: 0.55, transform: "translateY(5px)" },
+              { opacity: 1, transform: "translateY(0)" }],
+             { duration: 165, easing: "ease-out" });
+}
+
 if (d) {
   d.onclose = () => {
     if (!d.open) {
       const current = new URL(location.href);
-      if (current.searchParams.has("section") || current.searchParams.has("document")) {
+      if (current.searchParams.has("section") || current.searchParams.has("document") || current.searchParams.has("department")) {
+        current.searchParams.delete("department");
         current.searchParams.delete("section");
         current.searchParams.delete("document");
         history.replaceState(history.state, "", current.href);
       }
-      document.body.style.paddingRight = "";
+      if (savedScroll) {
+        const { x, y, anchor, top } = savedScroll;
+        savedScroll = null;
+        root.classList.remove("panel-open");
+        document.body.style.removeProperty("--freeze-offset");
+        const delta = anchor?.isConnected ? anchor.getBoundingClientRect().top + window.scrollY - y - top : 0;
+        window.scrollTo({ left: x, top: y + delta, behavior: "instant" });
+      }
       clearVideoUrl();
       stopVoiceRecording(true);
       stopSquareRecording(true);
@@ -4086,9 +4242,8 @@ if (d) {
       const active = document.activeElement;
       if (trigger?.isConnected && (!active || active === document.body || active === trigger)) {
         if (active !== trigger) trigger.focus({ preventScroll: true });
-        const rect = trigger.getBoundingClientRect();
-        if (rect.top < 4 || rect.bottom > innerHeight - 4)
-          trigger.scrollIntoView({ block: "center" });
+        if (trigger === $("query") && trigger.matches(":focus-visible"))
+          trigger.scrollIntoView({ block: "nearest", behavior: "instant" });
       }
     }
   };
@@ -4124,16 +4279,18 @@ function show(t, content) {
   if (intro) $("title").setAttribute("aria-describedby", intro.id);
   else $("title").removeAttribute("aria-describedby");
   if (!d.open) {
-    const probe = document.querySelector("header") || document.body;
-    const wBefore = probe.getBoundingClientRect().width;
-    const sbwBefore = Math.max(0, window.innerWidth - root.clientWidth);
+    const anchor = lastDialogTrigger?.closest("[data-go=place]");
+    if (!savedScroll) {
+      savedScroll = { x: scrollX, y: scrollY, anchor, top: anchor?.getBoundingClientRect().top };
+      document.body.style.setProperty("--freeze-offset", -scrollY + "px");
+      root.classList.add("panel-open");
+    }
     d.showModal();
-    const wAfter = probe.getBoundingClientRect().width;
-    const sbwAfter = Math.max(0, window.innerWidth - root.clientWidth);
-    const delta = Math.max(wAfter - wBefore, sbwBefore - sbwAfter);
-    document.body.style.paddingRight =
-      delta > 0.5 ? Math.round(delta * 100) / 100 + "px" : "";
   }
+  d.classList.toggle("search-panel", !!box.querySelector("#filter, #term, #dept, #placeFilter"));
+  resizePanel();
+  box.getAnimations().forEach(animation => animation.cancel());
+  revealResults($("docsList") || $("phones") || box);
   d.scrollTop = 0;
   if (box) box.scrollTop = 0;
   $("title").focus({ preventScroll: true });
@@ -4502,7 +4659,7 @@ function staffDemo(statusMsg = "") {
       ? "п. " + currentPlaceName()
       : loc
         ? places[loc]
-        : "Весь округ (не уточнён)"
+        : "Населённый пункт не указан"
     : "п. Краснолесье (учебный пример)";
   const mergeText =
     staffState.mergeStatus === "linked"
@@ -4633,7 +4790,7 @@ const publications = [
     "55940",
     "30 ноября 2026",
     "Транспорт",
-    "Реестр общедоступных парковок округа",
+    "Реестр общедоступных парковок муниципального округа",
     "На сайте администрации опубликован реестр парковок общего пользования за 2026 год. Таблицу можно скачать на странице публикации.",
     "парков стоянк транспорт",
   ],
@@ -4673,7 +4830,7 @@ const publications = [
     "55840",
     "23 ноября 2026",
     "Общественные слушания",
-    "Проект бюджета округа на 2027 год",
+    "Проект бюджета муниципального округа на 2027 год",
     "Администрация опубликовала оповещение о публичных слушаниях по проекту бюджета на 2027 год и плановый период 2028 и 2029 годов.",
     "55840 бюджет слушан публичн проект 2027 2028 2029 оповещен",
   ],
@@ -4849,6 +5006,10 @@ function matchPublications(q, excludeDoc0, excludeDoc1 = false) {
     const postId = String(post[0] ?? "");
     if (postId === "55975" && excludeDoc0 && !hasAnyExact(parsed.topicWords, ["55975"])) return;
     if (postId === "55947" && excludeDoc1 && !hasAnyExact(parsed.topicWords, ["55947"])) return;
+    if (parsed.rawNorm.length >= 4 && normalizeText(post[3] + " " + post[4]).includes(parsed.rawNorm)) {
+      res.push([post, i]);
+      return;
+    }
     if (Object.hasOwn(publicationRulesById, postId)) {
       if (publicationRulesById[postId](parsed.topicNorm, parsed.topicWords, parsed)) {
         res.push([post, i]);
@@ -4879,6 +5040,7 @@ function newsRow(item, index) {
   );
 }
 function go(k, photoIndex, docNum = "") {
+  if (/^department\d+$/.test(k)) return showDepartment(k.slice(10));
   if (/^story[0-9]+$/.test(k)) {
     const item = publications[Number(k.slice(5))];
     if (!item) return;
@@ -4974,7 +5136,6 @@ function go(k, photoIndex, docNum = "") {
         (ev ? "<br><small>" + escapeHtml(ev.limit) + "</small>" : "") +
         "</div>" +
         downloadDocument(numKey) +
-        ext(link, "На сайте администрации") +
         (linkedDept ? contact(linkedDept) : "") +
         cards([
           people,
@@ -5037,7 +5198,7 @@ function go(k, photoIndex, docNum = "") {
               .map((x, i) =>
                 row(
                   (fromGuide ? "guideLoc" : "loc") + i,
-                  x,
+                  localityLabel(x),
                   customPlace === null && loc === i ? "Выбрано" : "",
                   customPlace === null && loc === i ? "check" : "right",
                 ),
@@ -5087,14 +5248,14 @@ function go(k, photoIndex, docNum = "") {
       };
       show(
         "Населённый пункт",
-        "<p>Выберите город или посёлок округа.</p>" +
+        "<p>Выбранный населённый пункт появится в обращении и вопросе к эфиру. На главной изменятся гид и местные контакты.</p>" +
           '<label for="placeFilter">Найти посёлок или теротдел</label>' +
           '<input id="placeFilter" type="search" placeholder="Например, Уварово или Пригородное">' +
           '<p id="placeStatus" class="sub" role="status"></p>' +
           '<div id="placeList">' +
           renderPlaceRows("") +
           "</div>" +
-          '<details class="source-check"><summary>Другие посёлки округа</summary>' +
+          '<details class="source-check"><summary>Другие населённые пункты</summary>' +
           territorialDivisions
             .map(([divName, , address, , phoneDisp], divIdx) => {
               const items = extraSettlements
@@ -5130,7 +5291,7 @@ function go(k, photoIndex, docNum = "") {
         const html = renderPlaceRows(val);
         $("placeList").innerHTML =
           html ||
-          "<p>Такого населённого пункта в перечне округа не найдено. Выберите «Весь округ».</p>";
+          "<p>Такого населённого пункта в перечне муниципального округа не найдено. Выберите «Все населённые пункты».</p>";
         const count = $("placeList").querySelectorAll("button.row").length;
         $("placeStatus").textContent = val
           ? count
@@ -5196,7 +5357,7 @@ function go(k, photoIndex, docNum = "") {
               : "Вход (учебный)",
             "Госуслуги и MAX",
           ],
-          ["place", currentPlaceName(), "Выбрать населённый пункт"],
+          ["place", localityLabel(currentPlaceName()), "Выбрать населённый пункт"],
           ["news", "Новости и извещения"],
           [
             "head",
@@ -5241,16 +5402,25 @@ function go(k, photoIndex, docNum = "") {
     case "docs":
       show(
         "Документы",
-        '<label for="filter">Номер или тема</label><input id="filter" type="search" placeholder="Например, 1526 или отопление"><p id="docsStatus" class="sub" role="status"></p><div id="docsList">' +
+        '<label for="filter">Номер или тема</label><input id="filter" type="search" autocomplete="off" enterkeyhint="search" maxlength="160" placeholder="Номер, тема или текст документа"><p id="docsStatus" class="sub" role="status"></p><div id="docsList">' +
           list("") +
           "</div>",
       );
+      $("filter").onkeydown = (e) => {
+        if (e.key !== "Enter") return;
+        e.preventDefault();
+        $("filter").blur();
+        $("docsList").querySelector("button")?.focus({ preventScroll: true });
+      };
       $("filter").oninput = (e) => {
+        box.scrollTop = 0;
+        d.scrollTop = 0;
         const val = e.target.value.trim();
         const count =
           matchDocs(val, { partial: true }).length +
           matchReferenceDocs(val, { partial: true }).length;
-        $("docsList").innerHTML = list(val) || "<p>Совпадений нет.</p>";
+        $("docsList").innerHTML = list(val);
+        revealResults($("docsList"));
         $("docsStatus").textContent = val
           ? count
             ? "Найдено документов: " + count
@@ -5373,7 +5543,7 @@ function go(k, photoIndex, docNum = "") {
       const cfg = broadcastConfig;
       const isStudio = Boolean(cfg && cfg.studioLive);
       const status = isStudio ? "live" : cfg.status;
-      const visible = isStudio || (status !== "hidden" && Boolean(cfg.title || cfg.streamUrl));
+      const visible = isStudio || (status !== "hidden" && (status !== "scheduled" || hasAnnouncement(cfg)) && Boolean(cfg.title || cfg.streamUrl));
       const streamUrl = visible ? safeLink(cfg.streamUrl) : "";
       const hasUrl = streamUrl && streamUrl !== "#" && streamUrl.startsWith("https://");
       const embed = !isStudio && hasUrl ? resolveBroadcastEmbed(streamUrl) : null;
@@ -5413,13 +5583,13 @@ function go(k, photoIndex, docNum = "") {
             '"' +
             (name === selectedPlace ? " selected" : "") +
             ">" +
-            escapeHtml(name) +
+            escapeHtml(localityLabel(name)) +
             "</option>",
         )
         .join("");
 
       const questionFormHtml =
-        apiReady && cfg.questionsOpen !== false
+        apiReady && hasAnnouncement(cfg) && cfg.questionsOpen === true
           ? '<section class="search-block search-appeal" style="margin-top:18px">' +
             '<h3 class="search-label">Задать вопрос к эфиру</h3>' +
             '<label for="bqLocality">Населённый пункт</label>' +
@@ -5444,7 +5614,7 @@ function go(k, photoIndex, docNum = "") {
           '">' +
           escapeHtml(broadcastStatusLabel(status)) +
           "</span>" +
-          (cfg.scheduledAt ? '<p class="sub">' + escapeHtml(cfg.scheduledAt) + "</p>" : "") +
+          (cfg.scheduledAt ? '<p class="sub">' + escapeHtml(meetingDate(cfg.scheduledAt)) + "</p>" : "") +
           "<h3>" +
           escapeHtml(cfg.title || "Прямая линия с Алексеем Родиным") +
           "</h3>" +
@@ -5456,7 +5626,7 @@ function go(k, photoIndex, docNum = "") {
                 streamUrl,
                 status === "live" ? "Подключиться к эфиру" : status === "scheduled" ? "Открыть страницу эфира" : "Смотреть запись",
               )
-            : "") : '<p class="note">Сейчас нет запланированных эфиров.</p>') +
+            : "") : '<p class="note">Сейчас нет запланированных эфиров. Задать вопрос можно будет после публикации анонса.</p>') +
           (archive ? "<h3>Записи эфиров</h3>" + archive : "") +
           "</div>" +
           questionFormHtml +
@@ -5507,7 +5677,7 @@ function go(k, photoIndex, docNum = "") {
               '<div class="info"><b>Вопрос принят (#' +
               escapeHtml(String(data.id)) +
               ")</b><br>Населённый пункт: " +
-              escapeHtml(data.locality || "Весь округ") +
+              escapeHtml(localityLabel(data.locality || places[0])) +
               ".</div>";
           } catch {
             out.innerHTML =
@@ -5531,7 +5701,7 @@ function go(k, photoIndex, docNum = "") {
           escapeHtml(card.querySelector(".p-place-body span").textContent) +
           "</p>" +
           contact(departments[3]) +
-          row("visit", "Гид по округу"),
+          row("visit", "Гид по муниципальному округу"),
       );
     }
     case "walk":
@@ -5546,18 +5716,15 @@ function go(k, photoIndex, docNum = "") {
           "<li><b>Пожарное депо с башней-каланчой (ул. Загородная, 1)</b> — узнаваемый исторический ориентир Нестерова (наружный осмотр).<small>Покрытие тротуаров и наличие мест отдыха по пути не проверены.</small></li>" +
           "</ol>" +
           contact(departments[3]) +
-          row("visit", "Вернуться в гид по округу"),
+          row("visit", "Вернуться в гид по муниципальному округу"),
       );
     case "visit": {
       const guide = currentGuide();
       const placeName = currentPlaceName();
-      const image = guide.photo
-        ? '<img class="guide-photo" src="' +
-          escapeHtml(safeAssetSrc(guide.photo)) +
-          '" alt="' +
-          escapeHtml(guide.photoAlt) +
-          '">'
-        : "";
+      const picture = guide.photo ? guide : placeGuides[1];
+      const image = '<img class="guide-photo" src="' +
+        escapeHtml(safeAssetSrc(picture.photo)) + '" alt="' + escapeHtml(picture.photoAlt) + '">' +
+        (guide.photo ? "" : '<p class="note">На фото — центр Нестерова</p>');
       let guideNote =
         guide.note ||
         "Перед поездкой уточните часы работы и доступность маршрута для людей на колясках.";
@@ -5619,7 +5786,7 @@ function go(k, photoIndex, docNum = "") {
         extraItems.length > 0
           ? "<h3>" +
             (placeName === places[0]
-              ? "Дополнительные места округа"
+              ? "Другие места муниципального округа"
               : "Ещё в разделе «" + escapeHtml(placeName) + "»") +
             "</h3>" +
             extraItems
@@ -5654,7 +5821,7 @@ function go(k, photoIndex, docNum = "") {
               .join("")
           : "";
       return show(
-        "Гид по округу",
+        "Гид по муниципальному округу",
         '<p class="sub">' +
           escapeHtml(placeName) +
           "</p><h3>" +
@@ -5678,7 +5845,9 @@ function go(k, photoIndex, docNum = "") {
 document.addEventListener("click", (e) => {
   const chip = e.target.closest("[data-place-chip]");
   if (chip) {
+    const top = chip.getBoundingClientRect().top;
     selectPlace(Number(chip.dataset.placeChip), false);
+    window.scrollBy({ top: chip.getBoundingClientRect().top - top, behavior: "instant" });
     return;
   }
   const qfill = e.target.closest("[data-qfill]");
@@ -5690,13 +5859,21 @@ document.addEventListener("click", (e) => {
   const dbtn = e.target.closest("[data-dept]");
   if (dbtn) {
     if (d && !d.open) lastDialogTrigger = dbtn;
-    directory(dbtn.dataset.dept);
+    if (dbtn.matches("a[href]")) {
+      if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      showDepartment(new URL(dbtn.href).searchParams.get("department"));
+    } else directory(dbtn.dataset.dept);
     return;
   }
   const b = e.target.closest("[data-go], [data-jump]");
   if (b && b.matches("input")) return;
   if (b) {
     if (d && !d.open && !d.contains(b)) lastDialogTrigger = b;
+    if (b.closest("#quickResults")) {
+      lastDialogTrigger = $("query");
+      $("quickResults").hidden = true;
+    }
     go(b.dataset.go || b.dataset.jump, b.dataset.photo, b.dataset.docNum);
   }
   else if (d && e.target === d) {
@@ -5712,13 +5889,47 @@ document.addEventListener("click", (e) => {
   }
 });
 
+function updateQuickResults() {
+  const results = $("quickResults");
+  if (!results) return;
+  const q = $("query").value.trim();
+  results.hidden = true;
+  if (q.length < 2 || d?.open || document.activeElement !== $("query")) return;
+  const items = matchDocs(q, {partial:true}).slice(0, 2).map(i => row(...docCatalogEntry(i)));
+  const refs = matchReferenceDocs(q, {partial:true});
+  if (refs.length) items.push(row("ref" + refs[0], referenceDocs[refs[0]].title));
+  const department = matchDept(q, {partial:true})[0];
+  if (department) items.push(row("department" + departments.indexOf(department), department[0]));
+  const story = matchPublications(q, false, false)[0];
+  if (story) items.push(newsRow(...story));
+  if (!items.length) return;
+  results.innerHTML = items.slice(0, 3).join("") +
+    '<button class="all-results" type="submit">Все результаты поиска</button>';
+  results.hidden = false;
+}
+if ($("quickResults")) {
+  const hide = () => { $("quickResults").hidden = true; };
+  $("query").addEventListener("input", updateQuickResults);
+  $("search").addEventListener("keydown", e => { if (e.key === "Escape") hide(); });
+  // In WebKit a tap can blur the input before the button receives its click.
+  document.addEventListener("focusin", e => { if (!$("search").contains(e.target)) hide(); });
+  document.addEventListener("pointerdown", e => { if (!$("search").contains(e.target)) hide(); });
+}
+window.addEventListener("portal-pages-ready", () => {
+  if ($("filter")?.value) $("filter").dispatchEvent(new Event("input"));
+  else if ($("term") && lastSearchQuery && box.scrollTop === 0 &&
+           document.activeElement === $("title") && pageMatches(lastSearchQuery).size)
+    $("search").requestSubmit();
+  else updateQuickResults();
+});
 if ($("search")) {
   $("search").onsubmit = (e) => {
     e.preventDefault();
+    if ($("quickResults")) $("quickResults").hidden = true;
     const rawQuery = $("query").value.replace(/\s+/g, " ").trim();
     const q = normalizeText(rawQuery);
     lastSearchQuery = rawQuery;
-    lastDialogTrigger = $("query");
+    if (!d.open) lastDialogTrigger = $("query");
     let out = "";
     let summary = "Введите запрос на главной или выберите раздел.";
     if (!q) {
@@ -5770,7 +5981,7 @@ if ($("search")) {
         ]);
       }
       if (hasAnyStem(topicWords, ["символ", "герб", "флаг"])) {
-        extraRows.push(["symbols", "Символика округа и России"]);
+        extraRows.push(["symbols", "Символика муниципального округа и России"]);
       }
       if (hasAnyStem(topicWords, ["новост", "извещен", "публикац"])) {
         extraRows.push(["news", "Новости и извещения"]);
@@ -5893,7 +6104,7 @@ if ($("search")) {
               ? "Подходящий документ"
               : "Подходящие документы") +
             "</h3>" +
-            matchedDocs.map(searchDocCard).join("") +
+            matchedDocs.map(i => searchDocCard(i, rawQuery)).join("") +
             "</section>";
         } else if (matchedDepts.length > 0 && matchedRefDocs.length === 0) {
           out +=
@@ -5903,7 +6114,7 @@ if ($("search")) {
         if (matchedRefDocs.length > 0) {
           out +=
             '<section class="search-block"><h3 class="search-label">Устав, бюджет и бланки</h3>' +
-            matchedRefDocs.map(refDocRow).join("") +
+            matchedRefDocs.map(i => refDocRow(i, rawQuery)).join("") +
             "</section>";
         }
 
@@ -6055,7 +6266,7 @@ async function submitDemoReport() {
     return;
   }
   if (squareRecorder && squareRecorder.state === "recording") {
-    out.textContent = "Сначала остановите запись видеоквадратика.";
+    out.textContent = "Сначала остановите запись видео.";
     if ($("squareBtn")) $("squareBtn").focus();
     return;
   }
@@ -6076,7 +6287,7 @@ async function submitDemoReport() {
       text = "Голосовое обращение (см. аудиовложение).";
     } else if (media.video && !text) {
       text = media.video.isSquare
-        ? "Видеоквадратик (см. видео)."
+        ? "Видеообращение (см. вложение)."
         : "Видеообращение (см. видео).";
     } else {
       out.textContent = "Опишите ситуацию подробнее (не менее 5 символов).";
@@ -6462,7 +6673,7 @@ async function hydrateFromApi() {
           const docDate = String(item.docDate ?? "");
           docs[idx][1] = title;
           docs[idx][2] = docDate;
-          docs[idx][3] = String(item.summary ?? "");
+          docs[idx][3] = municipalText(item.summary);
           docs[idx][4] = String(item.sourceUrl ?? "");
           if (
             numKey &&
@@ -6504,8 +6715,8 @@ async function hydrateFromApi() {
           idStr,
           String(item.pubDate ?? ""),
           String(item.category ?? ""),
-          String(item.title ?? ""),
-          String(item.summary ?? ""),
+          municipalText(item.title),
+          municipalText(item.summary),
           String(item.keywords ?? ""),
         ];
         if (CANONICAL_PUBLICATION_IDS.includes(idStr)) {
@@ -6566,7 +6777,8 @@ function openPublicSection() {
   const section = params.get("section");
   const docParam = (params.get("document") || "").trim();
   const index = findDocIndexByNum(docParam);
-  if (index >= 0) go("doc" + index, undefined, docParam);
+  if (params.has("department")) showDepartment(params.get("department"));
+  else if (index >= 0) go("doc" + index, undefined, docParam);
   else if (["docs", "people", "report"].includes(section)) go(section);
 }
 openPublicSection();
@@ -6579,7 +6791,7 @@ const citySlides = [
     tag: "Современный Нестеров",
     title: "Школа креативных индустрий",
     note: "Творческое образование для подростков в Нестерове",
-    cta: "Эфиры и жизнь округа",
+    cta: "Эфиры и жизнь муниципального округа",
     go: "live",
   },
   {
@@ -6588,7 +6800,7 @@ const citySlides = [
     tag: "Символ города",
     title: "Пожарное депо с башней-каланчой",
     note: "Ул. Загородная, 1 · исторический ориентир Нестерова",
-    cta: "Открыть гид по округу",
+    cta: "Открыть гид по муниципальному округу",
     go: "visit",
   },
   {

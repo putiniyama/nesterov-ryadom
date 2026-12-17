@@ -943,6 +943,8 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
                 )
                 return
             body = self._read_json_body()
+            if self.server.signaling.status_snapshot()[0]:
+                raise ConflictError("Видеоконференция уже началась. Приём вопросов закрыт.")
             created_q = self.server.db.create_broadcast_question(
                 question=body.get("question", ""),
                 locality=body.get("locality", "Весь округ"),
@@ -1440,6 +1442,7 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
         out["studioViewers"] = studio_viewers
         out["studioSessionId"] = session_id if studio_live else ""
         if studio_live:
+            out["questionsOpen"] = False
             out["status"] = "live"
         elif out.get("status") == "live" and not (out.get("streamUrl") or "").strip():
             # Защита от «зависшего» статуса В эфире без активной студии и без внешней ссылки

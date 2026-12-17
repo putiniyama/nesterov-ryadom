@@ -178,7 +178,8 @@ class IndexHTMLAuditor(HTMLParser):
         for attr_name in ("src", "href"):
             val = attr_map.get(attr_name, "").strip()
             if val and not is_external_or_special(val):
-                self.local_refs.append((line, tag_low, clean_rel_path(val)))
+                rel_path = "index.html" if tag_low == "a" and val.startswith("?") else clean_rel_path(val)
+                self.local_refs.append((line, tag_low, rel_path))
 
         if tag_low in VOID_HTML_TAGS and tag_low == "button" and self._button_stack:
             self._button_stack.pop()

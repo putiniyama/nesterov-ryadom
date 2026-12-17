@@ -98,7 +98,7 @@ SEED_GUIDES: tuple[dict[str, Any], ...] = (
     {
         "locality": "Весь округ",
         "title": "Железнодорожный мост у посёлка Токаревка",
-        "spot": "Гид по округу · Токаревка",
+        "spot": "Гид по муниципальному округу · Токаревка",
         "summary": "Арочный мост начала XX века через реку Красную. Действующий ж/д путь; подход и доступность маршрута не проверялись.",
         "note": "",
         "hero_hint": "Документы и контакты отделов доступны без регистрации.",
@@ -110,7 +110,7 @@ SEED_GUIDES: tuple[dict[str, Any], ...] = (
     {
         "locality": "Нестеров",
         "title": "Исторический центр Нестерова",
-        "spot": "г. Нестеров · центр округа",
+        "spot": "г. Нестеров · центр муниципального округа",
         "summary": "Начните со сквера С. К. Нестерова, исторической застройки, пожарного депо и центра «ПлатФорма».",
         "note": "",
         "hero_hint": "Приёмная на ул. Черняховского, 20 · +7 (40144) 2-22-35. Постановление № 1526 по домам и ЖКХ.",
@@ -134,7 +134,7 @@ SEED_GUIDES: tuple[dict[str, Any], ...] = (
     {
         "locality": "Ясная Поляна",
         "title": "Ясная Поляна",
-        "spot": "п. Ясная Поляна · юг округа",
+        "spot": "п. Ясная Поляна · юг муниципального округа",
         "summary": "Для прогулки по посёлку уточните расположение и доступность местных природных и исторических памятников.",
         "note": "",
         "hero_hint": "Земельные вопросы — +7 (40144) 2-28-98. Благоустройство — постановление № 1495.",
@@ -158,7 +158,7 @@ SEED_GUIDES: tuple[dict[str, Any], ...] = (
     {
         "locality": "Чистые Пруды",
         "title": "Литературный музей в посёлке Чистые Пруды",
-        "spot": "п. Чистые Пруды · Нестеровский округ",
+        "spot": "п. Чистые Пруды · Нестеровский муниципальный округ",
         "summary": "Филиал КОИХМ в здании бывшей лютеранской кирхи и пасторском доме (ранее — музей К. Донелайтиса). Перед поездкой уточняйте режим работы и условия доступности.",
         "note": "",
         "hero_hint": "Музей: +7 (40144) 9-32-27 · Культура и туризм: +7 (40144) 2-26-86.",
@@ -333,7 +333,7 @@ SEED_DOCUMENTS: tuple[dict[str, Any], ...] = (
         "num": "1407",
         "title": "Меры поддержки волонтёров",
         "doc_date": "13 ноября 2026",
-        "summary": "В приложении перечислены меры поддержки, которые администрация округа предоставляет участникам добровольческой деятельности.",
+        "summary": "В приложении перечислены меры поддержки, которые администрация муниципального округа предоставляет участникам добровольческой деятельности.",
         "source_url": "https://admnesterov.ru/?p=55920",
         "pdf_path": "files/1407.pdf",
         "pdf_size": "3,4 МБ",
@@ -347,7 +347,7 @@ SEED_DOCUMENTS: tuple[dict[str, Any], ...] = (
         "num": "1224",
         "title": "Начало отопительного сезона 2026–2027 годов",
         "doc_date": "13 октября 2026",
-        "summary": "Администрация установила дату начала отопительного сезона в округе на 14 октября 2026 года. В постановлении указана дата перехода на круглосуточное отопление.",
+        "summary": "Администрация установила дату начала отопительного сезона в муниципальном округе на 14 октября 2026 года. В постановлении указана дата перехода на круглосуточное отопление.",
         "source_url": "https://admnesterov.ru/?p=55377",
         "pdf_path": "files/1224.pdf",
         "pdf_size": "559 КБ",
@@ -493,7 +493,7 @@ SEED_PUBLICATIONS: tuple[dict[str, Any], ...] = (
         "id": "55940",
         "pub_date": "30 ноября 2026",
         "category": "Транспорт",
-        "title": "Реестр общедоступных парковок округа",
+        "title": "Реестр общедоступных парковок муниципального округа",
         "summary": (
             "На сайте администрации опубликован реестр парковок общего пользования за 2026 год. "
             "Таблицу можно скачать на странице публикации."
@@ -532,7 +532,7 @@ SEED_PUBLICATIONS: tuple[dict[str, Any], ...] = (
         "id": "55840",
         "pub_date": "23 ноября 2026",
         "category": "Общественные слушания",
-        "title": "Проект бюджета округа на 2027 год",
+        "title": "Проект бюджета муниципального округа на 2027 год",
         "summary": (
             "Администрация опубликовала оповещение о публичных слушаниях по проекту бюджета "
             "на 2027 год и плановый период 2028 и 2029 годов."
@@ -1295,6 +1295,20 @@ class ConflictError(RuntimeError):
     """Конфликт уникальности (HTTP 409)."""
 
 
+def upcoming_broadcast(value: str) -> bool:
+    """Local wall time entered by the municipal editor in Kaliningrad."""
+    try:
+        start = datetime.strptime(value, "%Y-%m-%dT%H:%M")
+    except (TypeError, ValueError):
+        return False
+    return start.replace(tzinfo=timezone(timedelta(hours=2))) > datetime.now(timezone.utc)
+
+
+def accepts_questions(row: sqlite3.Row) -> bool:
+    return bool(row["status"] == "scheduled" and row["questions_open"]
+                and row["title"].strip() and upcoming_broadcast(row["scheduled_at"]))
+
+
 class Database:
     """Потокобезопасная обёртка над SQLite с WAL, FK и параметризованными запросами."""
 
@@ -1786,7 +1800,7 @@ class Database:
                 "summary": DEFAULT_BROADCAST["summary"],
                 "streamUrl": DEFAULT_BROADCAST["stream_url"],
                 "platformLabel": DEFAULT_BROADCAST["platform_label"],
-                "questionsOpen": bool(DEFAULT_BROADCAST["questions_open"]),
+                "questionsOpen": False,
                 "updatedAt": SEED_UPDATED_AT,
             }
         return {
@@ -1797,7 +1811,7 @@ class Database:
             "summary": row["summary"],
             "streamUrl": row["stream_url"],
             "platformLabel": row["platform_label"],
-            "questionsOpen": bool(row["questions_open"]),
+            "questionsOpen": accepts_questions(row),
             "updatedAt": row["updated_at"],
         }
 
@@ -3757,7 +3771,7 @@ class Database:
             spot = ""
         if not isinstance(spot, str) or len(spot.strip()) > 160:
             raise ValidationError("Подпись места должна быть строкой до 160 символов.")
-        spot = spot.strip() or (f"Гид по округу · {locality}" if locality != "Весь округ" else "Гид по округу")
+        spot = spot.strip() or (f"Гид по муниципальному округу · {locality}" if locality != "Весь округ" else "Гид по муниципальному округу")
 
         note = data.get("note", "")
         if note is None:
@@ -3862,7 +3876,7 @@ class Database:
                 if not isinstance(val, str) or len(val.strip()) > 160:
                     raise ValidationError("Подпись места должна быть строкой до 160 символов.")
                 touched = True
-                clean = val.strip() or (f"Гид по округу · {new_locality}" if new_locality != "Весь округ" else "Гид по округу")
+                clean = val.strip() or (f"Гид по муниципальному округу · {new_locality}" if new_locality != "Весь округ" else "Гид по муниципальному округу")
                 if clean != new_spot:
                     new_spot = clean
                     changes.append("подпись")
@@ -4150,6 +4164,11 @@ class Database:
                     new_q_open = clean_q
                     changes.append("вопросы=" + ("открыты" if clean_q else "закрыты"))
 
+            if new_status == "scheduled":
+                if len(new_title.strip()) < 3 or not upcoming_broadcast(new_scheduled):
+                    raise ValidationError("Укажите тему и будущие дату и время встречи по Калининграду.")
+            else:
+                new_q_open = 0
             if not touched:
                 raise ValidationError("Не переданы поля для обновления настроек эфира.")
 
@@ -4206,8 +4225,8 @@ class Database:
         now = now_utc_iso()
         with self._lock, self.connect() as conn:
             self._ensure_seed_broadcast(conn)
-            cfg = conn.execute("SELECT questions_open, status FROM broadcast_config WHERE id = 1").fetchone()
-            if not cfg or not int(cfg["questions_open"]) or cfg["status"] == "hidden":
+            cfg = conn.execute("SELECT questions_open, status, title, scheduled_at FROM broadcast_config WHERE id = 1").fetchone()
+            if not cfg or not accepts_questions(cfg):
                 raise ConflictError("Приём вопросов к эфиру сейчас закрыт.")
             cur = conn.execute(
                 """

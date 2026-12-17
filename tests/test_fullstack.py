@@ -69,7 +69,8 @@ def run_e2e(page, engine, base_url):
             page.fill(control, "дороги")
             assert page.locator('dialog a[href="tel:+74014421122"]').is_visible()
         else:
-            assert page.locator(".official-reception a").get_attribute("href") == "https://admnesterov.ru/?page_id=12944"
+            assert not page.locator('dialog .official-reception, dialog [data-go="staff"]').count()
+            assert page.inner_text("#squareBtn") == "Записать видео"
         page.click('dialog [data-go="close"]')
         page.wait_for_function("!location.search")
     page.goto(base_url + "/?document=170", wait_until="networkidle")
@@ -343,7 +344,7 @@ def run_e2e(page, engine, base_url):
     page.click("#squareBtn")
     page.wait_for_selector("#preview video.is-square")
     assert page.locator("#squareStage video").count() == 0, engine
-    assert "Видеоквадратик" in page.inner_text("#mediaQueue"), engine
+    assert "Видео 1:1" in page.inner_text("#mediaQueue"), engine
     page.click('dialog [data-go="submitDemoReport"]')
     page.wait_for_selector("#crmResult .info")
     sq_id = page.input_value("#trackId")
@@ -356,8 +357,8 @@ def run_e2e(page, engine, base_url):
     assert "Квадратик 1:1" in sq_row.inner_text(), (engine, sq_row.inner_text())
     sq_row.click()
     page.wait_for_selector("#detailAttachments .adm-att-card.is-square-video")
-    assert "Видеоквадратик · 1:1" in page.inner_text("#detailAttachments"), engine
-    assert "Видеоквадратик (см. видео)." in page.inner_text("#detailText"), engine
+    assert "Видео · 1:1" in page.inner_text("#detailAttachments"), engine
+    assert "Видеообращение (см. вложение)." in page.inner_text("#detailText"), engine
     sq_vid = page.locator("#detailAttachments .adm-att-card.is-square-video video")
     box = sq_vid.bounding_box()
     assert box and abs(box["width"] - box["height"]) <= 2.5 and 180 <= box["width"] <= 305, (engine, box)
@@ -385,6 +386,32 @@ def run_e2e(page, engine, base_url):
     assert "Скрыта" in page.inner_text("#recordingArchive")
     page.click("[data-remove-recording]")
     page.wait_for_selector("#recordingArchive", state="hidden")
+
+    # Test the public state before, during and after an announcement, on localhost.
+    guest = page.context.browser.new_page(viewport={"width": 390, "height": 844})
+    guest.goto(base_url + "/", wait_until="networkidle")
+    guest.click('.p-pills [data-go="live"]')
+    assert not guest.locator("#bqText").count()
+    page.select_option("#bcStatus", "scheduled")
+    page.fill("#bcTitle", "Видеоконференция по ремонту дорог")
+    page.fill("#bcScheduledAt", "2099-10-14T15:30")
+    assert page.is_checked("#bcQuestionsOpen")
+    with page.expect_response(lambda r: r.url.endswith("/api/admin/broadcast") and r.request.method == "PATCH") as published:
+        page.click("#bcSubmitBtn")
+    assert published.value.ok, published.value.text()
+    guest.evaluate("pollBroadcastStatus()")
+    guest.wait_for_selector("#bqText")
+    assert "15:30" in guest.inner_text("#eventTime")
+    guest.fill("#bqText", "Когда отремонтируют тротуары?")
+    guest.click("#bqSubmitBtn")
+    guest.wait_for_function("document.querySelector('#bqStatus').innerText.includes('Вопрос принят')")
+    page.select_option("#bcStatus", "hidden")
+    with page.expect_response(lambda r: r.url.endswith("/api/admin/broadcast") and r.request.method == "PATCH"):
+        page.click("#bcSubmitBtn")
+    guest.evaluate("pollBroadcastStatus()")
+    assert not guest.locator("#bqText").count()
+    assert guest.locator("#announcement").is_hidden()
+    guest.context.close()
     assert not external_reqs, f"{engine} external requests: {external_reqs}"
     assert not errors, f"{engine} JS errors: {errors}"
     print(f"  {engine} / fullstack: OK", flush=True)

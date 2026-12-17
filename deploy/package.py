@@ -9,7 +9,7 @@ dest = Path(sys.argv[1]).resolve()
 files = [
     'backend/__init__.py', 'backend/db.py', 'backend/server.py', 'backend/routing.py',
     'backend/stt.py', 'data/routing.json', 'public/admin.html', 'public/admin.css',
-    'public/admin.js', 'public/index.html', 'public/app.js', 'public/router.js',
+    'public/admin.js', 'public/index.html', 'public/app.js', 'public/document-pages.js', 'public/router.js',
     'public/portal.css', 'public/shared.css', 'public/favicon.ico', 'deploy/adminnesterov.service',
     'public/vendor/leaflet/leaflet.js', 'public/vendor/leaflet/leaflet.css',
     'public/vendor/leaflet/LICENSE', 'public/report-map.js',

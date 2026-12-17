@@ -45,8 +45,8 @@
     documents: "Постановление",
     department: "Отдел",
     departments: "Отдел",
-    guide: "Гид по округу",
-    guides: "Гид по округу",
+    guide: "Гид по муниципальному округу",
+    guides: "Гид по муниципальному округу",
     broadcast: "Эфир / ВКС",
     broadcast_question: "Вопрос к эфиру",
     auth: "Вход",
@@ -1294,7 +1294,7 @@
         const deptLabel = t.departmentName || (dept ? dept.name : "Отдел не назначен");
         const isSelected = state.selectedTicketId === t.idStr;
         const metaParts = [
-          t.locality || "Весь округ",
+          displayLocality(t.locality),
           deptLabel,
           formatDateTime(t.createdAt),
         ].filter(Boolean);
@@ -1391,6 +1391,10 @@
     $("editTicketDeptHint").textContent = parts.join(" · ");
   }
 
+  function displayLocality(value) {
+    return !value || value === "Весь округ" ? "Все населённые пункты" : value;
+  }
+
   function renderTicketDetail() {
     const emptyEl = $("ticketEmptyState");
     const editorEl = $("ticketEditorWrap");
@@ -1419,7 +1423,7 @@
     badgeEl.className = "adm-badge " + badgeStatusClass(ticket.status);
 
     const metaParts = [
-      ticket.locality ? "Населённый пункт: " + ticket.locality : "Весь округ",
+      "Населённый пункт: " + displayLocality(ticket.locality),
       "Создана: " + formatDateTime(ticket.createdAt),
     ];
     if (ticket.updatedAt) {
@@ -1578,7 +1582,7 @@
                 a.kind === "audio"
                   ? "Голосовое"
                   : isSquareVideo
-                    ? "Видеоквадратик · 1:1"
+                    ? "Видео · 1:1"
                     : a.kind === "video"
                       ? "Видео"
                       : a.kind === "video_frame"
@@ -1623,10 +1627,10 @@
                     audioExtraHtml
                   : a.kind === "video"
                     ? (isSquareVideo
-                        ? '<span class="adm-att-badge">Видеоквадратик · 1:1</span>'
+                        ? '<span class="adm-att-badge">Видео · 1:1</span>'
                         : "") +
                       '<div class="adm-video-wrap"><video class="adm-att-video" controls playsinline preload="metadata" aria-label="' +
-                      escapeHtml(isSquareVideo ? "Видеоквадратик обращения" : "Видео обращения") +
+                      escapeHtml(isSquareVideo ? "Видео обращения" : "Видео обращения") +
                       '" src="' +
                       escapeHtml(url) +
                       '"></video></div>'
@@ -1789,7 +1793,7 @@
       const label =
         "#" +
         other.idStr +
-        (other.locality ? " · " + other.locality : "") +
+        (other.locality ? " · " + displayLocality(other.locality) : "") +
         dupNote +
         " — " +
         snippet;
@@ -2461,14 +2465,14 @@
     }
   }
 
-  /* ---------- Отрисовка CMS («Гид по округу») ---------- */
+  /* ---------- Отрисовка CMS («Гид по муниципальному округу») ---------- */
 
   function populateGuideSelects() {
     const locSel = $("guideLocality");
     if (locSel && locSel.options.length === 0) {
       locSel.innerHTML = GUIDE_LOCALITIES.map(
         (name) =>
-          '<option value="' + escapeHtml(name) + '">' + escapeHtml(name) + "</option>",
+          '<option value="' + escapeHtml(name) + '">' + escapeHtml(name === "Весь округ" ? "Весь муниципальный округ" : name) + "</option>",
       ).join("");
     }
     const filterSel = $("guideFilterLocality");
@@ -2478,7 +2482,7 @@
         '<option value="">Все населённые пункты</option>' +
         GUIDE_LOCALITIES.map(
           (name) =>
-            '<option value="' + escapeHtml(name) + '">' + escapeHtml(name) + "</option>",
+            '<option value="' + escapeHtml(name) + '">' + escapeHtml(name === "Весь округ" ? "Весь муниципальный округ" : name) + "</option>",
         ).join("");
       filterSel.value = prev;
     }
@@ -2534,7 +2538,7 @@
             ? '<span class="adm-badge adm-badge-published">Опубликовано</span>'
             : '<span class="adm-badge adm-badge-hidden">Скрыто</span>',
           '<span class="adm-badge adm-badge-cat">' +
-            escapeHtml(g.locality) +
+            escapeHtml(displayLocality(g.locality)) +
             "</span>",
         ];
         if (g.isPrimary) {
@@ -3154,7 +3158,8 @@
       $("bcSummary").value = cfg.summary || "";
       $("bcStreamUrl").value = cfg.streamUrl || "";
       $("bcPlatformLabel").value = cfg.platformLabel || "";
-      $("bcQuestionsOpen").checked = cfg.questionsOpen !== false;
+      $("bcQuestionsOpen").checked = storedStatus === "scheduled" && cfg.questionsOpen;
+      updateScheduleFields();
       if ($("bcUrlHint")) $("bcUrlHint").textContent = describeStreamUrl(cfg.streamUrl);
     }
 
@@ -3200,7 +3205,7 @@
           '<div class="adm-pub-badges">' +
           badge +
           '<span class="adm-badge adm-badge-cat">' +
-          escapeHtml(q.locality || "Весь округ") +
+          escapeHtml(displayLocality(q.locality)) +
           "</span>" +
           '<span class="adm-pub-date">#' +
           escapeHtml(String(q.id)) +
@@ -3234,6 +3239,16 @@
       .join("");
   }
 
+  function updateScheduleFields() {
+    const scheduled = $("bcStatus").value === "scheduled";
+    $("bcScheduledAt").required = scheduled;
+    $("bcQuestionsOpen").disabled = !scheduled;
+    $("bcSubmitBtn").textContent = scheduled ? "Опубликовать анонс" : "Сохранить настройки";
+    $("bcScheduleHint").textContent = scheduled
+      ? "Анонс появится на главной странице. Ссылку для подключения можно добавить позже. Приём вопросов завершится в указанное время."
+      : "Чтобы начать приём вопросов, выберите статус «Анонс видеоконференции на главной».";
+  }
+
   async function handleBroadcastSubmit(e) {
     e.preventDefault();
     const statusEl = $("bcFormStatus");
@@ -3246,8 +3261,14 @@
       summary: $("bcSummary").value.trim(),
       streamUrl: $("bcStreamUrl").value.trim(),
       platformLabel: $("bcPlatformLabel").value.trim(),
-      questionsOpen: $("bcQuestionsOpen").checked,
+      questionsOpen: $("bcStatus").value === "scheduled" && $("bcQuestionsOpen").checked,
     };
+    if (payload.status === "scheduled" && (!payload.scheduledAt ||
+      !(Date.parse(payload.scheduledAt + ":00+02:00") > Date.now()))) {
+      setStatusMessage(statusEl, "Выберите будущую дату и время по Калининграду.", true);
+      $("bcScheduledAt").focus();
+      return;
+    }
     if (payload.title.length < 3) {
       setStatusMessage(statusEl, "Укажите заголовок эфира (минимум 3 символа).", true);
       $("bcTitle").focus();
@@ -4147,7 +4168,7 @@
       else if (action === "delete") handleDeletePublication(pubId);
     });
 
-    // CMS: Гид по округу
+    // CMS: Гид по муниципальному округу
     if ($("newGuideBtn")) {
       $("newGuideBtn").addEventListener("click", () => {
         resetGuideForm(true);
@@ -4244,6 +4265,10 @@
       if (button) changeRecording(button);
     });
     if ($("broadcastForm")) {
+      $("bcStatus").addEventListener("change", () => {
+        $("bcQuestionsOpen").checked = $("bcStatus").value === "scheduled";
+        updateScheduleFields();
+      });
       $("broadcastForm").addEventListener("submit", handleBroadcastSubmit);
     }
     if ($("refreshBroadcastBtn")) {

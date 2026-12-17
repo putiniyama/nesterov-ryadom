@@ -2102,13 +2102,50 @@ html.dark #mapPicker input { background: black; color: white; }
   .map-fields { grid-template-columns: minmax(0,1fr); }
 }
 
-.body .official-reception {
-  padding: 0 14px 12px;
-  border-left: 4px solid currentColor;
-  background: var(--warm);
-  margin-bottom: 20px;
+/* Fixed background and a stable search area above mobile keyboards. */
+html.panel-open { overflow: hidden; overscroll-behavior: none; }
+html.panel-open body {
+  position: fixed;
+  inset: var(--freeze-offset, 0) 0 auto;
+  width: 100%;
+  overflow-anchor: none;
 }
-.body .official-reception a { display: flex; justify-content: space-between; }
-.body .official-reception .note { margin: 0; }
-.body .official-reception svg { flex: none; }
-html.dark .official-reception { background: black; }
+dialog#panel.search-panel[open] {
+  height: min(760px, calc(var(--visible-height, 100dvh) - 36px));
+  max-height: calc(var(--visible-height, 100dvh) - 36px);
+}
+#panel #content { overflow-anchor: none; }
+#panel #docsStatus:not(:empty), #panel #term {
+  margin: 10px 0;
+  padding: 8px 12px;
+  border-inline-start: 3px solid var(--accent);
+  background: #eaf2ef;
+  color: #204e45;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+html.dark #panel :is(#docsStatus:not(:empty), #term) { background: #111; color: white; }
+@media (max-width: 700px) {
+  dialog#panel[open], dialog#panel.search-panel[open] {
+    position: fixed;
+    inset: var(--visible-top, 0px) 0 auto;
+    width: 100%;
+    max-width: 100%;
+    height: var(--visible-height, 100dvh);
+    max-height: var(--visible-height, 100dvh);
+    margin: 0;
+    border-radius: 0;
+  }
+  #panel input, #panel select, #panel textarea { font-size: max(16px, 1rem); }
+  #panel .body { padding-top: 12px; }
+  #panel .body > label:first-child { margin-top: 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  dialog#panel[open]::backdrop { animation: cover-in 160ms ease-out; }
+  @keyframes cover-in { from { background: transparent; } }
+}
+
+.pdf-match { padding: 8px 12px 0; background: #f6f5ef; overflow-wrap: anywhere; line-height: 1.45; }
+.pdf-match mark { background: #ffe28a; color: #172920; font-weight: 700; }
+.body .pdf-match a { display: flex; width: fit-content; }
+html.dark .pdf-match { background: #151515; color: white; }

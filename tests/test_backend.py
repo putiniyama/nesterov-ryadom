@@ -1643,12 +1643,30 @@ class TestBroadcastAndQuestions(BackendTestBase):
         status, _, cat = self.request_json("GET", "/api/catalog")
         self.assertEqual(status, 200)
         self.assertEqual(cat["broadcast"]["status"], "archive")
-        self.assertTrue(cat["broadcast"]["questionsOpen"])
+        self.assertFalse(cat["broadcast"]["questionsOpen"])
         self.assertNotIn("broadcastQuestions", cat)
 
         # Public GET of questions is blocked
         status, _, _ = self.request_json("GET", "/api/broadcast/questions")
         self.assertEqual(status, 405)
+
+        question = {"question": "Когда будет следующая встреча?"}
+        status, _, _ = self.request_json("POST", "/api/broadcast/questions", payload=question)
+        self.assertEqual(status, 409)
+        _, _, login = self.request_json("POST", "/api/admin/login", payload={"password": self.admin_password})
+        auth = {"X-Admin-Token": login["token"]}
+        config = {"status": "scheduled", "title": "Встреча по вопросам ЖКХ", "questionsOpen": True}
+        for invalid in ("", "2001-03-01T12:00", "скоро"):
+            status, _, _ = self.request_json("PATCH", "/api/admin/broadcast",
+                payload={**config, "scheduledAt": invalid}, headers=auth)
+            self.assertEqual(status, 400)
+        status, _, res = self.request_json("PATCH", "/api/admin/broadcast",
+            payload={**config, "scheduledAt": "2099-03-01T12:00"}, headers=auth)
+        self.assertEqual(status, 200)
+        self.assertTrue(res["broadcast"]["questionsOpen"])
+        with patch("backend.db.upcoming_broadcast", return_value=False):
+            status, _, _ = self.request_json("POST", "/api/broadcast/questions", payload=question)
+            self.assertEqual(status, 409)
 
         # Submit a public question
         status, _, created = self.request_json(
