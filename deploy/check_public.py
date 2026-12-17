@@ -19,7 +19,10 @@ def get(url):
                 print(url, result.status, round(time.monotonic() - start, 2), "s", len(data), "bytes", flush=True)
                 if result.status != 200:
                     raise RuntimeError("Unexpected HTTP status")
-                return gzip.decompress(data) if result.headers.get("Content-Encoding") == "gzip" else data
+                compressed = result.headers.get("Content-Encoding") == "gzip"
+                if url == BASE + "/document-pages.js" and not compressed:
+                    raise RuntimeError("PDF search index was sent without gzip")
+                return gzip.decompress(data) if compressed else data
         except OSError as error:
             print(url, type(error).__name__, str(error)[:160], flush=True)
             if attempt == 2:
@@ -40,6 +43,9 @@ def main():
     numbers = {row["num"] for row in catalog["documents"]}
     assert {"1526", "1495", "1441", "1493", "1408", "1407", "1224", "1003", "170"} <= numbers
     assert len(catalog["departments"]) >= 9
+    for guide in catalog["guides"]:
+        if guide["locality"] == "Нестеров" and guide["title"] == "Исторический центр Нестерова":
+            assert "ПлатФорма" not in guide["summary"], "Old school name in the Nesterov guide"
     for pdf in sorted((PUBLIC / "files").glob("*.pdf")):
         if get(BASE + "/files/" + pdf.name) != pdf.read_bytes():
             raise RuntimeError(f"Different PDF on portal: {pdf.name}")
