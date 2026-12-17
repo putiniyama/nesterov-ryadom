@@ -262,14 +262,3 @@ python3 tests/portal_walk.py
 
 - `QA_SCREENSHOTS=/tmp/shots python3 tests/portal_walk.py` — сохранить скриншоты обхода (`320`, `390`, `1440px`).
 - `python3 tests/axe.py /путь/к/axe.min.js` — опциональный автоаудит доступности по локальной копии `axe-core` (в репозиторий `axe.min.js` не включён).
-
----
-
-## Документация и источники
-
-- [CREDITS_AND_DISCLOSURE.md](CREDITS_AND_DISCLOSURE.md) — источники данных, лицензии фотографий и PDF, контрольные суммы SHA-256 и раскрытие использования ИИ.
-- [docs/ROUTING.md](docs/ROUTING.md) — устройство и замеры локального маршрутизатора обращений (`550` фраз).
-- [docs/A11Y-AUDIT-AND-USER-TEST.md](docs/A11Y-AUDIT-AND-USER-TEST.md) — аудит доступности и оставшиеся ограничения.
-- [docs/QA.md](docs/QA.md) — методика ручных и автоматических проверок.
-- [docs/HANDOFF.md](docs/HANDOFF.md) — журнал этапов разработки и актуальное состояние.
-- [deploy/README.md](deploy/README.md) — инструкция по развёртыванию и обновлению на VPS.
