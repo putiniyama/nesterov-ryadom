@@ -190,6 +190,8 @@ def run_e2e(page, engine, base_url):
         guest.click('[data-go="submitDemoReport"]')
     ticket = created.value.json()
     assert ticket["departmentId"] == 1 and example in ticket["routingReason"]
+    guest.click('[data-go="submitDemoReport"]')
+    assert "уже принято" in guest.inner_text("#crmResult")
     assert requests == [base_url + "/api/reports"]
     guest.context.close()
 
@@ -378,6 +380,29 @@ def run_e2e(page, engine, base_url):
     page.wait_for_selector("#detailAttachments video", state="detached")
     page.click("#deleteTicketBtn")
     sq_row.wait_for(state="detached")
+    # The same resident tab still holds both codes. Keep them on network trouble,
+    # then check that a real deletion removes only the obsolete row and code.
+    resident = page.context.browser.new_page()
+    resident.set_default_timeout(7000)
+    resident.goto(base_url + "/", wait_until="networkidle")
+    saved = page.evaluate("sessionStorage.nestSessionTickets")
+    assert sq_id in saved and ticket_id in saved
+    resident.evaluate("s => {sessionStorage.nestDemoAuth='gosuslugi_stub';sessionStorage.nestSessionTickets=s}", saved)
+    resident.route("**/api/reports/check-history", lambda route: route.abort())
+    resident.reload(wait_until="networkidle")
+    resident.click('.p-auth-btn[data-go="auth"]')
+    resident.wait_for_selector("#sessionTicketsList")
+    assert sq_id in resident.inner_text("#sessionTicketsList")
+    resident.unroute("**/api/reports/check-history")
+    resident.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    resident.wait_for_function("id => !sessionStorage.nestSessionTickets.includes(id)", arg=sq_id, timeout=6000)
+    assert sq_id not in resident.inner_text("#sessionTicketsList")
+    assert ticket_id in resident.inner_text("#sessionTicketsList")
+    resident.click("#sessionTicketsList button")
+    assert resident.input_value("#trackId") == ticket_id
+    resident.wait_for_selector("#trackResult .info")
+    resident.keyboard.press("Escape")
+    resident.context.close()
     page.set_viewport_size(original_size)
     page.locator(f'#ticketList button:has-text("{ticket_id}")').first.click()
     page.click('[data-clear-field="publicReply"]')

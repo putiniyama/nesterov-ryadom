@@ -2103,13 +2103,15 @@ html.dark #mapPicker input { background: black; color: white; }
 }
 
 /* Fixed background and a stable search area above mobile keyboards. */
-html.panel-open { overflow: hidden; overscroll-behavior: none; }
-html.panel-open body {
-  position: fixed;
-  inset: var(--freeze-offset, 0) 0 auto;
-  width: 100%;
+/* Keep the document in normal flow so opening a dialog never resets scrollY. */
+html:has(#panel) { scrollbar-gutter: stable; }
+html.panel-open {
+  overflow: hidden;
+  overscroll-behavior: none;
   overflow-anchor: none;
+  scroll-behavior: auto;
 }
+html.panel-open body { overscroll-behavior: none; }
 dialog#panel.search-panel[open] {
   height: min(760px, calc(var(--visible-height, 100dvh) - 36px));
   max-height: calc(var(--visible-height, 100dvh) - 36px);

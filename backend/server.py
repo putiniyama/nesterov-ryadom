@@ -19,6 +19,7 @@ from http import HTTPStatus
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import ipaddress
 import mimetypes
 import os
 from pathlib import Path
@@ -331,6 +332,8 @@ class BroadcastSignaling:
 class NesterovHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+    # A cold page opens several parallel connections per browser via Nginx.
+    request_queue_size = 128
 
     def __init__(
         self,
@@ -349,6 +352,10 @@ class NesterovHTTPServer(ThreadingHTTPServer):
         self.public_dir = public_dir.resolve()
         self.admin_password = admin_password
         self.rate_limiter = rate_limiter
+        self.form_secret = secrets.token_bytes(32)
+        self.network_limiter = SlidingWindowRateLimiter(
+            max_requests=max(60, rate_limiter.max_requests), window_seconds=rate_limiter.window_seconds
+        )
         self.attachment_rate_limiter = (
             attachment_rate_limiter
             if attachment_rate_limiter is not None
@@ -364,6 +371,7 @@ class NesterovHTTPServer(ThreadingHTTPServer):
             if stt_rate_limiter is not None
             else SlidingWindowRateLimiter(max_requests=15, window_seconds=60.0)
         )
+        self.history_limiter = SlidingWindowRateLimiter(max_requests=120, window_seconds=60.0)
         self.viewer_rate_limiter = SlidingWindowRateLimiter(max_requests=25, window_seconds=60.0)
         self.signaling = BroadcastSignaling()
         self.quiet = quiet
@@ -416,6 +424,50 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
             self.close_connection = True
             return True
         return False
+
+    def _client_ip(self) -> str:
+        # Only the local Nginx overwrites X-Real-IP. Ignore forwarded headers on a LAN bind.
+        peer = self.client_address[0]
+        if peer == "127.0.0.1" and self.server.server_address[0] == "127.0.0.1":
+            try:
+                return str(ipaddress.ip_address(self.headers.get("X-Real-IP", "").strip()))
+            except ValueError:
+                pass
+        return peer
+
+    def _form_signature(self, nonce: str) -> str:
+        return hmac.digest(self.server.form_secret, nonce.encode("ascii"), "sha256").hex()
+
+    def _form_session(self) -> str:
+        raw = self.headers.get("Cookie", "")
+        match = re.search(r"(?:^|;\s*)nest_forms=([a-f0-9]{32})\.([a-f0-9]{64})(?:;|$)", raw)
+        if match and hmac.compare_digest(self._form_signature(match[1]), match[2]):
+            return match[1]
+        return ""
+
+    def _form_cookie(self) -> list[tuple[str, str]]:
+        if self._form_session():
+            return []
+        nonce = secrets.token_hex(16)
+        secure = "; Secure" if self._is_https_request() else ""
+        return [("Set-Cookie", f"nest_forms={nonce}.{self._form_signature(nonce)}; "
+                f"Path=/api; HttpOnly; SameSite=Lax{secure}")]
+
+    def _allow_form(self, kind: str, session: str) -> bool:
+        ip = self._client_ip()
+        # No cookie still gets the original per-IP limit. Rotating cookies cannot
+        # bypass the network ceiling, and a blocked browser cannot consume it.
+        key = "browser:" + session if session else "ip:" + ip
+        for limiter, scope in ((self.server.rate_limiter, key), (self.server.network_limiter, ip)):
+            allowed, retry = limiter.allow(kind + ":" + scope)
+            if not allowed:
+                self._send_error_json(
+                    HTTPStatus.TOO_MANY_REQUESTS,
+                    f"Слишком много отправок (лимит {limiter.max_requests} в минуту). Повторите через {retry} с.",
+                    [("Retry-After", str(retry))],
+                )
+                return False
+        return True
 
     def _is_https_request(self) -> bool:
         proto = (self.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower()
@@ -717,7 +769,9 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
         self.send_response(HTTPStatus.NOT_MODIFIED if unchanged else HTTPStatus.OK)
         self._send_common_security_headers(is_api=False)
         self.send_header("ETag", tag)
-        self.send_header("Cache-Control", "no-cache")
+        # Revalidate HTML and application code, reuse static photos and fonts across visits.
+        reusable = suffix in (".jpg", ".webp", ".png", ".woff2", ".ico")
+        self.send_header("Cache-Control", "public, max-age=3600" if reusable else "no-cache")
         self.send_header("Vary", "Accept-Encoding")
         if unchanged:
             self.end_headers()
@@ -803,6 +857,7 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
                         "defaultAdminPass": default_admin_pass,
                         "stt": stt_info,
                     },
+                    extra_headers=self._form_cookie(),
                 )
             else:
                 self._send_json(
@@ -823,7 +878,7 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
             if method != "POST":
                 self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только POST.", [("Allow", "POST")])
                 return
-            client_ip = self.client_address[0] if self.client_address else "unknown"
+            client_ip = self._client_ip()
             allowed, retry_after = self.server.stt_rate_limiter.allow(client_ip)
             if not allowed:
                 self._send_error_json(
@@ -877,7 +932,7 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
             if method != "POST":
                 self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только POST.", [("Allow", "POST")])
                 return
-            client_ip = self.client_address[0] if self.client_address else "unknown"
+            client_ip = self._client_ip()
             allowed, retry_after = self.server.viewer_rate_limiter.allow(client_ip)
             if not allowed:
                 self._send_error_json(
@@ -933,14 +988,8 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
                     [("Allow", "POST")],
                 )
                 return
-            client_ip = self.client_address[0] if self.client_address else "unknown"
-            allowed, retry_after = self.server.rate_limiter.allow(client_ip)
-            if not allowed:
-                self._send_error_json(
-                    HTTPStatus.TOO_MANY_REQUESTS,
-                    f"Слишком много отправок (лимит {self.server.rate_limiter.max_requests} в минуту). Повторите через {retry_after} с.",
-                    [("Retry-After", str(retry_after))],
-                )
+            session_id = self._form_session()
+            if not self._allow_form("question", session_id):
                 return
             body = self._read_json_body()
             if self.server.signaling.status_snapshot()[0]:
@@ -962,14 +1011,8 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
                     [("Allow", "POST")],
                 )
                 return
-            client_ip = self.client_address[0] if self.client_address else "unknown"
-            allowed, retry_after = self.server.rate_limiter.allow(client_ip)
-            if not allowed:
-                self._send_error_json(
-                    HTTPStatus.TOO_MANY_REQUESTS,
-                    f"Превышен лимит обращений ({self.server.rate_limiter.max_requests} в минуту). Повторите попытку позже.",
-                    [("Retry-After", str(retry_after))],
-                )
+            session_id = self._form_session()
+            if not self._allow_form("report", session_id):
                 return
             body = self._read_json_body()
             idem_key = body.get("idempotencyKey")
@@ -983,8 +1026,23 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
                 location=body.get("location"),
                 idempotency_key=idem_key,
                 auth_stub=body.get("authStub"),
+                form_session=session_id,
+                media_fingerprint=body.get("mediaFingerprint", ""),
             )
             self._send_json(HTTPStatus.CREATED if created else HTTPStatus.OK, result)
+            return
+
+        if raw_path == "/api/reports/check-history":
+            if method != "POST":
+                self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только POST.", [("Allow", "POST")])
+                return
+            allowed, retry = self.server.history_limiter.allow(self._client_ip())
+            if not allowed:
+                self._send_error_json(HTTPStatus.TOO_MANY_REQUESTS, "Повторите позже.", [("Retry-After", str(retry))])
+                return
+            body = self._read_json_body()
+            valid = self.server.db.check_report_history(body.get("entries"))
+            self._send_json(HTTPStatus.OK, {"valid": valid})
             return
 
         # 3b. Вложения учебной заявки: POST /api/reports/<id>/attachments и GET /api/reports/<id>/attachments/<att_id>
@@ -996,7 +1054,7 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
                 if method != "POST":
                     self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только POST.", [("Allow", "POST")])
                     return
-                client_ip = self.client_address[0] if self.client_address else "unknown"
+                client_ip = self._client_ip()
                 allowed, retry_after = self.server.attachment_rate_limiter.allow(client_ip)
                 if not allowed:
                     self._send_error_json(
@@ -1074,7 +1132,7 @@ class NesterovRequestHandler(BaseHTTPRequestHandler):
             if method != "POST":
                 self._send_error_json(HTTPStatus.METHOD_NOT_ALLOWED, "Разрешён только POST.", [("Allow", "POST")])
                 return
-            client_ip = self.client_address[0] if self.client_address else "unknown"
+            client_ip = self._client_ip()
             allowed, retry_after = self.server.login_rate_limiter.allow(client_ip)
             if not allowed:
                 self._send_error_json(

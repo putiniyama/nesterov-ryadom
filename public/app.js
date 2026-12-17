@@ -395,6 +395,60 @@ function rememberSessionTicket(item) {
   saveDemoSession();
 }
 
+function removeSessionTickets(stale) {
+  const removed = new Set(stale);
+  const matches = item => stale.some(t => t.id === item?.id && t.trackToken === item.trackToken);
+  sessionTickets = sessionTickets.filter(item => !removed.has(item));
+  if (matches(lastTicket)) lastTicket = null;
+  if (stale.some(item => item.id === lastAcceptedReport?.id)) lastAcceptedReport = null;
+  if (matches({ id: $("trackId")?.value, trackToken: $("trackToken")?.value })) {
+    $("trackId").value = "";
+    $("trackToken").value = "";
+    if ($("trackResult")) $("trackResult").textContent = "Заявка больше недоступна.";
+  }
+  saveDemoSession();
+  const list = $("sessionTicketsList");
+  if (!list) return;
+  for (const row of list.querySelectorAll("[data-track-id]")) {
+    if (stale.some(item => item.id === row.dataset.trackId)) row.remove();
+  }
+  if (!list.children.length) list.textContent = "В этой вкладке обращений пока нет.";
+}
+
+let historyBusy = false;
+async function refreshSessionTickets() {
+  if (historyBusy || !apiReady || !sessionTickets.length || document.hidden) return;
+  historyBusy = true;
+  const saved = sessionTickets.slice();
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetch("/api/reports/check-history", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
+      body: JSON.stringify({entries: saved.map(({id, trackToken}) => ({id, trackToken}))}),
+    });
+    if (!response.ok) return;
+    const {valid} = await response.json();
+    if (!Array.isArray(valid) || valid.length !== saved.length ||
+        !valid.every(value => typeof value === "boolean")) return;
+    const stale = saved.filter((item, i) => !valid[i] && sessionTickets.includes(item));
+    if (stale.length) removeSessionTickets(stale);
+  } catch {
+    // Keep the history on network errors and incomplete responses.
+  } finally {
+    clearTimeout(timeout);
+    historyBusy = false;
+  }
+}
+
+function refreshOpenHistory() {
+  if (d?.open && $("sessionTicketsList")) refreshSessionTickets();
+}
+document.addEventListener("visibilitychange", refreshOpenHistory);
+window.addEventListener("pageshow", refreshOpenHistory);
+window.setInterval(refreshOpenHistory, 15000);
+
 function openAuthDialog(previewKey = "") {
   const warning =
     '<div class="auth-banner"><strong>Учебный вход</strong>Это заглушка: реального подключения к Госуслугам и MAX нет. Пароли, телефоны, СНИЛС и коды из СМС не запрашиваются.</div>';
@@ -429,12 +483,12 @@ function openAuthDialog(previewKey = "") {
 
   if (demoAuth) {
     const listHtml = sessionTickets.length
-      ? '<div id="sessionTicketsList">' +
+      ? '<div id="sessionTicketsList" aria-live="polite">' +
         sessionTickets
           .map(
-            (t, idx) =>
-              '<button type="button" class="row" data-track-idx="' +
-              idx +
+            t =>
+              '<button type="button" class="row" data-track-id="' +
+              escapeHtml(t.id) +
               '"><span><b>' +
               escapeHtml(t.id) +
               " · " +
@@ -477,10 +531,11 @@ function openAuthDialog(previewKey = "") {
     );
     const listEl = $("sessionTicketsList");
     if (listEl) {
+      refreshSessionTickets();
       listEl.onclick = (e) => {
-        const btn = e.target.closest("[data-track-idx]");
+        const btn = e.target.closest("[data-track-id]");
         if (!btn) return;
-        const t = sessionTickets[Number(btn.dataset.trackIdx)];
+        const t = sessionTickets.find(item => item.id === btn.dataset.trackId);
         if (!t) return;
         lastTicket = { id: t.id, trackToken: t.trackToken };
         reportForm();
@@ -4300,6 +4355,11 @@ function revealResults(el) {
 }
 
 if (d) {
+  // Do not pass gestures on the backdrop through to the root scroller on iOS.
+  d.addEventListener("touchmove", event => {
+    if (event.target === d && event.touches.length === 1 && event.cancelable &&
+        d.scrollHeight <= d.clientHeight) event.preventDefault();
+  }, { passive: false });
   d.addEventListener("keydown", event => {
     if (event.key === "Escape" && !event.isComposing && event.target.id === "filter") {
       event.preventDefault();
@@ -4319,9 +4379,9 @@ if (d) {
         const { x, y, anchor, top } = savedScroll;
         savedScroll = null;
         root.classList.remove("panel-open");
-        document.body.style.removeProperty("--freeze-offset");
         const delta = anchor?.isConnected ? anchor.getBoundingClientRect().top + window.scrollY - y - top : 0;
-        window.scrollTo({ left: x, top: y + delta, behavior: "instant" });
+        if (scrollX !== x || Math.abs(scrollY - y - delta) > 0.5)
+          window.scrollTo({ left: x, top: y + delta, behavior: "instant" });
       }
       clearVideoUrl();
       stopVoiceRecording(true);
@@ -4380,7 +4440,6 @@ function show(t, content, isStory = false) {
     const anchor = lastDialogTrigger?.closest("[data-go=place]");
     if (!savedScroll) {
       savedScroll = { x: scrollX, y: scrollY, anchor, top: anchor?.getBoundingClientRect().top };
-      document.body.style.setProperty("--freeze-offset", -scrollY + "px");
       root.classList.add("panel-open");
     }
     d.showModal();
@@ -5597,6 +5656,7 @@ function go(k, photoIndex, docNum = "") {
       demoAuth = null;
       sessionTickets = [];
       lastTicket = null;
+      lastAcceptedReport = null;
       saveDemoSession();
       syncAuthUi();
       return openAuthDialog();
@@ -6275,6 +6335,7 @@ function pendingMediaSignature() {
     .join("|");
 }
 
+let lastAcceptedReport;
 async function submitDemoReport() {
   if (isSubmittingReport) return;
   const out = $("crmResult");
@@ -6322,7 +6383,14 @@ async function submitDemoReport() {
     currentPlaceName();
   const authStub = demoAuth ? demoAuth.provider : "";
   const location = reportPoint && { lat: reportPoint.lat, lon: reportPoint.lon };
-  const sig = locality + "||" + authStub + "||" + text + "||" + JSON.stringify(location) + "||" + pendingMediaSignature();
+  const mediaSignature = pendingMediaSignature();
+  const sig = locality + "||" + authStub + "||" + text + "||" + JSON.stringify(location) + "||" + mediaSignature;
+  if (lastAcceptedReport?.signature === sig && Date.now() - lastAcceptedReport.at < 60000) {
+    out.textContent = "Это обращение уже принято. Номер заявки — " + lastAcceptedReport.id + ".";
+    isSubmittingReport = false;
+    if (btn) btn.disabled = false;
+    return;
+  }
   if (sig !== lastSubmitSig) {
     lastSubmitSig = sig;
     lastSubmitKey =
@@ -6330,6 +6398,10 @@ async function submitDemoReport() {
   }
   out.textContent = "Сохраняем заявку…";
   try {
+    const mediaFingerprint = Object.values(media).some(Boolean) && window.crypto?.subtle
+      ? Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(mediaSignature))),
+          byte => byte.toString(16).padStart(2, "0")).join("")
+      : "";
     const res = await fetch("/api/reports", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -6339,6 +6411,7 @@ async function submitDemoReport() {
         location,
         authStub,
         idempotencyKey: lastSubmitKey,
+        mediaFingerprint,
       }),
     });
     const data = await res.json().catch(() => ({}));
@@ -6414,6 +6487,10 @@ async function submitDemoReport() {
       lastSubmitKey = "";
       reportPoint = null;
       renderReportPoint();
+      lastAcceptedReport = {
+        signature: locality + "||" + authStub + "||" + text + "||null||" + pendingMediaSignature(),
+        at: Date.now(), id: data.id,
+      };
     } else {
       lastSubmitSig =
         locality + "||" + authStub + "||" + text + "||" + JSON.stringify(location) + "||" + pendingMediaSignature();
@@ -6475,6 +6552,10 @@ async function checkTicketStatus() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
+      if (res.status === 404 && data.error) {
+        const item = sessionTickets.find(t => t.id === id && t.trackToken === token);
+        if (item) removeSessionTickets([item]);
+      }
       out.textContent = data.error || "Заявка не найдена или неверный код.";
       return;
     }
@@ -6650,6 +6731,7 @@ async function hydrateFromApi() {
   }
   if (!health) return;
   apiReady = true;
+  refreshSessionTickets();
   sttReady = Boolean(health.stt && health.stt.available);
   sttEngine =
     health.stt && typeof health.stt.engine === "string"

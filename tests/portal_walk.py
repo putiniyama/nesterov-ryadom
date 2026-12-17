@@ -37,6 +37,21 @@ def walk(p, width, engine):
         label = item.get_attribute("data-go") or item.get_attribute("data-dept")
         item.scroll_into_view_if_needed()
         y = p.evaluate("window.scrollY")
+        p.evaluate("""() => {
+            window.openJumps = [];
+            const rect = document.querySelector('main').getBoundingClientRect();
+            const before = scrollY;
+            document.addEventListener("click", () => {
+                function sample() {
+                    if (!panel.open) return;
+                    const current = document.querySelector('main').getBoundingClientRect();
+                    openJumps.push(Math.max(Math.abs(scrollY-before), Math.abs(current.x-rect.x),
+                      Math.abs(current.y-rect.y), Math.abs(current.width-rect.width)));
+                    if (openJumps.length < 6) requestAnimationFrame(sample);
+                }
+                requestAnimationFrame(sample);
+            }, {capture:true, once:true});
+        }""")
         item.click()
         p.wait_for_selector("dialog[open]")
         assert p.inner_text("#title").strip(), label
@@ -49,6 +64,8 @@ def walk(p, width, engine):
                 p.mouse.wheel(0, 470)
             p.wait_for_timeout(120)
             assert abs(offset - p.locator("main").bounding_box()["y"]) < 1, "background scrolled"
+        p.wait_for_function("openJumps.length >= 2")
+        assert p.evaluate("Math.max(...openJumps)") < 2, (engine, width, label, p.evaluate("openJumps"))
         check(label)
         if item.get_attribute("href"):
             assert p.locator('#phones a[href^="tel:"]').count()

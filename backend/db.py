@@ -11,6 +11,8 @@ import binascii
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 import hmac
+import hashlib
+import time
 import math
 import os
 from pathlib import Path
@@ -1315,6 +1317,7 @@ class Database:
     def __init__(self, db_path: str | Path | None = None) -> None:
         self.db_path = Path(db_path) if db_path is not None else default_db_path()
         self._lock = threading.RLock()
+        self._recent_reports: dict[bytes, float] = {}
         self.init_db()
 
     @contextmanager
@@ -2081,6 +2084,8 @@ class Database:
         location: dict | None = None,
         idempotency_key: str | None = None,
         auth_stub: str | None = None,
+        form_session: str = "",
+        media_fingerprint: str = "",
     ) -> tuple[dict[str, Any], bool]:
         """Создаёт учебную заявку или возвращает существующую при повторе idempotencyKey.
 
@@ -2170,6 +2175,24 @@ class Database:
                         False,
                     )
 
+            # Compare only submissions from this browser. A retry of the same
+            # idempotency key already returned above, including after a failed upload.
+            fingerprint = None
+            if form_session:
+                if not isinstance(media_fingerprint, str) or not re.fullmatch(r"(?:[a-f0-9]{64})?", media_fingerprint):
+                    raise ValidationError("Некорректный идентификатор вложений.")
+                parts = (form_session, clean_text.casefold().rstrip(" .!?"), clean_locality.casefold(),
+                         lat, lon, media_fingerprint)
+                fingerprint = hashlib.sha256(repr(parts).encode("utf-8")).digest()
+                stamp = time.monotonic()
+                while self._recent_reports:
+                    first = next(iter(self._recent_reports))
+                    if self._recent_reports[first] > stamp - 60 and len(self._recent_reports) < 4096:
+                        break
+                    del self._recent_reports[first]
+                if fingerprint in self._recent_reports:
+                    raise ConflictError("Такое обращение уже принято. Проверьте список в личном кабинете.")
+
             routed = route_report(clean_text)
             topic = routed["topic"]
             department_id = routed["department_id"]
@@ -2219,6 +2242,9 @@ class Database:
                 (ticket_id, history_details, now),
             )
             dept = self._get_department_dict(conn, department_id)
+            if fingerprint is not None:
+                conn.commit()
+                self._recent_reports[fingerprint] = stamp
 
         return (
             {
@@ -2595,6 +2621,23 @@ class Database:
             raw_bytes = base64.b64decode(row["data_b64"])
             ascii_name = _ascii_download_filename(int(row["id"]), row["kind"], row["mime_type"])
             return raw_bytes, row["mime_type"], ascii_name
+
+    def check_report_history(self, entries: Any) -> list[bool]:
+        """Validate saved ticket/code pairs in one read. Never list any other tickets."""
+        if not isinstance(entries, list) or not 1 <= len(entries) <= 20:
+            raise ValidationError("Можно проверить от 1 до 20 заявок.")
+        results = []
+        with self.connect() as conn:
+            for item in entries:
+                if not isinstance(item, dict) or not all(
+                    isinstance(item.get(k), str) and 0 < len(item[k]) <= 128 for k in ("id", "trackToken")
+                ):
+                    raise ValidationError("Укажите номер и код заявки.")
+                row = conn.execute("SELECT track_token FROM tickets WHERE id=?", (item["id"],)).fetchone()
+                results.append(bool(row and hmac.compare_digest(
+                    row["track_token"].encode(), item["trackToken"].encode()
+                )))
+        return results
 
     def get_public_report(self, ticket_id: str, track_token: str | None) -> dict[str, Any]:
         """Возвращает безопасные публичные поля заявки при совпадении trackToken.

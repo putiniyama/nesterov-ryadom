@@ -496,6 +496,57 @@ class TestRateLimit(BackendTestBase):
     rate_limit_max = 5
     rate_limit_window = 60.0
 
+    def test_shared_network_history_and_duplicate_protection(self) -> None:
+        def browser():
+            headers = {"X-Real-IP": "192.0.2.38", "X-Forwarded-Proto": "https"}
+            status, response, _ = self.request_json("GET", "/api/health", headers=headers)
+            self.assertEqual(status, 200)
+            self.assertIn("HttpOnly", response["Set-Cookie"])
+            self.assertIn("Secure", response["Set-Cookie"])
+            return {**headers, "Cookie": response["Set-Cookie"].split(";")[0]}
+
+        a, b = browser(), browser()
+        self.assertNotEqual(a, b)
+        first = {"text": "У школы сломан фонарь", "idempotencyKey": "request-001"}
+        def submit(headers, data):
+            return self.request_json("POST", "/api/reports", payload=data, headers=headers)
+
+        status, _, ticket = submit(a, first)
+        self.assertEqual(status, 201)
+        self.assertEqual(submit(a, first)[0], 200)
+        self.assertEqual(submit(a, {"text": "У ШКОЛЫ   сломан фонарь!", "idempotencyKey": "retry"})[0], 409)
+        for suffix in ("1", "2"):
+            self.assertEqual(submit(a, {"text": "Проблема у дома " + suffix})[0], 201)
+        self.assertEqual(submit(a, {"text": "Ещё одна заявка"})[0], 429)
+        status, _, another = submit(b, {**first, "idempotencyKey": "request-002"})
+        self.assertEqual(status, 201)
+        self.assertNotEqual(ticket["id"], another["id"])
+        self.assertEqual(self.request_raw("GET", "/", headers=a)[0], 200)
+        self.assertEqual(self.request_raw("GET", "/", headers=b)[0], 200)
+        entries = [ticket, another, {**ticket, "trackToken": "wrong"}]
+        def history():
+            return self.request_json("POST", "/api/reports/check-history", payload={"entries": entries}, headers=a)
+        self.assertEqual(history()[2], {"valid": [True, True, False]})
+        self.server.db.delete_ticket(ticket["id"])
+        self.assertEqual(history()[2], {"valid": [False, True, False]})
+        entries *= 8
+        self.assertEqual(history()[0], 400)
+
+    def test_concurrent_homepages_and_proxy_scope(self) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+        def visit(_):
+            return [self.request_raw("GET", path)[0] for path in ("/", "/portal.css", "/app.js", "/api/health")]
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            for statuses in pool.map(visit, range(12)):
+                self.assertEqual(statuses, [200] * 4)
+        handler = NesterovRequestHandler.__new__(NesterovRequestHandler)
+        handler.server = self.server
+        handler.headers = {"X-Real-IP": "192.0.2.12"}
+        handler.client_address = ("127.0.0.1", 8000)
+        self.assertEqual(handler._client_ip(), "192.0.2.12")
+        handler.client_address = ("192.0.2.25", 8000)
+        self.assertEqual(handler._client_ip(), "192.0.2.25")
+
     def test_reports_rate_limit_5_per_minute(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             default_srv = create_server(
